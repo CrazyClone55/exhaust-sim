@@ -29,6 +29,20 @@ Source documents (implement verbatim from these):
   5. Psychoacoustic mastering & binaural stereo spatialisation (`--master --stereo`,
      `--raw-pa --mono` scientific mode, dual-ear observer, optional outdoor IR, studio toggles).
 
+## Deferred: technical review & work order (external review of `f55e48b`)
+Spec: `docs/research/technical_review_work_order.md` (user 2026-12-30). Triage after the
+current branches; reproduce each finding on HEAD before changing code. Headline items:
+- Bugs: (A) remove the ~11 ms acoustic delay before interpolating harmonics in
+  `sweep.synthesize` (+ JS `synthesize`), (B) ramp endpoints never reach target rpm
+  (`make_schedule` `endpoint=False` + JS `makeSchedule`), (C) tones 4π vs noise 2π radiation
+  convention + axial vs slant mic distance mismatch.
+- Physics: (D/E) nonlinear source section (overlaps Branch 4 TD solver), (F) `source_flow`
+  `net` default + fuel-cut/burble/afterfire on overrun, (G) real cycle-to-cycle variation
+  (seeded), (H) muffler internals instead of fitted `loss_a`, (I) broadband noise follow the
+  pulses and mix into studio audio, (J) dark spectrum (do not EQ).
+- Work order tasks 1–7 with acceptance criteria, plus validation gaps (needs real-car
+  recordings; mic position must stay fixed during tuning; README 1.5th-order claim is wrong).
+
 ## Deferred feature: fluid-dynamics visualization exporter
 Spec: `docs/research/fluid_viz_exporter.md` (user 2026-12-30). `exhaustsim/viz.py` +
 `--viz-mp4 out/pull.mp4`: record 60 fps `P(x,t)`, `T(x,t)`, `u(x,t)` from the Branch 4 TD
