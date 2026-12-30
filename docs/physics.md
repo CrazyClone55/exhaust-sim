@@ -473,16 +473,21 @@ deterministic steady-cycle model, and the frame-level commands (`analyze`, `orde
 Broadband noise (`noise.py`, `--noise` on by default): Lighthill-type power
 `W = K · ρ_tip · U_pk^8 · D² / c^5` with `U_pk = 2.5·U_mean` (peak/mean of a pulsed jet),
 `K = sim.noise_k · 10^{noise_gain_db/10}`, hemisphere
-radiation `p_rms = sqrt(ρ_amb c_amb W/(2π r²))`, and a Strouhal spectrum
-`f_peak = 0.2 U_pk/D` (clamped to 40–6000 Hz), amplitude shaped by
-`noise_shape_amplitude(f, f_peak) = q/(1+q²)^1.5 / (1 + (f/8000 Hz)^4)` with `q = f/max(f_peak, 1 Hz)`
-and zero below 25 Hz — −12 dB/oct above `f_peak`, then a 4th-order (−24 dB/oct) ceiling
-above 8 kHz. The earlier `q/(1+q²)^{0.75}` shape rolled off at only −3 dB/oct to the
-Nyquist limit of the 48 kHz render, which put a near-flat hiss shelf across 7–24 kHz and was
-audible as static on high-rpm renders. The noise is rendered by overlap-add of 2048-sample
-Hann frames (`hop 1024`, seed 7), normalised by the weight sum **inside the kept signal
-range** (`wsum[win : win+n]`, clamped at 1e-6) so the first and last frame cannot divide by
-a partial weight sum and click, then gain-matched to the frame envelope `p_rms(t)` by the
+radiation `p_rms = sqrt(ρ_amb c_amb W/(2π r²))`, and a Strouhal spectrum on the
+cycle-mean exit velocity `f_peak = 0.2 U_mean/D` (clamped to 40–6000 Hz), amplitude shaped
+by `noise_shape_amplitude(f, f_peak) = q/(1+q²)^2 / (1 + (f/8000 Hz)^4)` with `q = f/max(f_peak, 1 Hz)`
+and zero below 25 Hz — −18 dB/oct above `f_peak`, then a 4th-order (−24 dB/oct) ceiling
+above 8 kHz. The jet mixing noise is radiated by the quasi-steady turbulent jet over the
+whole cycle, so its peak follows `U_mean` (the pulsation factor is already in the `U_pk^8`
+law); the earlier `q/(1+q²)^{0.75}` shape and the earlier `f_peak = 0.2 U_pk/D` peak
+(493 Hz at 6000 rpm WOT) both put the broadband on top of the tonal orders from 400 Hz to
+6 kHz — a hiss that grew with rpm (8th-power law) and vanished at load = 0. The noise is
+rendered by overlap-add of 4096-sample Hann frames (`hop 2048`, seed 7; 85 ms / ~12 Hz
+resolution so the WOLA filter resolves peaks down to the 40 Hz clamp — with 2048 samples
+the rendered A-weighted level overshot the analytic estimate by ~2.5 dB at low `f_peak`),
+normalised by the weight sum **inside the kept signal range** (`wsum[win : win+n]`,
+clamped at 1e-6) so the first and last frame cannot divide by a partial weight sum and
+click, then gain-matched to the frame envelope `p_rms(t)` by the
 median ratio of block RMS (0.15 s blocks). It is added to the tonal signal `syn + nz` before
 the WAV write (noise off via `--no-noise` for tonal-only). The browser studio mirrors the
 same shape in `noiseShapePower` but does not mix the broadband layer into its WAV — it is
