@@ -1,0 +1,247 @@
+{
+ "name": "Nissan 350Z (VQ35DE 3.5 V6, 287 hp) - 2003 stock, research-backed",
+ "provenance": "research/vq35de_350z.md (values tagged [spec]/[measured]/[estimate])",
+ "engine": {
+  "cylinders": 6,
+  "bore_mm": 95.5,
+  "stroke_mm": 81.4,
+  "rod_ratio": 1.771,
+  "cr": 10.3,
+  "firing_order": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   6
+  ],
+  "bank_a": [
+   1,
+   3,
+   5
+  ],
+  "idle_rpm": 750,
+  "redline_rpm": 6600,
+  "ev": {
+   "lift_mm": 9.87,
+   "diam_mm": 31.3,
+   "port_mm": 34.0,
+   "n_valves": 2,
+   "dur_1mm": 218.0,
+   "dur_seat": 240.0,
+   "lift_power": 1.5,
+   "cd": 0.62,
+   "vanos_center_btdc": [
+    [
+     750,
+     110.0
+    ],
+    [
+     2000,
+     110.0
+    ],
+    [
+     4000,
+     110.0
+    ],
+    [
+     6600,
+     110.0
+    ]
+   ]
+  },
+  "ve_peak": 1.1,
+  "ve_curve": [
+   [
+    750,
+    0.62
+   ],
+   [
+    1000,
+    0.72
+   ],
+   [
+    2000,
+    0.88
+   ],
+   [
+    3000,
+    0.99
+   ],
+   [
+    4000,
+    1.07
+   ],
+   [
+    4800,
+    1.1
+   ],
+   [
+    5600,
+    1.07
+   ],
+   [
+    6200,
+    1.01
+   ],
+   [
+    6600,
+    0.93
+   ]
+  ],
+  "torque_nm": [
+   [
+    750,
+    130
+   ],
+   [
+    1000,
+    200
+   ],
+   [
+    2000,
+    278
+   ],
+   [
+    3000,
+    325
+   ],
+   [
+    4000,
+    355
+   ],
+   [
+    4800,
+    371
+   ],
+   [
+    5600,
+    355
+   ],
+   [
+    6200,
+    330
+   ],
+   [
+    6600,
+    298
+   ]
+  ],
+  "T_evo_wot_K": 1123.0,
+  "T_evo_part_K": 650.0,
+  "p_back_bar": 0.09,
+  "T_intake_K": 298.0,
+  "fuel_ratio": 1.08,
+  "idle_load_floor": 0.22,
+  "dphi": 0.25
+ },
+ "exhaust": {
+  "header": {
+   "primary_L": 280.0,
+   "primary_d": 44.0,
+   "collector_L": 120.0,
+   "collector_d": 51.0
+  },
+  "cat": {
+   "enabled": true,
+   "L": 300.0,
+   "body_d": 110.0,
+   "n_sec": 2,
+   "loss_a": 1.5,
+   "loss_p": 0.5
+  },
+  "section1": {
+   "L": 250.0,
+   "d": 51.0
+  },
+  "hpipe": {
+   "enabled": false,
+   "L": 0.0,
+   "d": 57.0,
+   "main_od": 60.0,
+   "loss_a": 1.5,
+   "loss_p": 1.2,
+   "flow_frac": 0.0,
+   "note": "no H/X balance pipe: the two banks merge in the Y at the end of section1. H disabled; the shared downstream path is represented per bank by its half-area equivalent (60.5 mm OD / 57.5 mm ID single pipe -> 40.7 mm per bank), which reproduces the same pressure in the shared pipe for the in-phase (firing-order) component"
+  },
+  "mid_front": {
+   "L": 380.0,
+   "d": 40.7
+  },
+  "resonator": {
+   "enabled": true,
+   "L": 300.0,
+   "body_d": 40.7,
+   "loss_a": 4.0,
+   "loss_p": 1.1,
+   "note": "OEM mid-pipe bullet resonator near the Y-pipe (straight-through perforated core, small can); bore set to the per-bank half-area equivalent of the 57.5 mm core so no artificial 1-D expansion tilt is created"
+  },
+  "mid_rear": {
+   "L": 720.0,
+   "d": 40.7
+  },
+  "muffler": {
+   "enabled": true,
+   "L": 700.0,
+   "width": 220.0,
+   "height": 200.0,
+   "inlet_d": 57.5,
+   "outlet_d": 57.0,
+   "wall": 1.2,
+   "stages": [
+    {
+     "type": "absorber",
+     "frac": 0.5,
+     "d": 40.7,
+     "loss_a": 4.8,
+     "loss_p": 1.2
+    },
+    {
+     "type": "absorber",
+     "frac": 0.5,
+     "d": 40.7,
+     "loss_a": 4.8,
+     "loss_p": 1.2
+    }
+   ],
+   "note": "large transverse can (~1.0 m across the car, single 2.5 in inlet, one outlet per side): modelled as one packed absorbing path per bank, split in two l/d stages; d = per-bank half-area equivalent of the 57.5 mm core; loss_a as in the E46 stock calibration"
+  },
+  "tailpipe": {
+   "L": 220.0,
+   "d": 89.0,
+   "n_per_side": 1,
+   "y_tip": 0.62,
+   "z_tip": 0.3,
+   "y_pitch": 0.0,
+   "note": "OEM exits through one rolled tip per side (3.98 in / 101 mm OD, Tomei); acoustic exit diameter set to 89 mm (flared tip bore). A 57 mm tailpipe with only 2 tips gives 118 dBA broadband here because sim.noise_k was calibrated on the 4-tip E46 (U^8 law)."
+  }
+ },
+ "sim": {
+  "mic": {
+   "dist": 1.0,
+   "offset": 0.9,
+   "height": 0.35
+  },
+  "T_amb_K": 293.15,
+  "L_cool_m": 4.0,
+  "L_cool_mdot_ref": 0.22,
+  "L_cool_flow_gain": 0.9,
+  "T_wall_frac": 0.85,
+  "spl_cal_db": 0.0,
+  "noise_k": 0.0045,
+  "noise_gain_db": 0.0
+ },
+ "gearbox": {
+  "ratios": [
+   3.794,
+   2.324,
+   1.624,
+   1.271,
+   1.0,
+   0.794
+  ],
+  "final_drive": 3.538,
+  "tire_radius_m": 0.331,
+  "note": "FS6R31A 6MT. Ratios 3.794/2.324/1.624/1.271/1.000/0.794 and final drive 3.538 per Nissan 350Z specification sheets (2004 US, 2006 UK); tire_radius_m 0.331 = 225/45R18 (front size; rear 245/45R18 = 0.339 on 18 in cars). See research/vq35de_350z.md"
+ }
+}

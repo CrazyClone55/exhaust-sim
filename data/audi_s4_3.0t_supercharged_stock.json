@@ -1,0 +1,278 @@
+{
+ "name": "Audi S4 B8 (3.0 TFSI EA837, 2010-2016 US) - stock, research-backed",
+ "provenance": "research/ea837_s4.md + research/s54b32_engine.md (calibration conventions); values tagged [spec]/[vendor]/[estimate] in the notes",
+ "engine": {
+  "cylinders": 6,
+  "bore_mm": 84.5,
+  "stroke_mm": 89.0,
+  "rod_ratio": 1.719,
+  "cr": 10.3,
+  "firing_order": [
+   1,
+   4,
+   3,
+   6,
+   2,
+   5
+  ],
+  "bank_a": [
+   1,
+   2,
+   3
+  ],
+  "idle_rpm": 700.0,
+  "redline_rpm": 7000.0,
+  "ev": {
+   "lift_mm": 10.0,
+   "diam_mm": 28.0,
+   "port_mm": 35.0,
+   "n_valves": 2,
+   "dur_1mm": 210.0,
+   "dur_seat": 257.0,
+   "lift_power": 1.5,
+   "cd": 0.62,
+   "vanos_center_btdc": [
+    [
+     700.0,
+     114.0
+    ],
+    [
+     7000.0,
+     114.0
+    ]
+   ]
+  },
+  "ve_peak": 1.51,
+  "ve_curve": [
+   [
+    1000,
+    0.85
+   ],
+   [
+    1500,
+    1.13
+   ],
+   [
+    2000,
+    1.33
+   ],
+   [
+    2500,
+    1.45
+   ],
+   [
+    3000,
+    1.5
+   ],
+   [
+    4000,
+    1.51
+   ],
+   [
+    4500,
+    1.51
+   ],
+   [
+    5000,
+    1.5
+   ],
+   [
+    5300,
+    1.5
+   ],
+   [
+    5500,
+    1.47
+   ],
+   [
+    6000,
+    1.33
+   ],
+   [
+    6500,
+    1.21
+   ],
+   [
+    7000,
+    1.09
+   ]
+  ],
+  "torque_nm": [
+   [
+    1000,
+    250
+   ],
+   [
+    1500,
+    330
+   ],
+   [
+    2000,
+    390
+   ],
+   [
+    2500,
+    425
+   ],
+   [
+    2900,
+    440
+   ],
+   [
+    3500,
+    440
+   ],
+   [
+    4000,
+    440
+   ],
+   [
+    4500,
+    440
+   ],
+   [
+    5000,
+    440
+   ],
+   [
+    5300,
+    440
+   ],
+   [
+    5500,
+    430
+   ],
+   [
+    6000,
+    390
+   ],
+   [
+    6500,
+    355
+   ],
+   [
+    7000,
+    320
+   ]
+  ],
+  "T_evo_wot_K": 1130.0,
+  "T_evo_part_K": 645.0,
+  "p_back_bar": 0.085,
+  "T_intake_K": 318.0,
+  "fuel_ratio": 1.08,
+  "idle_load_floor": 0.22,
+  "dphi": 0.25,
+  "note": "Boost is folded into VE: the model has no compressor stage, so ve_curve is the trapped-mass curve that reproduces the published 440 Nm (2900-5300) / 245 kW (5500-6500) curve with the S54 calibration constant (97.8 Nm/L per unit VE; fuel_ratio 1.08 = lambda ~0.85). ve_peak 1.51 at 4000-4500 = 0.8 bar boost (SSP 437: boost up to 0.8 bar, charge pressure capped at 1.9 bar abs) x ~0.84 NA breathing; VE drops to 1.33 at 6000 and 1.09 at 7000 as boost tapers. Rod ratio 153/89 = 1.719 (SSP 437 con-rod 153 mm). CR 10.3:1 is the Audi UK tech-data value for the 333 PS S4 (SSP 437 prints 10.5:1 for the 285 hp CAJA/CCAA tune; 10.8:1 belongs to the gen-4 EA837 evo). The exhaust cam is fixed - SSP 437 deletes the exhaust camshaft adjuster on gen 3 - so vanos_center_btdc is flat at the cam-card lobe centre 114 deg BTDC (034Motorsport OE cam table: 257 deg @0.1 mm, 210 deg @1.0 mm, 10.0 mm lift, 39 deg BBDC / 9 deg BTDC). Intake phasing (52 deg) only changes breathing and sits in ve_curve."
+ },
+ "exhaust": {
+  "header": {
+   "primary_L": 220.0,
+   "primary_d": 40.0,
+   "collector_L": 80.0,
+   "collector_d": 55.0,
+   "note": "bank 3-into-1 cast stainless manifold; SSP 437: exhaust manifold and port layout carry over from the 3.2L V6 FSI ('manifold for selective lambda control'). Short log runners ~220 mm, collector ~80 mm into the downpipe; runner bore 40 mm and the lengths are [estimate] from the manifold layout and the 2.55 in (65 mm) OEM downpipe diameter quoted by JHM"
+  },
+  "cat": {
+   "enabled": true,
+   "L": 380.0,
+   "body_d": 125.0,
+   "n_sec": 1,
+   "loss_a": 1.5,
+   "loss_p": 0.5,
+   "note": "one large ceramic brick per bank in the downpipe ('two ceramic catalytic converters with post-cat oxygen sensor', SSP 437; 400-cell aftermarket replacements sit in the same location). n_sec 1 = one monolith per bank. 125 mm x 380 mm can is [estimate]; loss_a/loss_p carried over from the E46 M3 US preset (same class of brick)"
+  },
+  "section1": {
+   "L": 300.0,
+   "d": 52.0,
+   "note": "downpipe after the cat plus the factory 'baby' resonator can (~300 mm perforated core) that the aftermarket downpipes delete (IE: the downpipes 'replace roughly 12 feet of factory tubing and a pair of resonators'). 52 mm is the bore of the 55 mm OD stock pipe at 1.5 mm wall (MBRP lists 2.17 in clamps on the stock mid pipes)"
+  },
+  "hpipe": {
+   "enabled": true,
+   "L": 95.0,
+   "d": 50.0,
+   "main_od": 55.0,
+   "loss_a": 1.5,
+   "loss_p": 1.2,
+   "flow_frac": 0.0,
+   "note": "stock B8 S4 has no discrete X/H pipe: the banks balance through the shared twin-core centre resonator, which aftermarket X-pipe kits (ECS, 034 Res-X) delete. Modelled as the usual cross-branch stub at the front of that can: c/c 95 mm [estimate] between 55 mm OD pipes, sharp T-junction 0.5*(L-main_od) + d/3; loss_a 1.5 damps the ~3 kHz stub quarter-wave"
+  },
+  "mid_front": {
+   "L": 220.0,
+   "d": 52.0,
+   "note": "front mid pipe from the tunnel to the centre resonator [estimate]; 52 mm bore"
+  },
+  "resonator": {
+   "enabled": true,
+   "L": 480.0,
+   "body_d": 52.0,
+   "loss_a": 4.2,
+   "loss_p": 1.1,
+   "note": "factory centre resonator: dual-inlet/dual-outlet transverse can, modelled as one packed perforated core per bank. body_d = core bore (52 mm) as in the E46 preset, because a chamber expansion here puts a transmission zero in the 300-450 Hz band. loss_a 4.2 over 480 mm also absorbs the two downpipe 'baby' resonators that are not separate stations"
+  },
+  "mid_rear": {
+   "L": 750.0,
+   "d": 52.0,
+   "note": "long rear mid pipe from the centre resonator to the transverse rear can [estimate]"
+  },
+  "muffler": {
+   "enabled": true,
+   "L": 950.0,
+   "width": 190.0,
+   "height": 150.0,
+   "inlet_d": 52.0,
+   "outlet_d": 55.0,
+   "wall": 1.0,
+   "stages": [
+    {
+     "type": "absorber",
+     "frac": 0.5,
+     "loss_a": 4.6,
+     "loss_p": 1.2
+    },
+    {
+     "type": "absorber",
+     "frac": 0.5,
+     "loss_a": 4.6,
+     "loss_p": 1.2
+    }
+   ],
+   "note": "rear transverse can, dual inlet, two outlets per side (quad tips). ~950 x 190 x 150 mm [estimate] (~27 L total, 13.5 L per bank) modelled as one packed absorbing path per bank: chamber stages made the same mid-band transmission zero as on the E46 barrel. loss_a 4.6 per stage is the E46 stock-can dissipation (4.8) trimmed for the shorter can"
+  },
+  "tailpipe": {
+   "L": 180.0,
+   "d": 58.0,
+   "n_per_side": 2,
+   "y_tip": 0.72,
+   "z_tip": 0.35,
+   "y_pitch": 0.1
+  }
+ },
+ "sim": {
+  "mic": {
+   "dist": 1.0,
+   "offset": 0.9,
+   "height": 0.35
+  },
+  "T_amb_K": 293.15,
+  "L_cool_m": 4.0,
+  "L_cool_mdot_ref": 0.22,
+  "L_cool_flow_gain": 0.9,
+  "T_wall_frac": 0.85,
+  "spl_cal_db": 0.0,
+  "noise_k": 0.0045,
+  "noise_gain_db": 0.0
+ },
+ "gearbox": {
+  "ratios": [
+   3.667,
+   2.158,
+   1.52,
+   1.133,
+   0.919,
+   0.778
+  ],
+  "final_drive": 3.682,
+  "tire_radius_m": 0.327,
+  "note": "6-speed manual, B8 S4 3.0 TFSI: ratios 3.667/2.158/1.520/1.133/0.919/0.778, final drive 3.682 (Audi UK S4 3.0 TFSI technical data, Oct 2008); tyre 245/40 R18 = 0.327 m radius (same document). Optional 19 in 255/35 R19 = 0.331 m"
+ }
+}

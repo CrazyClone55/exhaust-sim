@@ -24,13 +24,13 @@ CALIBRATION (BMW E46 M3 stock preset, data/e46m3_stock.json)
   power sum):
 
       rpm/load    tonal SPL  broadband  total SPL | tonal dBA  bcast dBA  total dBA
-      870/0.00        77.3     -77.1       77.3  |      61.3     -79.6       61.3
-      3000/0.25       94.6      27.0       94.6  |      79.3      24.7       79.3
-      3000/1.00      103.7      64.7      103.8  |      90.3      63.4       90.3
-      6000/1.00      107.0      92.8      107.1  |      98.3      92.0       99.2
-      7000/1.00      106.5      95.9      106.8  |      99.4      95.2      100.8
-      8000/0.00      101.9      28.2      101.9  |      91.3      25.9       91.3
-      8000/1.00      103.7      96.8      104.6  |      97.4      96.1       99.8
+      870/0.00        77.3     -75.3       77.3  |      61.3     -96.3       61.3
+      3000/0.25       94.6      27.1       94.6  |      79.3       9.9       79.3
+      3000/1.00      103.7      64.7      103.7  |      90.3      57.4       90.3
+      6000/1.00      107.0      92.8      107.2  |      98.3      90.0       98.9
+      7000/1.00      106.5      96.0      106.9  |      99.4      93.7      100.4
+      8000/0.00      101.9      28.8      101.9  |      91.3      11.4       91.3
+      8000/1.00      103.7      97.1      104.6  |      97.4      94.8       99.3
 
   So at WOT the broadband sits 14.2 dB below the tonal at 6000 rpm and
   10.6 dB below at 7000 rpm, at idle it is inaudible (total dBA = 61.3,
@@ -61,8 +61,16 @@ NOTES / CAVEATS
   tip and radiated as a monopole (W / (2*pi*r^2), ambient rho*c), so the
   muffler/cat only shape the tonal orders.  Upstream turbulence noise that
   the pack absorbs is not modelled.
-* Spectrum: Strouhal-shaped q/(1+q^2)^0.75, q = f/f_pk, f_pk clamped to
-  40-6000 Hz for the filter, band limited below 25 Hz; no directivity.
+* At WOT the broadband is still only ~6 dB under the tonal at 8000 rpm (the
+  calibrated gap is 14 dB at 6000): the noise reads as a low roar, not hiss.
+* Spectrum: Strouhal-shaped amplitude q/(1+q^2)^1.5 / (1+(f/8000)^4),
+  q = f/f_pk, f_pk clamped to 40-6000 Hz for the filter, band limited below
+  25 Hz; no directivity.  The (1+q^2)^1.5 tail is -12 dB/oct in power and the
+  8 kHz ceiling another -24 dB/oct above it: the earlier (1+q^2)^0.75 tail
+  was only -3 dB/oct, so it radiated a near-flat hiss from f_max (where the
+  harmonics stop) to Nyquist that read as static at high rpm.  Power above
+  4 kHz is now ~27 dB below the broadband total at 6000 rpm WOT (and >10 kHz
+  another ~26 dB down); see tests/test_noise.py::test_broadband_high_frequency_roll_off.
 * The calibration is a short-time RMS match to the p_rms envelope (see
   flow_noise), so the rendered level follows the target for any render
   length >= ~0.2 s; shorter renders shorten the calibration block further.
@@ -76,6 +84,23 @@ from .sweep import FrameData
 
 PULSE_FACTOR = 2.5      # peak / mean exit velocity of a pulsed exhaust jet
 STROUHAL = 0.2          # f_peak = St * U_pk / D  (free jet mixing noise)
+SHAPE_POW = 1.5         # amplitude (1 + q^2)^-p  -> power ~ q^-4, -12 dB/oct above f_pk
+F_HI_HZ = 8000.0        # radiation ceiling: amplitude /(1 + (f/F_HI)^4), -24 dB/oct above it
+
+
+def noise_shape_amplitude(f, f_pk):
+    """Amplitude shaping filter of the broadband noise, at one f_pk.
+
+    Rises ~ f below f_pk, peaks at f_pk, then falls as q^-2 in amplitude
+    (q = f/f_pk, -12 dB/oct in power) with a 4th-order ceiling at F_HI_HZ.
+    Zero below 25 Hz.  f_pk is clamped to (40, 6000) Hz.  Mirrored by
+    audio.noise_shape_power and the studio's noiseShapePower.
+    """
+    f = np.asarray(f, float)
+    fp = min(max(float(f_pk), 40.0), 6000.0)
+    q = f / max(fp, 1.0)
+    a = q / (1.0 + q ** 2) ** SHAPE_POW / (1.0 + (f / F_HI_HZ) ** 4)
+    return np.where(f < 25.0, 0.0, a)
 
 
 def _exhaust_path_length(ex: dict) -> float:
@@ -164,17 +189,21 @@ def flow_noise(fd: FrameData, params: dict, fs: int = 48000, seed: int = 7):
         s0 = k * hop
         seg = x[s0:s0 + win] * w
         X = np.fft.rfft(seg)
-        # spectral shape: rises ~ f, peaks at f_pk, falls ~ f^-1.5 in amplitude
-        q = freqs / max(f_pk_fr[k], 1.0)
-        shape = q / (1.0 + q ** 2) ** 0.75
-        shape[freqs < 25.0] = 0.0
-        X *= shape
+        # spectral shape: rises ~ f, peaks at f_pk, falls ~ q^-2 in amplitude
+        # (-12 dB/oct power) with a 4th-order ceiling at F_HI_HZ.  The old
+        # (1+q^2)^0.75 tail put a near-flat hiss out to Nyquist above the tonal
+        # ceiling (f_max) that the harmonics stop at - it read as static at
+        # high rpm, where the 8th-power law makes the broadband loudest.
+        X *= noise_shape_amplitude(freqs, f_pk_fr[k])
         y = np.fft.irfft(X, win) * w
         out[s0:s0 + win] += y
         wsum[s0:s0 + win] += w ** 2
 
-    out /= np.maximum(wsum, 1e-6)
-    out = out[:n_samp]
+    # take the interior of the overlap-add: in the first/last `win` samples only
+    # one frame contributes, wsum -> 0, and dividing by it turns the block edges
+    # into a broadband click.  The interior is covered by both frames of every
+    # Hann pair, so the normalisation is well conditioned.
+    out = out[win:win + n_samp] / np.maximum(wsum[win:win + n_samp], 1e-6)
 
     # calibrate absolute level: short-time RMS vs the target envelope.
     # The nominal analysis block is 0.15 s; on short renders that leaves fewer

@@ -184,3 +184,55 @@ def test_noise_length_matches_schedule(preset):
     assert len(nz) == expected
     syn = sweep.synthesize(fd, fs=FS, f_max=7000.0, verbose=False)
     assert len(syn) == expected
+
+
+# ---------------------------------------------------------------------------
+# (h) spectrum roll-off: no hiss shelf above the harmonic ceiling
+def test_broadband_high_frequency_roll_off(preset):
+    """The flow-noise spectrum must fall steeply above its Strouhal peak.
+
+    The old shaping q/(1+q^2)^0.75 was only -3 dB/oct in power, so above f_max
+    (where the tonal harmonics stop) the render carried a near-flat hiss from
+    6 kHz to Nyquist - audible as "static" at high rpm, since the 8th-power
+    velocity law makes the broadband loudest there.  The shaping is now
+    q/(1+q^2)^1.5 / (1+(f/8000)^4): -12 dB/oct plus an 8 kHz ceiling.  At
+    6000 rpm WOT the old shape put ~-17 dB of the broadband power above 4 kHz;
+    the new one puts -27 dB (>10 kHz: -53 dB).
+    """
+    p = json.loads(json.dumps(preset))
+    for rpm, lim4, lim10 in ((3000.0, -30.0, -55.0), (6000.0, -22.0, -45.0),
+                             (8000.0, -21.0, -45.0)):
+        fd = _steady(p, rpm, 1.0, 0.7)
+        nz, _ = noise.flow_noise(fd, p, fs=FS)
+        z = nz[2048:-2048]
+        Y = np.abs(np.fft.rfft(z * np.hanning(len(z)))) ** 2
+        fr = np.fft.rfftfreq(len(z), 1.0 / FS)
+        tot = Y.sum()
+        f4 = 10 * np.log10(Y[fr > 4000].sum() / tot)
+        f10 = 10 * np.log10(Y[fr > 10000].sum() / tot)
+        assert f4 < lim4, f"{rpm:.0f} rpm: {f4:.1f} dB of the noise is above 4 kHz"
+        assert f10 < lim10, f"{rpm:.0f} rpm: {f10:.1f} dB of the noise is above 10 kHz"
+
+
+# ---------------------------------------------------------------------------
+# (i) no click at the buffer edges
+def test_noise_edges_are_clean(preset):
+    """flow_noise() must not leave an overlap-add edge transient.
+
+    The OLA normalisation divides by sum(w^2); in the first/last `win` samples
+    only one frame contributes, sum(w^2) -> 0 and the division turned the block
+    edges into a broadband click (head RMS ~2.7x the interior, peaks ~9x),
+    worth +3 dB on the A-weighted level.  The buffer is now sliced from the
+    interior of the OLA, so head/tail RMS sit at or below the interior level.
+    """
+    p = json.loads(json.dumps(preset))
+    for rpm in (3000.0, 6000.0):
+        fd = _steady(p, rpm, 1.0, 0.7)
+        nz, _ = noise.flow_noise(fd, p, fs=FS)
+        mid = np.sqrt(np.mean(nz[4000:12000] ** 2))
+        head = np.sqrt(np.mean(nz[:512] ** 2))
+        tail = np.sqrt(np.mean(nz[-512:] ** 2))
+        assert head < 1.5 * mid, f"{rpm:.0f} rpm: head rms {head / mid:.2f}x interior"
+        assert tail < 1.5 * mid, f"{rpm:.0f} rpm: tail rms {tail / mid:.2f}x interior"
+        assert np.abs(nz[:512]).max() < 5.0 * mid, f"{rpm:.0f} rpm: head peak spike"
+        assert np.abs(nz[-512:]).max() < 5.0 * mid, f"{rpm:.0f} rpm: tail peak spike"

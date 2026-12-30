@@ -7,10 +7,14 @@
 > sourced 77 mm centre-to-centre bank-pipe spacing and the sharp-T branch correction
 > delta = D/3 (`docs/physics.md` §5d, `research/e46m3_geometry_update.md`).
 > Current report (`tests/recalibrate.py`, 10 PASS / 0 FAIL): anchor 5925/0
-> 95.7 / 88.4 dBA (−1.6), 6000 WOT 106.0 / 98.9 (total 106.2 / 99.7), peak 7000 rpm,
+> 95.7 / 88.4 dBA (−1.6), 6000 WOT 106.0 / 98.9 (total 106.2 / 99.4), peak 7000 rpm,
 > 8000 rpm 103.3 / 98.8, idle 78.1 / 62.0. Suite: `pytest -q` 99 passed,
 > `check_audio.py` 55/55, `check_presets.py` OK, `test_js_parity.py` PARITY OK max
-> 0.066 dB. The knob table and any prose quoting 106.8 / 99.0, 103.2 / 97.8,
+> 0.066 dB tonal / 0.121 dB total. The broadband shape was later changed from
+> `q/(1+q²)^0.75` to `q/(1+q²)^1.5` with a 4th-order 8 kHz ceiling (high-rpm hiss fix,
+> `docs/physics.md`), which lowers the 6000 WOT total from 99.7 to 99.4 dBA and leaves
+> every tonal number in this document unchanged; `pytest -q` is now 114 passed.
+> The knob table and any prose quoting 106.8 / 99.0, 103.2 / 97.8,
 > 103.8 / 99.1 or 78.6 / 62.2 belong to earlier revisions and are kept for history.
 
 # Stock E46 M3 recalibration on the passive 1-D network

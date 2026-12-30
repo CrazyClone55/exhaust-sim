@@ -127,15 +127,13 @@ def combine_spl(tonal_db, noise_db):
 def noise_shape_power(f, f_pk):
     """Power spectrum shape of the broadband noise (mirrors noise.flow_noise).
 
-    Amplitude shape is q / (1 + q^2)^0.75 with q = f / f_pk, zero below 25 Hz;
-    this returns the power shape.  f_pk is clamped to the range flow_noise uses
-    for the shaping filter, so the result matches the rendered spectrum.
+    Amplitude shape is q / (1 + q^2)^1.5 / (1 + (f/8000)^4) with q = f / f_pk,
+    zero below 25 Hz; this returns the power shape.  f_pk is clamped to the
+    range flow_noise uses for the shaping filter, so the result matches the
+    rendered spectrum.  Keep in step with noise.noise_shape_amplitude.
     """
-    f = np.asarray(f, float)
-    fp = min(max(float(f_pk), F_PK_CLIP[0]), F_PK_CLIP[1])
-    q = f / max(fp, 1.0)
-    s = q / (1.0 + q ** 2) ** 0.75
-    return np.where(f < 25.0, 0.0, s) ** 2
+    from . import noise as _noise
+    return _noise.noise_shape_amplitude(f, f_pk) ** 2
 
 
 def noise_aweight_offset(f_pk):

@@ -35,6 +35,10 @@ td{padding:1px 10px 1px 0}
 .bar>i{display:block;height:100%;background:var(--acc);width:0%}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .card{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--panel)}
+.ro{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:6px;margin-top:8px}
+.ro>div{border:1px solid var(--line);border-radius:6px;padding:4px 7px;background:#0b0e12}
+.ro b{display:block;font-size:10px;color:var(--dim);font-weight:500;letter-spacing:.05em;text-transform:uppercase}
+.ro span{font:600 14px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fg)}
 .err{color:#ff7b7b;white-space:pre-wrap;font:12px ui-monospace,monospace}
 </style>
 </head>
@@ -55,6 +59,12 @@ td{padding:1px 10px 1px 0}
       <span class="k" id="runInfo"></span>
     </div>
     <div class="bar" style="margin-bottom:12px"><i id="progress"></i></div>
+    <div class="card" style="margin-bottom:12px">
+      <div class="k" style="margin-bottom:6px">Live view — engine, exhaust geometry and gas pulses (animates during playback)</div>
+      <canvas id="live" height="330"></canvas>
+      <canvas id="livenoise" height="132" style="margin-top:8px"></canvas>
+      <div class="ro" id="liveRo"></div>
+    </div>
     <div class="grid2" style="margin-bottom:12px">
       <div class="card"><div class="k">Peak level @ mic (tonal + broadband)</div><div class="big" id="splBig">—</div><div class="k" id="splSub">total dBA</div></div>
       <div class="card"><div class="k">Operating point</div><div class="big" id="rpmBig" style="font-size:22px">—</div><div class="k" id="rpmSub"></div></div>
@@ -74,6 +84,7 @@ td{padding:1px 10px 1px 0}
 <script>
 "use strict";
 const PRESET0 = __PRESET_JSON__;
+const PRESETS0 = __PRESETS_JSON__;
 
 /* =====================================================================
    PHYSICS  (port of exhaustsim/{physics,source,network,geometry,sweep}.py)
@@ -840,6 +851,7 @@ function buildControls(){
   pf.innerHTML=`<legend>Preset JSON</legend>
     <textarea id="presetBox" spellcheck="false" style="width:100%;height:120px;background:#0b0e12;color:#cfd6e0;border:1px solid var(--line);border-radius:5px;padding:5px;font:11px ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical"></textarea>
     <div class="row2" style="margin-top:6px">
+      <select id="presetSel" style="padding:4px 6px;font-size:12px;background:#0b0e12;color:#cfd6e0;border:1px solid var(--line);border-radius:5px"></select>
       <button class="sec" id="applyPreset" style="padding:4px 9px;font-size:12px">Apply JSON</button>
       <button class="sec" id="resetPreset" style="padding:4px 9px;font-size:12px">Stock</button>
       <input type="file" id="presetFile" accept=".json,application/json" style="font-size:11px;color:var(--dim);max-width:150px">
@@ -848,6 +860,17 @@ function buildControls(){
   c.appendChild(pf);
   const box=pf.querySelector("#presetBox");
   box.value=JSON.stringify(P,null,1);
+  const sel=pf.querySelector("#presetSel");
+  if(typeof PRESETS0!=="undefined" && PRESETS0.length){
+    sel.innerHTML=PRESETS0.map((q,i)=>`<option value="${i}">${(q[1].name||q[0])}</option>`).join("");
+    sel.value=String(Math.max(PRESETS0.findIndex(q=>q[1].name===P.name),0));
+    sel.onchange=()=>{
+      const q=PRESETS0[parseInt(sel.value)];
+      if(!q) return;
+      P=JSON.parse(JSON.stringify(q[1]));
+      buildControls();
+    };
+  }
   pf.querySelector("#applyPreset").onclick=()=>{
     try{
       const q=JSON.parse(box.value);
@@ -910,11 +933,12 @@ function combineSpl(aDb,bDb){
   return m+10*Math.log10(Math.pow(10,(aDb-m)/10)+Math.pow(10,(bDb-m)/10));
 }
 
-/* noise power shape: amplitude q/(1+q^2)^0.75 with q=f/f_pk, zero below 25 Hz;
-   f_pk clamped to [40,6000] Hz like noise.flow_noise's shaping filter */
+/* noise power shape: amplitude q/(1+q^2)^1.5/(1+(f/8000)^4) with q=f/f_pk,
+   zero below 25 Hz; f_pk clamped to [40,6000] Hz like noise.flow_noise's
+   shaping filter (exhaustsim/noise.py noise_shape_amplitude) */
 function noiseShapePower(f,fPk){
   const fp=Math.min(Math.max(fPk,40),6000);
-  const q=f/Math.max(fp,1.0), s=q/Math.pow(1+q*q,0.75);
+  const q=f/Math.max(fp,1.0), s=q/Math.pow(1+q*q,1.5)/(1+Math.pow(f/8000,4));
   return f<25?0:s*s;
 }
 
@@ -1037,6 +1061,361 @@ function renderOrders(res){
   el.innerHTML=h+"</table>";
 }
 
+/* =====================================================================
+   LIVE VIEW — engine, exhaust geometry, gas pulses, noise (UI layer only;
+   nothing here touches the tonal core or the broadband/readout math).
+   ===================================================================== */
+const LIVE={fd:null,levels:null,bb:null,phase:null,iPeak:0,lastSt:null};
+
+/* engine-cycle phase [rad] at each frame, same convention as synthesizeFD */
+function livePhase(fd){
+  const n=fd.t.length, ph=new Float64Array(n); let acc=0;
+  for(let i=1;i<n;i++){ acc+=0.5*(fd.fcyc[i-1]+fd.fcyc[i])*(fd.t[i]-fd.t[i-1]); ph[i]=2*Math.PI*acc; }
+  return ph;
+}
+/* interpolate the frame set at playback time t */
+function liveStateAt(t){
+  const fd=LIVE.fd; if(!fd) return null;
+  const T=fd.t[fd.t.length-1];
+  t=Math.min(Math.max(t,0),T);
+  let j=0; while(j<fd.t.length-2 && fd.t[j+1]<t) j++;
+  const jn=Math.min(j+1,fd.t.length-1);
+  const t0=fd.t[j], t1=fd.t[jn], u=t1>t0?Math.min(Math.max((t-t0)/(t1-t0),0),1):0;
+  const mix=(a,b)=>a+(b-a)*u;
+  const L0=LIVE.levels[j], L1=LIVE.levels[jn], B0=LIVE.bb[j], B1=LIVE.bb[jn];
+  return {t, rpm:mix(fd.rpm[j],fd.rpm[jn]), load:mix(fd.load[j],fd.load[jn]),
+    gear:(fd.gear&&fd.gear[j])||1, mdot:mix(fd.mdot[j],fd.mdot[jn]),
+    Tport:mix(fd.Tport[j],fd.Tport[jn]), fcyc:mix(fd.fcyc[j],fd.fcyc[jn]),
+    phi:mix(LIVE.phase[j],LIVE.phase[jn]),
+    spl:mix(L0.spl,L1.spl), dba:mix(L0.dba,L1.dba),
+    bb:mix(L0.bb,L1.bb), bbdba:mix(L0.bbdba,L1.bbdba),
+    tot:mix(L0.tot,L1.tot), totdba:mix(L0.totdba,L1.totdba),
+    fpk:mix(B0.fpk,B1.fpk)};
+}
+/* flow at the tip for one frame: mirrors broadbandLevels (noise.flow_state) */
+function liveFlow(P,st){
+  const ex=P.exhaust||{}, sim=P.sim||{}, tp=ex.tailpipe||{};
+  const d_tip=(tp.d??60)*1e-3, n_tips=(tp.n_per_side??1)*2;
+  const A_tot=Math.max(n_tips*Math.PI*d_tip*d_tip/4,1e-9);
+  let x=0; const hd=ex.header||{};
+  x+=((hd.primary_L??0)+(hd.collector_L??0))*1e-3;
+  for(const k of ["cat","section1","mid_front","resonator","mid_rear"]){
+    const c=ex[k]||{};
+    if((c.L??0)>0 && ((k==="cat"||k==="resonator")?c.enabled!==false:true)) x+=c.L*1e-3;
+  }
+  const mu=ex.muffler||{}; if(mu.enabled!==false) x+=(mu.L??0)*1e-3;
+  x+=(tp.L??0)*1e-3;
+  const T_amb=sim.T_amb_K??T_AMB;
+  const L0=sim.L_cool_m??4.0, ref=sim.L_cool_mdot_ref??0.22, gain=sim.L_cool_flow_gain??0.9;
+  const ratio=Math.max(st.mdot,0.01)/Math.max(ref,1e-6);
+  const L_cool=L0*Math.min(Math.max(1+gain*(ratio-1),0.25),2.5);
+  const Tw=T_amb+(sim.T_wall_frac??0.0)*(st.Tport-T_amb);
+  const T_tip=Tw+(st.Tport-Tw)*Math.exp(-x/Math.max(L_cool,0.1));
+  const rho=P_ATM/(R_AIR*T_tip), c=Math.sqrt(GAMMA*R_AIR*T_tip);
+  const U_pk=2.5*(2*st.mdot/(rho*A_tot));
+  const Q=st.mdot/rho;
+  return {T_tip,U_pk,U_mean:Q/A_tot,c,rho,A_tot,d_tip,n_tips,x_tot:x};
+}
+/* serial stage list of the exhaust, lengths straight from the preset */
+function exhaustStages(P){
+  const ex=P.exhaust||{}, out=[];
+  const hd=ex.header||{};
+  const pl=(hd.primary_L??0)/1000, cl=(hd.collector_L??0)/1000;
+  if(pl>0) out.push({id:"primaries",label:"primaries",L:pl,d:hd.primary_d??37,kind:"pipe"});
+  if(cl>0) out.push({id:"collector",label:"collector",L:cl,d:hd.collector_d??56,kind:"pipe"});
+  const add=(k,label,kind,dkey)=>{
+    const c=ex[k]||{};
+    const on=(k==="cat"||k==="resonator")?c.enabled!==false:true;
+    if(on && (c.L??0)>0) out.push({id:k,label,L:c.L/1000,d:c[dkey]??57,kind});
+  };
+  add("cat","cat","cat","body_d");
+  add("section1","section 1","pipe","d");
+  const hp=ex.hpipe||{};
+  out.push({id:"hpipe",label:"H-pipe",L:0,d:hp.d??57,kind:"hpipe",enabled:hp.enabled!==false,gap:hp.L??0});
+  add("mid_front","mid front","pipe","d");
+  add("resonator","resonator","res","body_d");
+  add("mid_rear","mid rear","pipe","d");
+  const mu=ex.muffler||{};
+  if(mu.enabled!==false && (mu.L??0)>0)
+    out.push({id:"muffler",label:"muffler",L:mu.L/1000,d:mu.inlet_d??57,kind:"muffler",
+      height:mu.height??175,width:mu.width??200});
+  const tp=ex.tailpipe||{};
+  if((tp.L??0)>0) out.push({id:"tailpipe",label:"tailpipe",L:tp.L/1000,d:tp.d??60,kind:"pipe"});
+  let Ltot=0; for(const s of out) Ltot+=s.L;
+  return {stages:out,Ltot:Math.max(Ltot,1e-3)};
+}
+function drawLiveAt(t){
+  const st=liveStateAt(t); if(!st) return;
+  drawLive(st,P); drawLiveNoise(st,P); updateLiveReadout(st,liveFlow(P,st));
+}
+let liveRaf=null;
+function stopLiveAnim(){ if(liveRaf){ cancelAnimationFrame(liveRaf); liveRaf=null; } }
+function startLiveAnim(t0,dur){
+  stopLiveAnim();
+  const tick=()=>{
+    const t=audioCtx.currentTime-t0;
+    if(t>dur){ stopLiveAnim(); if(LIVE.fd) drawLiveAt(LIVE.fd.t[LIVE.fd.t.length-1]); return; }
+    if(t>=0) drawLiveAt(t);
+    liveRaf=requestAnimationFrame(tick);
+  };
+  liveRaf=requestAnimationFrame(tick);
+}
+/* ---------------- engine + exhaust schematic ---------------- */
+function drawLive(st,P){
+  const cv=$("live"); if(!cv) return;
+  const dpr=window.devicePixelRatio||1;
+  const W=Math.max(cv.clientWidth,640), H=330;
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){
+    cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr); cv.style.height=H+"px";
+  }
+  const ctx=cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+  ctx.font="10px ui-monospace,SFMono-Regular,Menlo,monospace"; ctx.textBaseline="alphabetic";
+  if(!st){
+    ctx.fillStyle="#6d7b8d"; ctx.font="12px ui-sans-serif,system-ui";
+    ctx.fillText("Press Run sweep, then Play — the engine, the gas pulses and the noise spectrum animate here.",16,30);
+    return;
+  }
+  const e=P.engine||{}, ord=e.firing_order||[1,5,3,6,2,4], nCyl=ord.length;
+  const off={}; ord.forEach((c,k)=>{ off[c]=k*720/nCyl; });
+  const cycDeg=((st.phi/(2*Math.PI)*720)%720+720)%720;   // 0..720°, 0 = cyl-firing TDC reference
+  const stroke=e.stroke_mm??91, rodR=e.rod_ratio??1.55;
+  const r=stroke/2, l=rodR*stroke;
+  /* ---- engine ---- */
+  ctx.fillStyle="#93a0b0";
+  ctx.fillText("ENGINE  "+nCyl+"-cyl inline · firing order "+ord.join("-")+" · cycle "+cycDeg.toFixed(0)+"° · crank 1 "+(cycDeg%360).toFixed(0)+"°",18,15);
+  const x0=18, dialW=122, x1=W-dialW;
+  const bTop=32, bBot=138, bH=bBot-bTop, pH=15;
+  const cw=Math.min(74,(x1-x0)/nCyl-10);
+  const gap=Math.max(6,(x1-x0-nCyl*cw)/(nCyl-1));
+  const travel=bH-10-pH-4;
+  const COL=[["#2a1a12","#ff8a3d","PWR"],["#211a2c","#a98bff","EXH"],["#12202c","#4aa3ff","INT"],["#1a2029","#8794a8","CMP"]];
+  let fireCyl=-1, fireA=1e9;
+  for(let k=0;k<nCyl;k++){
+    const cyl=k+1, bx=x0+k*(cw+gap);
+    const a=((cycDeg+(off[cyl]??0))%720+720)%720;       // 0 = TDC firing for this cylinder
+    if(a<fireA){ fireA=a; fireCyl=cyl; }
+    const th=(a%360)*Math.PI/180;
+    const s=r*Math.cos(th)+Math.sqrt(l*l-r*r*Math.sin(th)*Math.sin(th));
+    const u=(s-(l-r))/(2*r);                             // 0 TDC, 1 BDC
+    const py=bTop+5+u*travel;
+    const ph=a<180?0:a<360?1:a<540?2:3;                  // power / exhaust / intake / compression
+    ctx.fillStyle=COL[ph][0]; ctx.fillRect(bx,bTop,cw,bH);
+    const firing=a<18&&st.load>0.05;
+    if(ph===0){
+      const inten=Math.max(st.load*(1-a/180),0);
+      ctx.fillStyle="rgba(255,120,40,"+(0.08+0.5*inten).toFixed(3)+")";
+      ctx.fillRect(bx,bTop,cw,bH);
+    }
+    ctx.strokeStyle=firing?"#f0a13a":"#2a3442"; ctx.lineWidth=firing?2:1;
+    ctx.strokeRect(bx+0.5,bTop+0.5,cw-1,bH-1); ctx.lineWidth=1;
+    // piston + rod down to the crank throw
+    ctx.strokeStyle="#3a4657"; ctx.beginPath();
+    ctx.moveTo(bx+cw/2,py+pH);
+    ctx.lineTo(bx+cw/2+Math.sin(th)*travel*0.5,bBot+11);
+    ctx.stroke();
+    ctx.fillStyle=firing?"#ffd08a":"#7f8ea3"; ctx.fillRect(bx+3,py,cw-6,pH);
+    ctx.fillStyle="#0a0d11"; ctx.fillRect(bx+3,py+pH-3,cw-6,3);
+    ctx.fillStyle="#93a0b0"; ctx.fillText(String(cyl),bx+cw/2-3,bBot+24);
+    ctx.fillStyle=COL[ph][1]; ctx.fillText(COL[ph][2],bx+3,bTop+bH-6);
+  }
+  // crank dial
+  const cx=W-62, cy=86, R=34;
+  ctx.strokeStyle="#242c37"; ctx.beginPath(); ctx.arc(cx,cy,R,0,2*Math.PI); ctx.stroke();
+  const ca=(cycDeg%360)*Math.PI/180;
+  ctx.strokeStyle="#f0a13a"; ctx.lineWidth=2; ctx.beginPath();
+  ctx.moveTo(cx,cy); ctx.lineTo(cx+Math.sin(ca)*R,cy-Math.cos(ca)*R); ctx.stroke(); ctx.lineWidth=1;
+  ctx.fillStyle="#4a5666"; ctx.beginPath(); ctx.arc(cx,cy,3,0,2*Math.PI); ctx.fill();
+  ctx.fillStyle="#93a0b0"; ctx.fillText("crank "+(cycDeg%360).toFixed(0)+"°",cx-28,cy+R+14);
+  ctx.fillText(st.rpm.toFixed(0)+" rpm",cx-24,cy+4);
+  ctx.fillStyle=(st.load>0.05&&fireA<18)?"#f0a13a":"#6d7b8d";
+  ctx.fillText(st.load>0.05?("last fire: cyl "+fireCyl+" ("+fireA.toFixed(0)+"° ago)"):"overrun — no fuel",cx-62,cy-R-8);
+  /* ---- exhaust geometry ---- */
+  const ySep=160;
+  ctx.strokeStyle="#1b2430"; ctx.beginPath(); ctx.moveTo(0,ySep); ctx.lineTo(W,ySep); ctx.stroke();
+  const flow=liveFlow(P,st);
+  const {stages,Ltot}=exhaustStages(P);
+  const ex0=18, ex1=W-100;
+  const ppm=(ex1-ex0)/Ltot;                               // px per metre of gas path
+  const railA=226, railB=274, yMid=(railA+railB)/2;
+  const pxD=mm=>Math.max(3.5,Math.min(52,mm*0.185));
+  const pos=[]; let xc=ex0;
+  for(const s of stages){ pos.push([xc,xc+s.L*ppm]); xc+=s.L*ppm; }
+  ctx.fillStyle="#93a0b0";
+  ctx.fillText("EXHAUST  "+stages.map(s=>s.id).join(" → ")+"  ·  "+(Ltot*1000).toFixed(0)+" mm path · T tip "+flow.T_tip.toFixed(0)+" K · U mean "+flow.U_mean.toFixed(1)+" m/s · U_pk "+flow.U_pk.toFixed(0)+" m/s",18,177);
+  const rr=(x,y,w,h,r)=>{
+    r=Math.max(0,Math.min(r,w/2,h/2));
+    ctx.beginPath(); ctx.moveTo(x+r,y); ctx.lineTo(x+w-r,y); ctx.quadraticCurveTo(x+w,y,x+w,y+r);
+    ctx.lineTo(x+w,y+h-r); ctx.quadraticCurveTo(x+w,y+h,x+w-r,y+h); ctx.lineTo(x+r,y+h);
+    ctx.quadraticCurveTo(x,y+h,x,y+h-r); ctx.lineTo(x,y+r); ctx.quadraticCurveTo(x,y,x+r,y); ctx.closePath();
+  };
+  const fillMap={pipe:"#31404f",cat:"#3c4a5c",res:"#3c4a5c",muffler:"#46566a"};
+  const stg=stages.map((s,i)=>({s,x0:pos[i][0],x1:pos[i][1]}));
+  // pipes, cat, resonator: one rail per bank
+  for(const g of stg){
+    const s=g.s, w=Math.max(g.x1-g.x0,1.5);
+    if(s.kind==="hpipe"){
+      if(s.enabled){
+        const xh=g.x0+2;
+        ctx.fillStyle="#31404f"; ctx.fillRect(xh-3,railA,6,railB-railA);
+      }
+      continue;
+    }
+    if(s.kind==="muffler"||s.kind==="tailpipe") continue;
+    const h=pxD(s.d);
+    for(const rail of [railA,railB]){
+      ctx.fillStyle=fillMap[s.kind]||fillMap.pipe;
+      rr(g.x0,rail-h/2,Math.max(w-1.5,2),h,Math.min(h/2,6)); ctx.fill();
+    }
+  }
+  // muffler can (shared)
+  for(const g of stg){
+    if(g.s.kind!=="muffler") continue;
+    const w=Math.max(g.x1-g.x0-2,8), mh=Math.min(52,pxD(g.s.height));
+    ctx.fillStyle=fillMap.muffler; rr(g.x0+1,yMid-mh/2,w,mh,5); ctx.fill();
+    ctx.strokeStyle="#242c37"; ctx.stroke();
+    ctx.fillStyle="#93a0b0";
+    ctx.fillText("muffler "+Math.round(g.s.width)+"×"+Math.round(g.s.height)+" mm · "+Math.round(g.s.L*1000)+" long",g.x0+2,yMid-mh/2-4);
+  }
+  // tailpipe + tips
+  const tpStage=stg.find(g=>g.s.kind==="tailpipe");
+  const tx0=tpStage?tpStage.x0:ex1, tx1=tpStage?tpStage.x1:ex1;
+  const tipD=((P.exhaust||{}).tailpipe||{}).d??60;
+  const nPer=((P.exhaust||{}).tailpipe||{}).n_per_side??1;
+  for(const rail of [railA,railB]){
+    const h=pxD(tpStage?tpStage.s.d:tipD);
+    ctx.fillStyle=fillMap.pipe; rr(tx0,rail-h/2,Math.max(tx1-tx0,2),h,h/2); ctx.fill();
+    for(let t=0;t<nPer;t++){
+      const ty=rail+(t-(nPer-1)/2)*h*1.7;
+      ctx.beginPath(); ctx.arc(tx1+7,ty,Math.max(3.2,h*0.6),0,2*Math.PI);
+      ctx.fillStyle="#5a6c80"; ctx.fill(); ctx.strokeStyle="#242c37"; ctx.stroke();
+    }
+  }
+  // stage labels (only where the text fits)
+  ctx.fillStyle="#6d7b8d";
+  for(const g of stg){
+    const s=g.s; if(s.kind==="hpipe"||s.kind==="muffler"||s.kind==="tailpipe") continue;
+    const w=g.x1-g.x0, mid=(g.x0+g.x1)/2, tw=ctx.measureText(s.label).width;
+    if(tw>w+8) continue;
+    ctx.fillText(s.label,mid-tw/2,192);
+  }
+  ctx.fillStyle="#6d7b8d";
+  ctx.fillText("tips "+(nPer*2)+"×"+Math.round(tipD)+" mm",tx1-10,yMid+26);
+  // H-pipe label
+  for(const g of stg){
+    if(g.s.kind==="hpipe"&&g.s.enabled){
+      ctx.fillStyle="#6d7b8d";
+      ctx.fillText("H-pipe "+Math.round(g.s.gap)+" mm",g.x0-24,railB+14);
+    }
+  }
+  // microphone
+  ctx.beginPath(); ctx.arc(W-24,yMid,6,0,2*Math.PI); ctx.fillStyle="#5fd08a"; ctx.fill();
+  ctx.fillStyle="#6d7b8d";
+  ctx.fillText("mic",W-32,yMid+20);
+  ctx.fillText((((P.sim||{}).mic||{}).dist??1).toFixed(1)+" m",W-40,yMid+32);
+  // gas pulses: move at the mean flow speed (px/s = m/s · px/m)
+  const nP=Math.max(10,Math.round(Ltot/0.28));
+  const travelM=(flow.U_mean*st.t)%Ltot;
+  for(let k=0;k<nP;k++){
+    const sm=((k/nP)*Ltot+travelM)%Ltot, px=ex0+sm*ppm;
+    for(const rail of [railA,railB]){
+      ctx.beginPath(); ctx.arc(px,rail,2.4+1.5*st.load,0,2*Math.PI);
+      ctx.fillStyle="rgba(255,176,78,"+(0.22+0.62*st.load).toFixed(2)+")"; ctx.fill();
+    }
+  }
+}
+/* ---------------- noise spectrum + level meters ---------------- */
+function drawLiveNoise(st,P){
+  const cv=$("livenoise"); if(!cv) return;
+  const dpr=window.devicePixelRatio||1;
+  const W=Math.max(cv.clientWidth,640), H=132;
+  if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){
+    cv.width=Math.round(W*dpr); cv.height=Math.round(H*dpr); cv.style.height=H+"px";
+  }
+  const ctx=cv.getContext("2d"); ctx.setTransform(dpr,0,0,dpr,0,0); ctx.clearRect(0,0,W,H);
+  ctx.font="10px ui-monospace,SFMono-Regular,Menlo,monospace"; ctx.textBaseline="alphabetic";
+  if(!st){
+    ctx.fillStyle="#6d7b8d";
+    ctx.fillText("broadband flow-noise spectrum (readout only — not mixed into the WAV)",16,24);
+    return;
+  }
+  const x0=44, x1=W-292, y0=H-18, y1=20;
+  const fLo=25, fHi=20000, lnLo=Math.log(fLo), lnHi=Math.log(fHi);
+  const fx=f=>x0+(Math.log(f)-lnLo)/(lnHi-lnLo)*(x1-x0);
+  const fp=Math.min(Math.max(st.fpk,40),6000);
+  let pk=0;
+  for(let i=0;i<=200;i++){
+    const f=fLo*Math.pow(fHi/fLo,i/200), v=noiseShapePower(f,fp);
+    if(v>pk) pk=v;
+  }
+  const dbAt=f=>{ const v=noiseShapePower(f,fp); return v>0?10*Math.log10(v/pk):-90; };
+  const fy=db=>y0+Math.min(0,Math.max(-60,db))/60*(y1-y0);
+  for(const db of [0,-20,-40]){
+    ctx.strokeStyle="#1e2632"; ctx.beginPath(); ctx.moveTo(x0,fy(db)); ctx.lineTo(x1,fy(db)); ctx.stroke();
+    ctx.fillStyle="#5f6b7a"; ctx.fillText(db+" dB",2,fy(db)+3);
+  }
+  ctx.beginPath();
+  for(let i=0;i<=200;i++){
+    const f=fLo*Math.pow(fHi/fLo,i/200), x=fx(f), y=fy(dbAt(f));
+    if(i) ctx.lineTo(x,y); else ctx.moveTo(x,y);
+  }
+  ctx.strokeStyle="#b06cff"; ctx.lineWidth=1.5; ctx.stroke(); ctx.lineWidth=1;
+  ctx.lineTo(x1,y0); ctx.lineTo(x0,y0); ctx.closePath();
+  ctx.fillStyle="rgba(176,108,255,0.12)"; ctx.fill();
+  const xpk=fx(fp);
+  ctx.strokeStyle="#f0a13a"; ctx.setLineDash([3,3]);
+  ctx.beginPath(); ctx.moveTo(xpk,y1); ctx.lineTo(xpk,y0); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle="#f0a13a"; ctx.fillText("f_pk "+fp.toFixed(0)+" Hz",Math.min(xpk+4,x1-62),y1+1);
+  const xc8=fx(8000);
+  if(xc8<x1-2){
+    ctx.strokeStyle="#2a3442"; ctx.beginPath(); ctx.moveTo(xc8,y1); ctx.lineTo(xc8,y0); ctx.stroke();
+    ctx.fillStyle="#5f6b7a"; ctx.fillText("8 kHz ceiling",xc8+3,y0-5);
+  }
+  ctx.fillStyle="#5f6b7a";
+  for(const f of [31.5,63,125,250,500,1000,2000,4000,8000,16000])
+    ctx.fillText(f<1000?String(f):(f/1000+"k"),fx(f)-7,y0+13);
+  // level meters (40..110 dBA scale)
+  const bx0=W-280, bw=W-14-bx0;
+  const rows=[["tonal dBA",st.dba,"#4aa3ff"],["broadband dBA",st.bbdba,"#b06cff"],["total dBA",st.totdba,"#5fe08a"]];
+  rows.forEach((row,i)=>{
+    const y=12+i*38;
+    ctx.fillStyle="#93a0b0"; ctx.fillText(row[0],bx0,y+10);
+    ctx.fillStyle="#1c2531"; ctx.fillRect(bx0,y+16,bw,10);
+    const fr=Math.min(Math.max((row[1]-40)/70,0),1);
+    ctx.fillStyle=row[2]; ctx.fillRect(bx0,y+16,bw*fr,10);
+    ctx.fillText(row[1].toFixed(1),bx0+bw-34,y+10);
+  });
+}
+/* ---------------- readout cells ---------------- */
+const RO_FIELDS=[["rpm","rpm",0],["load","load",0],["gear","gear",0],["speed","speed km/h",0],
+  ["cyc","cycle Hz",0],["crank","crank 1 °",0],["fire","last fire",0],["mdot","mdot g/s",0],
+  ["tp","T port K",0],["tt","T tip K",0],["upk","U_pk m/s",0],["um","U mean m/s",0],
+  ["fpk","f_pk Hz",0],["spl","tonal SPL",0],["dba","tonal dBA",0],["bb","broadband SPL",0],
+  ["bbdba","broadband dBA",0],["tot","total SPL",0],["totdba","total dBA",0],["t","time s",0]];
+function buildLiveReadout(){
+  const el=$("liveRo"); if(!el) return;
+  el.innerHTML=RO_FIELDS.map(f=>`<div><b>${f[1]}</b><span id="ro_${f[0]}">—</span></div>`).join("");
+}
+function updateLiveReadout(st,flow){
+  if(!st||!flow) return;
+  const set=(k,v)=>{ const el=$("ro_"+k); if(el) el.textContent=v; };
+  const gb=P.gearbox||{}, ratios=gb.ratios||[1], fdr=gb.final_drive??3.62, rw=gb.tire_radius_m??0.33;
+  const gr=ratios[Math.min(Math.max((st.gear|0)-1,0),ratios.length-1)]||1;
+  const kmh=((st.rpm/60)*2*Math.PI*rw)/(gr*fdr)*3.6;
+  const cycDeg=((st.phi/(2*Math.PI)*720)%720+720)%720;
+  const ord=(P.engine&&P.engine.firing_order)||[1,5,3,6,2,4], nCyl=ord.length;
+  let fcyl=ord[0], best=1e9;
+  ord.forEach((c,k)=>{ const a=((cycDeg+k*720/nCyl)%720+720)%720; if(a<best){ best=a; fcyl=c; } });
+  set("rpm",st.rpm.toFixed(0)); set("load",st.load.toFixed(2)); set("gear",String(st.gear??"—"));
+  set("speed",kmh.toFixed(0)); set("cyc",st.fcyc.toFixed(1)); set("crank",(cycDeg%360).toFixed(0));
+  set("fire",st.load>0.05?("cyl "+fcyl+" · "+best.toFixed(0)+"° ago"):"— (overrun)");
+  set("mdot",(st.mdot*1000).toFixed(1)); set("tp",st.Tport.toFixed(0)); set("tt",flow.T_tip.toFixed(0));
+  set("upk",flow.U_pk.toFixed(0)); set("um",flow.U_mean.toFixed(1)); set("fpk",st.fpk.toFixed(0));
+  set("spl",st.spl.toFixed(1)); set("dba",st.dba.toFixed(1));
+  set("bb",st.bb.toFixed(1)); set("bbdba",st.bbdba.toFixed(1));
+  set("tot",st.tot.toFixed(1)); set("totdba",st.totdba.toFixed(1));
+  set("t",st.t.toFixed(2));
+  LIVE.lastSt=st;
+}
 /* app state */
 let lastSamples=null, lastFs=48000, audioCtx=null, srcNode=null, lastFd=null;
 async function run(){
@@ -1069,6 +1448,8 @@ async function run(){
     drawSpectrum(ol.all,fd.fcyc[iPeak],u.fMax);
     drawTrace(levels,fd.rpm);
     renderOrders(ol);
+    LIVE.fd=fd; LIVE.levels=levels; LIVE.bb=bb; LIVE.phase=livePhase(fd); LIVE.iPeak=iPeak;
+    buildLiveReadout(); drawLiveAt(fd.t[iPeak]);
     const lp=levels[iPeak];
     $("splBig").textContent=lp.totdba.toFixed(1)+" dBA";
     $("splSub").textContent="total (tonal + broadband, est) @ mic, "+lp.rpm.toFixed(0)+" rpm, load "+lp.load.toFixed(2)
@@ -1107,19 +1488,28 @@ function play(){
   let peak=0; for(let i=0;i<lastSamples.length;i++){ const v=lastSamples[i]*scale; if(Math.abs(v)>peak) peak=Math.abs(v); }
   const g=peak>0.98?0.98/peak:1;
   for(let i=0;i<lastSamples.length;i++) ch[i]=lastSamples[i]*scale*g;
-  srcNode=audioCtx.createBufferSource(); srcNode.buffer=buf; srcNode.connect(audioCtx.destination); srcNode.start();
+  srcNode=audioCtx.createBufferSource(); srcNode.buffer=buf; srcNode.connect(audioCtx.destination);
+  const t0=(audioCtx.currentTime||0)+0.02;
+  srcNode.onended=()=>{ stopLiveAnim(); };
+  srcNode.start(t0);
   $("stopBtn").disabled=false;
+  startLiveAnim(t0, lastSamples.length/lastFs);
 }
 $("runBtn").onclick=run;
 $("playBtn").onclick=play;
-$("stopBtn").onclick=()=>{ if(srcNode){try{srcNode.stop();}catch(e){} } };
+$("stopBtn").onclick=()=>{ stopLiveAnim(); if(srcNode){try{srcNode.stop();}catch(e){} } if(LIVE.lastSt) drawLiveAt(LIVE.lastSt.t); };
 $("wavBtn").onclick=()=>{
   if(!lastSamples) return;
   const blob=window.Exh.encodeWav(lastSamples,lastFs,1/(P_REF*Math.pow(10,132.0/20)));
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="exhaust_sweep.wav"; a.click();
 };
 buildControls();
-window.addEventListener("resize",()=>{ if(lastFd){ /* redraw cheaply not stored; skip */ } });
+buildLiveReadout();
+drawLive(null,P); drawLiveNoise(null,P);
+window.addEventListener("resize",()=>{
+  if(LIVE.lastSt) drawLiveAt(LIVE.lastSt.t);
+  else { drawLive(null,P); drawLiveNoise(null,P); }
+});
 </script>
 </body>
 </html>

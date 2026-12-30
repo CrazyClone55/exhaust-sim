@@ -266,3 +266,21 @@ arrive.
 replaced with an assumed value, plus a `_notes` string describing the intended physical
 change. Those annotations are the provenance for anything not listed in §1-§3 above; the
 stock preset has neither key.
+
+## 9. Other engines
+
+Two presets model other cars and carry their own `engine` and `gearbox` blocks with the
+shared `sim` block. Their full parameter tables, with per-value `[spec]` / `[measured]` /
+`[estimate]` tags and source URLs, are in the research notes named in each file's
+`provenance` string:
+
+| Preset | Research note | Engine | Notes |
+|---|---|---|---|
+| `data/nissan_vq35de_350z_stock.json` | `research/vq35de_350z.md` | VQ35DE 3.5 V6, 2003–2006 350Z, 287 hp | bore 95.5 / stroke 81.4 mm, 10.3:1, 6600 rpm redline, firing order 1-2-3-4-5-6, banks [1,3,5] / [2,4,6], FS6R31A 6MT |
+| `data/audi_s4_3.0t_supercharged_stock.json` | `research/ea837_s4.md` | EA837 3.0 TFSI supercharged V6, B8 S4, 333 PS | bore 84.5 / stroke 89.0 mm, 10.3:1, 7000 rpm redline, firing order 1-4-3-6-2-5, boost folded into `ve_curve` (no compressor stage), fixed exhaust cam |
+
+Values that the model cannot represent are stated in each file's `note` strings rather than
+silently dropped: the S4 has no compressor/intercooler model and a constant `T_intake_K`,
+the 350Z has no measured muffler internals (absorptive `loss_a` follows the E46 convention),
+and both use the E46-fitted `sim.noise_k` and the inline-six source model with a two-bank
+split.

@@ -58,7 +58,7 @@ Read off the code, not the docs:
 | Radiation term | `network.py:190` — `fac = i·ω·ρ_amb/(4π) · Y_rad · e^{-ikr}/r`, per tailpipe, **free field (4π), no ground reflection** |
 | Microphone | `sim.mic = {dist 1.0, offset 0.9, height 0.35}` → 42.0° from the pipe axis, slant distance 1.345 m; path lengths to the tips are **1.011 / 1.041 m** (near pair) and 1.811 / 1.929 m (mirror-side pair), so the effective distance is ≈ 1.03 m |
 | Weighting | A-weighting applied in the frequency domain (`audio.dba`); `spl_db`/`dba` are **tonal only** (harmonics ≤ `--fmax`, 4 kHz in the tables here) |
-| Broadband | `noise_*` is reported separately by `analyze`/`sweep` and power-summed into `total_spl_db`/`total_dba`; the noise constant is under recalibration (`sim.noise_k`, see `noise.py` / `tests/test_noise.py`) and no broadband level is quoted in this document |
+| Broadband | `noise_*` is reported separately by `analyze`/`sweep` and power-summed into `total_spl_db`/`total_dba`; `sim.noise_k = 0.0045` is fitted on the E46 only (see `noise.py` / `tests/test_noise.py`) and no broadband level is treated as a validated measurement; the shape is `q/(1+q²)^1.5` with a 4th-order 8 kHz ceiling |
 | Reference | `P_REF = 20 µPa`; `--spl-ref` only sets the WAV gain (`audio.spl_ref_scale`), i.e. "0 dBFS ⇔ spl_ref dB SPL" |
 | Dead knob | `sim.spl_cal_db` (0.0) exists in the preset and is **never read** by any code path |
 
@@ -365,12 +365,14 @@ mic at 0.5 m/45° pins the anchor to ±1 dB (type approval itself would then be 
    0.65 dB excess at 1 kHz. All of these are inside the ±6 dB band; at the orders that
    actually carry the 6000 WOT total (150/300 Hz) the radiation fit is within 0.05 dB.
 4. **Broadband layer is a constant, not a measurement.** `sim.noise_k = 0.0045` is
-   calibrated so that the broadband floor sits 14.1 dB below the tonal level at 6000 rpm WOT
-   (10.3 dB at 7000, 6.2 dB at 8000; `exhaustsim/noise.py`, `tests/test_noise.py`). Its
-   absolute level has no measurement behind it, but its leverage on the reported total is
-   small: halving or doubling `noise_k` moves the total dBA at 6000 WOT by −0.3 / +0.7 dB
-   (99.5 / 100.5 against 99.8 dBA, the ×1 value; §8.10). The tonal validation above is
-   independent of it: `spl_db`/`dba` are tonal-only.
+   calibrated so that the broadband floor sits 13.2 dB below the tonal level at 6000 rpm
+   WOT in SPL (92.8 / 90.0 dBA against tonal 106.0 / 98.9; total 99.4 dBA) and the
+   spectral shape `q/(1+q²)^1.5` with a 4th-order ceiling at 8 kHz
+   (`exhaustsim/noise.py`, `tests/test_noise.py`). Its absolute level has no measurement
+   behind it, but its leverage on the reported total is small: halving or doubling
+   `noise_k` moves the total dBA at 6000 WOT by −0.25 / +0.47 dB (99.2 / 99.9 against
+   99.4 dBA, the ×1 value; §8.10). The tonal validation above is independent of it:
+   `spl_db`/`dba` are tonal-only.
 5. **Only one hard datum exists for a stock car**, and it is a *declared* type-approval
    figure: German roadside practice allows +5 dB against the registration value, so a legal
    stock car may read up to ~98 dB(A) at 0.5 m/45°/5925 rpm. Treat 93 as the design point,
@@ -437,7 +439,7 @@ item 1's script preview line still prints the pre-fix order list.
 | 8 | End correction 0.6 r vs 0.3 r | 0.30 / 0.30 / 0.30 | inherited (measured pre-pulse-law) | Doubling the end correction moved the pre-pulse-law 6000 WOT 107.2 → 107.0 dB SPL and 98.5 → 98.3 dBA, 8000 rpm 0.3 dB (§8 item 3). Not re-run on the current tree; the current levels are 6000 WOT 106.0 / 98.9, 8000 WOT 103.3 / 98.8. The carried half-width is unchanged. |
 | 9 | Wall temperature floor `T_wall_frac` 0.85 | 0.5 / 0.4 / 0.4 | **re-measured** | Scratch copies of the stock preset via `--preset`, 6000 WOT: 0.5 → 105.6 / 98.6 dBA; 0.85 → 106.0 / 98.9; 1.0 → 106.1 / 99.0; 0.0 → 105.9 / 98.8. Non-monotone but bounded to 0.5 dB SPL / 0.4 dBA (carried as 0.5 / 0.4). |
 | 10 | Plane-wave vs 3-D modes in the muffler | 0.0 / 0.0 / 0.0 | **re-measured** | First transverse cut-on of the 1200 × 200 × 175 mm can: c/(2·0.20 m) = 1.70 kHz with c = 680 m/s hot gas (1.94 kHz on the 175 mm side; 0.86 kHz at 343 m/s ambient). **All tonal energy is below 1 kHz**: truncating at 1 kHz, 1.7, 2, 4 and 8 kHz all return 106.0 dB SPL / 98.9 dBA (Δ < 0.001 dB); the strongest line above 500 Hz is n12 at 600 Hz, 79.7 dB, 26.3 dB under the total. 3-D propagation inside the can cannot move the reported number by 0.1 dB. |
-| 11 | Broadband constant `noise_k` (total only) | 0.0 / 0.0 / 0.8 | **re-measured** | Multiplicative assumption error: ×0.5 → total 99.4 dBA, ×1 → 99.7, ×2 → 100.4 at 6000 WOT (−0.3 / +0.7 dB). Does not touch the tonal numbers. |
+| 11 | Broadband constant `noise_k` (total only) | 0.0 / 0.0 / 0.5 | **re-measured** | Multiplicative assumption error: ×0.5 → total 99.2 dBA, ×1 → 99.4, ×2 → 99.9 at 6000 WOT (−0.25 / +0.47 dB), on the `q/(1+q²)^1.5` + 8 kHz ceiling shape. Does not touch the tonal numbers. The same `noise_k` is used for all presets, so for the S4 (broadband only 7.4 dB under tonal) this term is roughly twice as large. |
 
 **RSS** (independent terms, half-widths in dB):
 

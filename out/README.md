@@ -16,15 +16,17 @@ python3 tests/check_audio.py    # verify format, levels, spectrum, hashes vs man
 
 | file | schedule | dur (s) | tonal dB SPL / dBA | broadband dB SPL | total dB SPL / dBA | peak (dBFS) | bytes |
 |---|---|---|---|---|---|---|---|
-| `idle.wav` | idle 870 rpm, load 0 | 2.00 | 78.1 / 62.0 | -75.4 | 78.1 / 62.0 | -46.1 | 192046 |
-| `dyno_pull.wav` | 3rd gear, 1500→8000 rpm, WOT | 8.00 | 104.1 / 96.5 | 91.7 | 104.4 / 97.6 | -17.2 | 768046 |
-| `gears_2_3.wav` | 2nd then 3rd, WOT, 0.5 s lead-in | 7.80 | 104.4 / 97.7 | 93.3 | 104.8 / 98.9 | -17.2 | 748846 |
-| `wot_rpm_steps.wav` | 6 × 1.0 s WOT steps, 2000…8000 rpm | 6.00 | 104.2 / 96.9 | 92.6 | 104.5 / 98.1 | -17.7 | 576046 |
+| `idle.wav` | idle 870 rpm, load 0 | 2.00 | 78.1 / 62.0 | -75.2 | 78.1 / 62.0 | -46.1 | 192046 |
+| `dyno_pull.wav` | 3rd gear, 1500→8000 rpm, WOT | 8.00 | 104.1 / 96.5 | 91.6 | 104.4 / 97.3 | -17.9 | 768046 |
+| `gears_2_3.wav` | 2nd then 3rd, WOT, 0.5 s lead-in | 7.80 | 104.4 / 97.7 | 93.3 | 104.8 / 98.5 | -17.6 | 748846 |
+| `wot_rpm_steps.wav` | 6 × 1.0 s WOT steps, 2000…8000 rpm | 6.00 | 104.2 / 96.9 | 92.6 | 104.5 / 97.7 | -18.2 | 576046 |
 
 `spl_ref_db` is recorded per file in `out/manifest.json`; `out/manifest.json`
 also carries the preset sha256, the `sim.noise_k` used for each render, the
 per-file schedule, peak, file size, sample rate, channels and sha256.
-No file clips (all peaks below -16 dBFS).
+No file clips (all peaks below -15 dBFS). These renders use the current broadband
+shape: `q/(1+q²)^1.5` with a 4th-order ceiling at 8 kHz (the old `(1+q²)^0.75`
+shelf put audible hiss/static above ~6 kHz at high rpm).
 
 ## What to listen for
 
@@ -47,7 +49,7 @@ No file clips (all peaks below -16 dBFS).
   4000, 6000, 7000, 8000 rpm, so you can compare operating points at constant
   load. Steady-state tonal levels (dB SPL): 104.2, 102.1, 101.7, 106.0, 106.1,
   103.3. Each step has a new pitch (n6 at 100/150/200/300/350/400 Hz) and a
-  brighter broadband hiss (Strouhal peak moves up with flow). The 6000 rpm step
+  broadband flow-noise floor (its Strouhal peak moves up with flow; the broadband layer is ~14 dB under the tonal level at 6000 rpm WOT). The 6000 rpm step
   is the spectral reference: dominant peak 300 Hz = firing order n6.
 
 ## Check status (`tests/check_audio.py`)

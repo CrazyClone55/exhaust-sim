@@ -449,18 +449,29 @@ Broadband noise (`noise.py`, `--noise` on by default): Lighthill-type power
 `W = K · ρ_tip · U_pk^8 · D² / c^5` with `U_pk = 2.5·U_mean` (peak/mean of a pulsed jet),
 `K = sim.noise_k · 10^{noise_gain_db/10}`, hemisphere
 radiation `p_rms = sqrt(ρ_amb c_amb W/(2π r²))`, and a Strouhal spectrum
-`f_peak = 0.2 U_pk/D` shaped as `q/(1+q²)^{0.75}` with `q = f/f_peak`, rendered by
-overlap-add of 2048-sample Hann frames (`hop 1024`, seed 7) and then gain-matched to the
-frame envelope `p_rms(t)` by the median ratio of block RMS (0.15 s blocks). It is added to
-the tonal signal `syn + nz` before the WAV write (noise off via `--no-noise` for tonal-only).
+`f_peak = 0.2 U_pk/D` (clamped to 40–6000 Hz), amplitude shaped by
+`noise_shape_amplitude(f, f_peak) = q/(1+q²)^1.5 / (1 + (f/8000 Hz)^4)` with `q = f/max(f_peak, 1 Hz)`
+and zero below 25 Hz — −12 dB/oct above `f_peak`, then a 4th-order (−24 dB/oct) ceiling
+above 8 kHz. The earlier `q/(1+q²)^{0.75}` shape rolled off at only −3 dB/oct to the
+Nyquist limit of the 48 kHz render, which put a near-flat hiss shelf across 7–24 kHz and was
+audible as static on high-rpm renders. The noise is rendered by overlap-add of 2048-sample
+Hann frames (`hop 1024`, seed 7), normalised by the weight sum **inside the kept signal
+range** (`wsum[win : win+n]`, clamped at 1e-6) so the first and last frame cannot divide by
+a partial weight sum and click, then gain-matched to the frame envelope `p_rms(t)` by the
+median ratio of block RMS (0.15 s blocks). It is added to the tonal signal `syn + nz` before
+the WAV write (noise off via `--no-noise` for tonal-only). The browser studio mirrors the
+same shape in `noiseShapePower` but does not mix the broadband layer into its WAV — it is
+readout only there.
 
-`sim.noise_k` is a free constant with no measurement behind it; it is being recalibrated so
-that the broadband floor sits roughly 10–15 dB below the tonal level at WOT instead of
-dominating the WAV peak. Its current value and the target envelope are in
-`exhaustsim/noise.py` and `tests/test_noise.py`; no broadband level is quoted in this
-documentation set. `sweep` and `analyze` report the tonal, broadband and total figures
-separately (`tonal_*`, `noise_*`, `total_*`), and `spl_db`/`dba` remain the tonal-only
-values.
+`sim.noise_k` (= 0.0045 in every preset, code default 0.02) is a free constant with no
+measurement behind it, fitted so the broadband floor sits roughly 10–15 dB below the tonal
+level at 6000–7000 rpm WOT on the E46 (92.8 dB SPL / 90.0 dBA against 106.0 / 98.9 tonal at
+6000 rpm WOT; 13.2 dB down in SPL). It is not rescaled per engine, so presets with smaller
+tip area (the supercharged S4) come out relatively louder in broadband. `sweep` and
+`analyze` report the tonal, broadband and total figures separately (`tonal_*`, `noise_*`,
+`total_*`), and `spl_db`/`dba` remain the tonal-only values. `noise_shape_amplitude` is the
+single source of truth (`audio.noise_shape_power` and the studio JS call it); see
+`tests/test_noise.py`, including `test_broadband_high_frequency_roll_off`.
 
 Calibration chain for the exported file (`audio.write_wav`):
 
