@@ -195,26 +195,22 @@ def test_broadband_high_frequency_roll_off(preset):
     (where the tonal harmonics stop) the render carried a near-flat hiss from
     6 kHz to Nyquist - audible as "static" at high rpm, since the 8th-power
     velocity law makes the broadband loudest there.  The shaping is now
-    q/(1+q^2)^1.5 / (1+(f/8000)^4): -12 dB/oct plus an 8 kHz ceiling.  At
-    6000 rpm WOT the old shape put ~-17 dB of the broadband power above 4 kHz;
-    the new one puts -27 dB (>10 kHz: -53 dB).
+    q/(1+q^2)^2 / (1+(f/8000)^4) on a Strouhal peak at f_pk = St U_mean/D
+    (197 Hz at 6000 rpm WOT): -18 dB/oct plus an 8 kHz ceiling -24 dB/oct.
+    Power above 4 kHz is -63 dB of the broadband total at 6000 rpm WOT (3000
+    dB: -80, 8000: -61) and above 10 kHz -96 dB, unmodulated.
 
     Branch 2 adds pulse-synchronous amplitude modulation (the blowdown flow
-    waveform, noise_pulse_mod).  Multiplying the shaped noise by a 150 Hz
+    waveform, noise_pulse_mod).  Multiplying the shaped noise by the
     firing-rate envelope convolves its spectrum with the modulation line
-    spectrum, so the eighth-power ceiling is smeared into sidebands.  At
-    6000-8000 rpm the baseline spectrum dominates and the high-frequency
-    fractions are unchanged (-27 / -52 dB); at 3000 rpm, where the Strouhal
-    peak is low and the unmodulated spectrum is very clean (-63.5 dB above
-    10 kHz), the sidebands add ~17 dB -> -46.6 dB (still ~18 dB SPL total
-    above 10 kHz on a 64.7 dB broadband, inaudible, and far below the old
-    -53 dB hiss shelf at 6000 rpm).  The 3000 rpm ceiling is relaxed to -42 dB
-    for the modulated render and the -55 dB floor is asserted for the
-    unmodulated one so the old guard stays in place.
+    spectrum, smearing the ceiling into sidebands, so the modulated render's
+    ceilings are looser here (measured at 6000: -52 dB above 4 kHz, -66 dB
+    above 10 kHz; 3000 rpm is dominated by sidebands at -43 dB); the
+    unmodulated render is checked separately below (floor -90 dB at 3000 rpm).
     """
     p = json.loads(json.dumps(preset))
-    for rpm, lim4, lim10 in ((3000.0, -30.0, -42.0), (6000.0, -22.0, -45.0),
-                             (8000.0, -21.0, -45.0)):
+    for rpm, lim4, lim10 in ((3000.0, -40.0, -40.0), (6000.0, -48.0, -60.0),
+                             (8000.0, -47.0, -58.0)):
         fd = _steady(p, rpm, 1.0, 0.7)
         nz, _ = noise.flow_noise(fd, p, fs=FS)
         z = nz[2048:-2048]
@@ -233,7 +229,55 @@ def test_broadband_high_frequency_roll_off(preset):
     Y = np.abs(np.fft.rfft(z * np.hanning(len(z)))) ** 2
     fr = np.fft.rfftfreq(len(z), 1.0 / FS)
     f10 = 10 * np.log10(Y[fr > 10000].sum() / Y.sum())
-    assert f10 < -55.0, f"unmodulated 3000 rpm: {f10:.1f} dB above 10 kHz"
+    assert f10 < -90.0, f"unmodulated 3000 rpm: {f10:.1f} dB above 10 kHz"
+
+
+# ---------------------------------------------------------------------------
+# (h2) the 0.4-6.4 kHz hiss regression: broadband must stay under the orders
+def test_broadband_does_not_dominate_mid_high_bands(preset):
+    """Regression for the rpm-dependent static heard in CLI renders.
+
+    With the Strouhal peak on the pulse velocity (f_pk = St U_pk/D, 493 Hz at
+    6000 rpm WOT) and a (1+q^2)^1.5 tail the broadband sat on top of the
+    tonal orders from 400 Hz to 6 kHz, and because W ~ U_pk^8 it grew with
+    rpm and vanished at load = 0 - exactly the reported "static that goes away
+    on a shift".  The peak must follow the cycle-mean velocity (f_pk = St
+    U_mean/D, 197 Hz at 6000 rpm WOT) and the tail is now (1+q^2)^2:
+    - f_pk tracks U_mean, not U_pk (197 Hz at 6000, 216 at 7000);
+    - the 400-3200 Hz octave bands of the noise stay below the tonal;
+    - the A-weighted energy of the mix above 1.5 kHz is far below the total.
+    """
+    p = json.loads(json.dumps(preset))
+    edges = ((400.0, 800.0), (800.0, 1600.0), (1600.0, 3200.0))
+
+    def _bands(x: np.ndarray) -> list[float]:
+        z = x[2400:-2400]
+        w = np.hanning(len(z))
+        X = np.abs(np.fft.rfft(z * w)) ** 2 * 2.0 / (np.sum(w ** 2) * len(z))
+        f = np.fft.rfftfreq(len(z), 1.0 / FS)
+        return [10 * np.log10(max(X[(f >= lo) & (f < hi)].sum(), 1e-30) / P_REF ** 2)
+                for lo, hi in edges]
+
+    for rpm, fpk_expect in ((6000.0, 197.0), (7000.0, 216.0)):
+        fd = _steady(p, rpm, 1.0, 1.0)
+        syn = sweep.synthesize(fd, fs=FS, f_max=7000.0, verbose=False)
+        nz, st = noise.flow_noise(fd, p, fs=FS)
+        fpk = float(st["f_pk"][-1])
+        assert abs(fpk - fpk_expect) <= 0.05 * fpk_expect, (
+            f"{rpm:.0f} rpm WOT: f_pk {fpk:.0f} Hz, expected ~{fpk_expect:.0f} Hz "
+            f"(St * U_mean / D, not the pulse-velocity peak)")
+        bt, bn = _bands(syn), _bands(nz)
+        for (lo, hi), t, n in zip(edges, bt, bn):
+            assert n <= t + 1.0, (f"{rpm:.0f} rpm WOT: broadband {n:.1f} dB vs tonal "
+                                  f"{t:.1f} dB in {lo:.0f}-{hi:.0f} Hz")
+        # A-weighted share of the mix above 1.5 kHz (was -19.7 dB before the fix)
+        mix = (syn + nz)[2400:-2400]
+        w = np.hanning(len(mix))
+        X = np.fft.rfft(mix * w)
+        f = np.fft.rfftfreq(len(mix), 1.0 / FS)
+        pw = np.abs(X) ** 2 * 10 ** (audio.a_weight(f) / 10.0)
+        share = 10 * np.log10(pw[f > 1500.0].sum() / pw.sum())
+        assert share < -30.0, f"{rpm:.0f} rpm WOT: A-weighted mix >1.5 kHz at {share:.1f} dB"
 
 
 # ---------------------------------------------------------------------------
@@ -246,15 +290,20 @@ def test_noise_edges_are_clean(preset):
     edges into a broadband click (head RMS ~2.7x the interior, peaks ~9x),
     worth +3 dB on the A-weighted level.  The buffer is now sliced from the
     interior of the OLA, so head/tail RMS sit at or below the interior level.
+    The edge window is 0.1 s (4800 samples), not 512: the noise spectrum now
+    peaks near 200 Hz (~5 ms period), so a 10 ms RMS window is under one cycle
+    and its ratio to the interior fluctuates by +-50% on the same stationary
+    signal (measured 1.59x at 6000 rpm with no edge fault at all).
     """
     p = json.loads(json.dumps(preset))
+    n_edge = 4800
     for rpm in (3000.0, 6000.0):
         fd = _steady(p, rpm, 1.0, 0.7)
         nz, _ = noise.flow_noise(fd, p, fs=FS)
         mid = np.sqrt(np.mean(nz[4000:12000] ** 2))
-        head = np.sqrt(np.mean(nz[:512] ** 2))
-        tail = np.sqrt(np.mean(nz[-512:] ** 2))
-        assert head < 1.5 * mid, f"{rpm:.0f} rpm: head rms {head / mid:.2f}x interior"
-        assert tail < 1.5 * mid, f"{rpm:.0f} rpm: tail rms {tail / mid:.2f}x interior"
+        head = np.sqrt(np.mean(nz[:n_edge] ** 2))
+        tail = np.sqrt(np.mean(nz[-n_edge:] ** 2))
+        assert head < 1.3 * mid, f"{rpm:.0f} rpm: head rms {head / mid:.2f}x interior"
+        assert tail < 1.3 * mid, f"{rpm:.0f} rpm: head rms {tail / mid:.2f}x interior"
         assert np.abs(nz[:512]).max() < 5.0 * mid, f"{rpm:.0f} rpm: head peak spike"
         assert np.abs(nz[-512:]).max() < 5.0 * mid, f"{rpm:.0f} rpm: tail peak spike"
