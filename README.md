@@ -69,9 +69,9 @@ $ python3 -m exhaustsim analyze --rpm 6000 --load 1.0 --top 5
     { "order": 12, "hz": 600.0, "db_peak": 76.1 },
     { "order": 9, "hz": 450.0, "db_peak": 76.0 },
     { "order": 24, "hz": 1200.0, "db_peak": 70.6 } ],
-  "noise_spl_db": 95.0, "noise_dba": 92.2, "noise_f_pk_hz": 492.8,
-  "total_spl_db": 109.6, "total_dba": 102.6,
-  "level_summary": "level @ mic: tonal 109.4 dB SPL / 102.2 dBA + broadband 95.0 dB SPL / 92.2 dBA = total 109.6 dB SPL / 102.6 dBA",
+  "noise_spl_db": 95.0, "noise_dba": 83.8, "noise_f_pk_hz": 197.1,
+  "total_spl_db": 109.6, "total_dba": 102.3,
+  "level_summary": "level @ mic: tonal 109.4 dB SPL / 102.2 dBA + broadband 95.0 dB SPL / 83.8 dBA = total 109.6 dB SPL / 102.3 dBA",
   "octave_bands_db": [ { "f": 63, "db": -198.8 }, { "f": 125, "db": 94.0 }, { "f": 250, "db": 109.3 }, ... ]
 }
 ```
@@ -88,9 +88,9 @@ $ python3 -m exhaustsim sweep --schedule idle --dur 1 --out /tmp/readme_idle.wav
 sweeping 1 segment(s), preset=BMW E46 M3 (S54B32) - US-spec stock, research-backed
 {
   "tonal_spl_db": 83.4, "tonal_dba": 65.2,
-  "noise_spl_db": -73.2, "noise_dba": -86.4,
+  "noise_spl_db": -73.4, "noise_dba": -87.2,
   "spl_db": 83.4, "dba": 65.2, "total_spl_db": 83.4, "total_dba": 65.2,
-  "level_summary": "level @ mic: tonal 83.4 dB SPL / 65.2 dBA + broadband -73.2 dB SPL / -86.4 dBA = total 83.4 dB SPL / 65.2 dBA",
+  "level_summary": "level @ mic: tonal 83.4 dB SPL / 65.2 dBA + broadband -73.4 dB SPL / -87.2 dBA = total 83.4 dB SPL / 65.2 dBA",
   "path": "/tmp/readme_idle.wav", "peak_dbfs": -42.0, "spl_ref_db": 132.0, "clipped": false,
   "csv": {"path": "/tmp/readme_idle.csv", "rows": 21},
   "duration_s": 1.0000208333333334, "elapsed_s": 2.3,
@@ -361,45 +361,45 @@ $ python3 tests/test_js_parity.py
    7900 rpm load 1.00: SPL py 106.28 js 106.28 (d=0.000) | dBA py 101.35 js 101.35 (d=0.000) | mdot rel 3.3e-14 T 0.00 K
    max delta 0.053 dB
 -- total levels at the reference points (tonal + broadband, JS readout vs audio.total_levels)
-    870 rpm load 0.00: broadband py -73.12 js -73.12 | total py  83.35/ 65.22 js  83.35/ 65.17 dB SPL/dBA (d=0.121) | f_pk py     3.0 js     3.0 Hz
-   3000 rpm load 0.00: broadband py  -7.28 js  -7.28 | total py  87.71/ 75.15 js  87.71/ 75.15 dB SPL/dBA (d=0.120) | f_pk py    20.3 js    20.3 Hz
-   3000 rpm load 0.50: broadband py  46.12 js  46.12 | total py 101.25/ 91.88 js 101.25/ 91.88 dB SPL/dBA (d=0.011) | f_pk py   107.2 js   107.2 Hz
-   4500 rpm load 0.15: broadband py  40.04 js  40.04 | total py  89.34/ 76.19 js  89.34/ 76.19 dB SPL/dBA (d=0.022) | f_pk py    82.9 js    82.9 Hz
-   6000 rpm load 1.00: broadband py  94.98 js  94.98 | total py 109.54/102.65 js 109.54/102.65 dB SPL/dBA (d=0.000) | f_pk py   492.8 js   492.8 Hz
-   7000 rpm load 0.00: broadband py  29.98 js  29.98 | total py  95.87/ 88.72 js  95.87/ 88.72 dB SPL/dBA (d=0.052) | f_pk py    59.3 js    59.3 Hz
-   7900 rpm load 1.00: broadband py 100.20 js 100.20 | total py 107.23/103.01 js 107.23/103.01 dB SPL/dBA (d=0.000) | f_pk py   565.6 js   565.6 Hz
-   max delta 0.121 dB (tolerance 0.3 dB)
+    870 rpm load 0.00: broadband py -73.12 js -73.12 | total py  83.35/ 65.22 js  83.35/ 65.17 dB SPL/dBA (d=0.214) | f_pk py     1.2 js     1.2 Hz
+   3000 rpm load 0.00: broadband py  -7.28 js  -7.28 | total py  87.71/ 75.15 js  87.71/ 75.15 dB SPL/dBA (d=0.213) | f_pk py     8.1 js     8.1 Hz
+   3000 rpm load 0.50: broadband py  46.12 js  46.12 | total py 101.25/ 91.88 js 101.25/ 91.88 dB SPL/dBA (d=0.187) | f_pk py    42.9 js    42.9 Hz
+   4500 rpm load 0.15: broadband py  40.04 js  40.04 | total py  89.34/ 76.19 js  89.34/ 76.19 dB SPL/dBA (d=0.213) | f_pk py    33.2 js    33.2 Hz
+   6000 rpm load 1.00: broadband py  94.98 js  94.98 | total py 109.54/102.30 js 109.54/102.30 dB SPL/dBA (d=0.004) | f_pk py   197.1 js   197.1 Hz
+   7000 rpm load 0.00: broadband py  29.98 js  29.98 | total py  95.87/ 88.72 js  95.87/ 88.72 dB SPL/dBA (d=0.213) | f_pk py    23.7 js    23.7 Hz
+   7900 rpm load 1.00: broadband py 100.20 js 100.20 | total py 107.23/101.67 js 107.23/101.67 dB SPL/dBA (d=0.003) | f_pk py   226.2 js   226.2 Hz
+   max delta 0.214 dB (tolerance 0.3 dB)
 -- variant: dispersion + loss_scale + junction floor + T_part gain + source_flow=net
    3000 rpm load 0.00: SPL py  90.65 js  90.65 (d=0.000) | dBA py  81.75 js  81.75 (d=0.000) | mdot rel 1.6e-07 T 0.00 K
    4500 rpm load 0.15: SPL py  87.88 js  87.88 (d=0.000) | dBA py  76.10 js  76.10 (d=0.000) | mdot rel 9.2e-14 T 0.00 K
    6000 rpm load 1.00: SPL py 103.25 js 103.25 (d=0.000) | dBA py  95.98 js  95.98 (d=0.000) | mdot rel 6.6e-15 T 0.00 K
    max delta 0.000 dB
 -- variant totals: dispersion + loss_scale + junction floor + T_part gain + source_flow=net
-   3000 rpm load 0.00: broadband py  -0.38 js  -0.38 | total py  90.65/ 81.75 js  90.65/ 81.75 dB SPL/dBA (d=0.120) | f_pk py    27.2 js    27.2 Hz
-   4500 rpm load 0.15: broadband py  44.10 js  44.10 | total py  87.88/ 76.10 js  87.88/ 76.10 dB SPL/dBA (d=0.013) | f_pk py   100.9 js   100.9 Hz
-   6000 rpm load 1.00: broadband py  95.06 js  95.06 | total py 103.86/ 97.54 js 103.86/ 97.54 dB SPL/dBA (d=0.000) | f_pk py   494.8 js   494.8 Hz
-   max delta 0.120 dB (tolerance 0.3 dB)
+   3000 rpm load 0.00: broadband py  -0.38 js  -0.38 | total py  90.65/ 81.75 js  90.65/ 81.75 dB SPL/dBA (d=0.213) | f_pk py    10.9 js    10.9 Hz
+   4500 rpm load 0.15: broadband py  44.10 js  44.10 | total py  87.88/ 76.10 js  87.88/ 76.10 dB SPL/dBA (d=0.210) | f_pk py    40.3 js    40.3 Hz
+   6000 rpm load 1.00: broadband py  95.06 js  95.06 | total py 103.86/ 96.24 js 103.86/ 96.24 dB SPL/dBA (d=0.004) | f_pk py   197.9 js   197.9 Hz
+   max delta 0.213 dB (tolerance 0.3 dB)
 -- variant: firing dispersion (deg + amp) + slow cam flank
    3000 rpm load 0.00: SPL py  87.59 js  87.60 (d=0.000) | dBA py  74.82 js  74.82 (d=0.000) | mdot rel 1.9e-07 T 0.00 K
    4500 rpm load 0.15: SPL py  90.07 js  90.07 (d=0.000) | dBA py  77.77 js  77.77 (d=0.000) | mdot rel 1.1e-13 T 0.00 K
    6000 rpm load 1.00: SPL py 108.97 js 108.97 (d=0.000) | dBA py 101.75 js 101.75 (d=0.000) | mdot rel 6.2e-15 T 0.00 K
    max delta 0.000 dB
 -- variant totals: firing dispersion (deg + amp) + slow cam flank
-   3000 rpm load 0.00: broadband py  -8.50 js  -8.50 | total py  87.59/ 74.82 js  87.60/ 74.82 dB SPL/dBA (d=0.120) | f_pk py    19.6 js    19.6 Hz
-   4500 rpm load 0.15: broadband py  39.88 js  39.88 | total py  90.07/ 77.77 js  90.07/ 77.77 dB SPL/dBA (d=0.023) | f_pk py    82.5 js    82.5 Hz
-   6000 rpm load 1.00: broadband py  95.01 js  95.01 | total py 109.14/102.21 js 109.14/102.21 dB SPL/dBA (d=0.000) | f_pk py   493.4 js   493.4 Hz
-   max delta 0.120 dB (tolerance 0.3 dB)
+   3000 rpm load 0.00: broadband py  -8.50 js  -8.50 | total py  87.59/ 74.82 js  87.60/ 74.82 dB SPL/dBA (d=0.213) | f_pk py     7.8 js     7.8 Hz
+   4500 rpm load 0.15: broadband py  39.88 js  39.88 | total py  90.07/ 77.77 js  90.07/ 77.77 dB SPL/dBA (d=0.213) | f_pk py    33.0 js    33.0 Hz
+   6000 rpm load 1.00: broadband py  95.01 js  95.01 | total py 109.14/101.82 js 109.14/101.82 dB SPL/dBA (d=0.004) | f_pk py   197.3 js   197.3 Hz
+   max delta 0.213 dB (tolerance 0.3 dB)
 -- variant: loss_scale<1 + source_flow=out + muffler core tube
    3000 rpm load 0.00: SPL py  85.57 js  85.57 (d=0.000) | dBA py  76.68 js  76.68 (d=0.000) | mdot rel 1.5e-07 T 0.00 K
    4500 rpm load 0.15: SPL py  99.79 js  99.79 (d=0.000) | dBA py  93.41 js  93.41 (d=0.000) | mdot rel 8.6e-14 T 0.00 K
    6000 rpm load 1.00: SPL py 115.65 js 115.65 (d=0.000) | dBA py 108.58 js 108.58 (d=0.000) | mdot rel 9.8e-15 T 0.00 K
    max delta 0.000 dB
 -- variant totals: loss_scale<1 + source_flow=out + muffler core tube
-   3000 rpm load 0.00: broadband py   2.00 js   2.00 | total py  85.57/ 76.68 js  85.57/ 76.68 dB SPL/dBA (d=0.120) | f_pk py    30.1 js    30.1 Hz
-   4500 rpm load 0.15: broadband py  45.62 js  45.62 | total py  99.79/ 93.41 js  99.79/ 93.41 dB SPL/dBA (d=0.011) | f_pk py   108.6 js   108.6 Hz
-   6000 rpm load 1.00: broadband py  95.09 js  95.09 | total py 115.69/108.69 js 115.69/108.69 dB SPL/dBA (d=0.000) | f_pk py   495.7 js   495.7 Hz
-   max delta 0.120 dB (tolerance 0.3 dB)
-PARITY OK (max delta 0.053 dB / tonal, 0.121 dB / total; tolerance 0.15 / 0.3 dB)
+   3000 rpm load 0.00: broadband py   2.00 js   2.00 | total py  85.57/ 76.68 js  85.57/ 76.68 dB SPL/dBA (d=0.213) | f_pk py    12.0 js    12.0 Hz
+   4500 rpm load 0.15: broadband py  45.62 js  45.62 | total py  99.79/ 93.41 js  99.79/ 93.41 dB SPL/dBA (d=0.183) | f_pk py    43.4 js    43.4 Hz
+   6000 rpm load 1.00: broadband py  95.09 js  95.09 | total py 115.69/108.60 js 115.69/108.60 dB SPL/dBA (d=0.004) | f_pk py   198.3 js   198.3 Hz
+   max delta 0.213 dB (tolerance 0.3 dB)
+PARITY OK (max delta 0.053 dB / tonal, 0.214 dB / total; tolerance 0.15 / 0.3 dB)
 ```
 
 The test pulls the JS core out of `web/studio.html` (so run `web/build.py` first), runs it
@@ -408,7 +408,7 @@ under Node, and compares the result with the stored Python reference `web/ref.js
 also checks two modified presets against live Python: the knobs that are off by default
 (`dispersion`, `loss_scale`, `junction_mdot_floor`, `T_part_rpm_gain`, `source_flow` =
 `net` and `out`) and the muffler core-tube path. Tolerances are 0.15 dB (tonal) and 0.3 dB
-(total); the current worst delta is 0.053 dB tonal (0.121 dB total), both at idle (below 1000 rpm) where the level is lowest. It only needs `node` on PATH.
+(total); the current worst delta is 0.053 dB tonal (0.214 dB total), both at idle (below 1000 rpm) where the level is lowest. It only needs `node` on PATH.
 
 ## Calibration and levels
 
@@ -424,19 +424,21 @@ also checks two modified presets against live Python: the knobs that are off by 
   full scale the file is rescaled and `"clipped": true` is reported.
 - The broadband noise model has its own empirical constant `sim.noise_k` = 0.0075 (the code
   fallback default matches; it was 0.0045 until the branch-3 ground term raised the tonal). At
-  6000 rpm WOT it puts broadband 95.0 dB SPL / 92.2 dBA under the 109.4 / 102.2 tonal level
-  (14.4 dB down in SPL), so the total is 109.6 dB SPL / 102.6 dBA. K is an acoustic-power
+  6000 rpm WOT it puts broadband 95.0 dB SPL / 83.8 dBA under the 109.4 / 102.2 tonal level
+  (14.4 dB down in SPL), so the total is 109.6 dB SPL / 102.3 dBA. K is an acoustic-power
   coefficient (`W = K ρ U_pk⁸ D² / c⁵`), so the 0.0045 → 0.0075 rise (10·log10 1.667 = +2.2 dB)
   renders as exactly +2.2 dB of broadband (92.8 → 95.0 dB SPL).
-  It is a Lighthill `U^8 D^2` scaling with Strouhal shaping (`f_pk = St·U_pk/D`, 40–6000 Hz
-  clamp): the spectral shape is `q/(1+q²)^1.5` with a 4th-order ceiling at 8 kHz, i.e.
-  −12 dB/oct above `f_pk` and steeper above 8 kHz, which replaced the old `(1+q²)^0.75`
-  shape whose near-flat high-frequency shelf was heard as hiss/static at high rpm. Bands
-  above 6 kHz at 8000 rpm WOT fell by 16–60 dB (worst case 16–24 kHz −75 dB) while the
-  level below 3 kHz is unchanged. Calibrated only to sit 10–15 dB below the tonal level at
-  WOT; see `exhaustsim/noise.py`, `tests/test_noise.py` and
-  `test_broadband_high_frequency_roll_off`. ⚠ The branch-3 ground term raises the tonal level
-  ~3 dB without touching the broadband layer (it is added at the mic, not through
+  It is a Lighthill `U^8 D^2` scaling with Strouhal shaping on the cycle-mean exit velocity
+  (`f_pk = St·U_mean/D`, 40–6000 Hz clamp, 197 Hz at 6000 rpm WOT): the spectral shape is
+  `q/(1+q²)^2` with a 4th-order ceiling at 8 kHz, i.e. −18 dB/oct above `f_pk` and steeper
+  above 8 kHz. Both the earlier `(1+q²)^0.75` shelf and the earlier `f_pk = St·U_pk/D` peak
+  (493 Hz at 6000 rpm WOT) put the broadband on top of the tonal orders from 400 Hz to 6 kHz —
+  a hiss that grew with rpm (8th-power law) and vanished at load = 0. The broadband's
+  A-weighted level at 6000 rpm WOT fell from 92.2 to 83.8 dBA with the SPL calibration
+  unchanged. Calibrated only to sit 10–15 dB below the tonal level at WOT; see
+  `exhaustsim/noise.py`, `tests/test_noise.py`, `test_broadband_high_frequency_roll_off` and
+  `test_broadband_does_not_dominate_mid_high_bands`. ⚠ The branch-3 ground term raises the
+  tonal level ~3 dB without touching the broadband layer (it is added at the mic, not through
   `tail_factor`), which pushed the gap to 16.6 dB at 6000 rpm WOT. `sim.noise_k` was therefore
   refitted 0.0045 → 0.0075 (+2.2 dB in K), which brings the gap back to 14.4 dB at 6000 rpm and
   10.5 dB at 7000 rpm, inside the 10–15 dB window; the broadband layer still has no ground
@@ -554,7 +556,7 @@ dispersion power-average includes it too). The throttle plate enters as a series
 and the layer `k0`. The scalar (`--backend cpu` single-frame) and batched paths agree to
 < 0.01 dB with all three features on. The single-file JS studio mirrors the same three blocks
 (`porousZ`, `groundQ`, `pipeDirectivity`, `tailFactor`, the intake ladder), so
-`tests/test_js_parity.py` still passes (max delta 0.053 dB tonal / 0.121 dB total).
+`tests/test_js_parity.py` still passes (max delta 0.053 dB tonal / 0.214 dB total).
 
 **Measured effect** at the reference mic (E46 M3 stock, mic 1.0 m behind / 0.9 m offset / 0.35 m
 high, asphalt σ = 2·10⁷, Miki; dB SPL / dBA):
@@ -756,7 +758,7 @@ order-of-magnitude, and see `docs/research/branch3_exterior_intake.md` §8 for t
   stand-ins instead of `overrun.py`'s network impulse responses.
 - **Tests.** `python3 -m pytest -q` → **179 passed, 0 failed** on
   `feat/exterior-acoustics-and-intake`; `tests/test_js_parity.py` → PARITY OK
-  (0.053 dB tonal / 0.121 dB total); `tests/check_presets.py` → OK; `tests/recalibrate.py` → 10 PASS / 0 FAIL;
+  (0.053 dB tonal / 0.214 dB total); `tests/check_presets.py` → OK; `tests/recalibrate.py` → 10 PASS / 0 FAIL;
   `tests/check_audio.py` → 55/55; `tests/validate_spectrum.py` → 7 PASS / 3 WARN / 6 FAIL
   (the FAILs are the SwRI reference mismatch above). `tests/test_lf_shape.py` and
   `tests/test_resonance.py::test_n3_n6_follows_the_crossing_pipe_length` now switch the three
