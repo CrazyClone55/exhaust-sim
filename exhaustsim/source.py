@@ -323,6 +323,37 @@ def exhaust_pulse(eng: EngineParams, rpm: float, load: float):
     }
 
 
+def bank_tdc(eng: EngineParams):
+    """Firing-TDC angles (deg, 0..720) and amplitudes of both banks.
+
+    Per-cylinder firing dispersion is a deterministic, zero-mean timing and
+    amplitude scatter keyed by the cylinder's position in the firing order.
+    Exactly zero offsets and unit amplitudes when the two parameters are 0, so
+    the symmetric bank is reproduced bit-for-bit.
+    """
+    order = list(eng.firing_order)
+    d_deg = float(eng.firing_dispersion_deg)
+    d_amp = float(eng.firing_dispersion_amp)
+    pat_t = dispersion_offsets(eng.n_cyl, 0.6180339887498949) if d_deg else None
+    pat_a = dispersion_offsets(eng.n_cyl, 0.7548776662466927) if d_amp else None
+    tdc_deg = []
+    cyl_amp = []
+    for cyl in eng.bank_a:
+        pos = order.index(cyl)
+        t0 = pos * 720.0 / eng.n_cyl       # even firing assumption
+        tdc_deg.append(t0 + (d_deg * pat_t[pos] if d_deg else 0.0))
+        cyl_amp.append(1.0 + d_amp * pat_a[pos] if d_amp else 1.0)
+    bank_b = [c for c in order if c not in eng.bank_a]
+    tdc_b_deg = []
+    cyl_amp_b = []
+    for cyl in bank_b:
+        pos = order.index(cyl)
+        t0 = pos * 720.0 / eng.n_cyl
+        tdc_b_deg.append(t0 + (d_deg * pat_t[pos] if d_deg else 0.0))
+        cyl_amp_b.append(1.0 + d_amp * pat_a[pos] if d_amp else 1.0)
+    return tdc_deg, cyl_amp, tdc_b_deg, cyl_amp_b
+
+
 def bank_source(eng: EngineParams, rpm: float, load: float):
     """Exhaust volume-velocity source of one cylinder bank.
 
@@ -347,37 +378,13 @@ def bank_source(eng: EngineParams, rpm: float, load: float):
     np.add.at(udot, idx, pulse["udot"])
     np.add.at(mdot, idx, pulse["mdot"])
 
-    order = list(eng.firing_order)
-    # per-cylinder firing dispersion: deterministic zero-mean timing/amplitude
-    # scatter keyed by the cylinder's position in the firing order.  Exactly
-    # zero offsets and unit amplitudes when the two parameters are 0, so the
-    # symmetric bank is reproduced bit-for-bit.
-    d_deg = float(eng.firing_dispersion_deg)
-    d_amp = float(eng.firing_dispersion_amp)
-    pat_t = dispersion_offsets(eng.n_cyl, 0.6180339887498949) if d_deg else None
-    pat_a = dispersion_offsets(eng.n_cyl, 0.7548776662466927) if d_amp else None
-    tdc_deg = []
-    cyl_amp = []
-    for cyl in eng.bank_a:
-        pos = order.index(cyl)
-        t0 = pos * 720.0 / eng.n_cyl       # even firing assumption
-        tdc_deg.append(t0 + (d_deg * pat_t[pos] if d_deg else 0.0))
-        cyl_amp.append(1.0 + d_amp * pat_a[pos] if d_amp else 1.0)
-
     # the other bank: same construction, its own firing-order positions.  With
     # d_deg = d_amp = 0 these sit exactly 120 deg crank (2 firing slots) from
     # bank A, so SB = exp(-j n pi/3) SA and the old single-bank blend is
     # recovered exactly.  With dispersion they do NOT: the residual
     # (SA + SB)/2 is what radiates the 1.5x family through the symmetric
     # (monopole) channel, and it can only do so if it is not assumed away.
-    bank_b = [c for c in order if c not in eng.bank_a]
-    tdc_b_deg = []
-    cyl_amp_b = []
-    for cyl in bank_b:
-        pos = order.index(cyl)
-        t0 = pos * 720.0 / eng.n_cyl
-        tdc_b_deg.append(t0 + (d_deg * pat_t[pos] if d_deg else 0.0))
-        cyl_amp_b.append(1.0 + d_amp * pat_a[pos] if d_amp else 1.0)
+    tdc_deg, cyl_amp, tdc_b_deg, cyl_amp_b = bank_tdc(eng)
 
     # Fourier coefficients (peak): U_n = 2/N * sum x_k exp(-j 2 pi n k / N)
     spec = np.fft.rfft(udot) * 2.0 / N
@@ -390,4 +397,210 @@ def bank_source(eng: EngineParams, rpm: float, load: float):
         "N": N, "dphi": dphi,
         "mdot_bank": mdot_bank, "T_port": pulse["T_port"], "p_port": pulse["p_port"],
         "pulse": pulse, "udot_cycle": udot, "mdot_cycle": mdot,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Batched (multi-operating-point) source evaluation
+# ---------------------------------------------------------------------------
+def _cyl_vol_array(eng: EngineParams, theta_deg):
+    """Array version of cylinder_volume: theta may be any shape."""
+    b = eng.bore
+    ap = np.pi * b * b / 4.0
+    vd = ap * eng.stroke
+    vc = vd / (eng.cr - 1.0)
+    r = eng.stroke / 2.0
+    l = eng.rod_ratio * eng.stroke
+    th = np.radians(np.mod(theta_deg, 360.0))
+    s = r * np.cos(th) + np.sqrt(l * l - (r * np.sin(th)) ** 2)
+    return vc + ap * ((r + l) - s)
+
+
+def _dv_dtheta_array(eng: EngineParams, theta_deg):
+    eps = 1e-3
+    return ((_cyl_vol_array(eng, theta_deg + eps) - _cyl_vol_array(eng, theta_deg - eps))
+            / np.radians(2 * eps))
+
+
+def cam_lift_fn_array(eng: EngineParams, dur):
+    """Array-valued twin of :func:`cam_lift_fn` (same piecewise law)."""
+    p = float(eng.lift_power)
+    v0 = float(eng.flank_v) * 1e-3
+    if v0 <= 0.0:
+        return lambda u: np.sin(np.pi * np.clip(u, 0.0, 1.0)) ** p
+    L = max(float(eng.ev_lift), 1e-9)
+    half = 0.5 * float(dur)
+    r0 = float(min(max(eng.flank_ramp_deg, 1e-6), 0.6 * half))
+    c = 1.0 - 2.0 / np.pi
+    v = max(v0, L / half * 1.0001)
+    w = (half - L / v) / c - r0
+    l_take = v * r0 * (2.0 / np.pi)
+    r0s = max(r0, 1e-12)
+
+    def _takeup(t):
+        return v * r0 * (2.0 / np.pi) * (1.0 - np.cos(0.5 * np.pi * t / r0s))
+
+    if w <= 0.0 or w >= half - r0:
+        def fn_flat(u):
+            uc = np.clip(u, 0.0, 1.0)
+            t = np.clip(np.minimum(uc, 1.0 - uc) * dur, 0.0, half)
+            lf = np.where(t < r0, _takeup(t), l_take + v * (t - r0))
+            return np.clip(lf / L, 0.0, 1.0)
+        return fn_flat
+    t_n = half - w
+    l_n = l_take + v * (t_n - r0)
+    k_nose = v * 2.0 * w / np.pi
+
+    def fn(u):
+        uc = np.clip(u, 0.0, 1.0)
+        t = np.clip(np.minimum(uc, 1.0 - uc) * dur, 0.0, half)
+        lf = np.where(t < r0, _takeup(t),
+                      np.where(t <= t_n, l_take + v * (t - r0),
+                               l_n + k_nose * np.sin(0.5 * np.pi * (t - t_n) / w)))
+        return np.clip(lf / L, 0.0, 1.0)
+    return fn
+
+
+def exhaust_pulse_batch(eng: EngineParams, rpm, load):
+    """Vectorised :func:`exhaust_pulse` over a batch of operating points.
+
+    Every operating point shares the same event grid (the valve event duration
+    depends only on the engine's cam timing, not on rpm/load), so the RK2
+    integration runs once over arrays of shape (B,).  Returns a dict of arrays
+    with leading axis B; keys mirror exhaust_pulse.
+    """
+    rpm = np.maximum(np.asarray(rpm, float).ravel(), 100.0)
+    load = np.asarray(load, float).ravel()
+    B = rpm.size
+    gamma = eng.gamma
+    cv_ = ph.cv(gamma)
+    cp_ = ph.cp(gamma)
+    omega = rpm * 2.0 * np.pi / 60.0
+    r_v = np.array([q[0] for q in eng.ve_curve], float)
+    v_v = np.array([q[1] for q in eng.ve_curve], float)
+    ve = np.interp(rpm, r_v, v_v)
+    ve_n = ve / max(eng.ve_peak, 1e-6)
+    p_port = ph.P_ATM + eng.p_back_bar * 1e5 * load
+    f_load = eng.idle_load_floor + (1.0 - eng.idle_load_floor) * np.clip(load, 0.0, 1.0) ** 0.85
+    vd = np.pi * eng.bore ** 2 / 4.0 * eng.stroke
+    m0 = f_load * ve * ph.density(ph.P_ATM, eng.T_intake) * vd * eng.fuel_ratio
+    T_part = eng.T_evo_part + eng.T_part_rpm_gain * ve_n * (eng.T_evo_wot - eng.T_evo_part)
+    T_evo = T_part + load * ve_n * (eng.T_evo_wot - T_part)
+    T_port = T_evo
+
+    if eng.vanos_center and eng.dur_seat > 0:
+        r = np.array([q[0] for q in eng.vanos_center], float)
+        cc = np.array([q[1] for q in eng.vanos_center], float)
+        centre = np.interp(rpm, r, cc)
+        c0 = cc[0]
+        rpm_blend = 0.85 * np.clip((rpm - 1200.0) / 3300.0, 0.0, 1.0)
+        f_v = np.minimum(np.maximum(load * 1.25, rpm_blend), 1.0)
+        centre = c0 + (centre - c0) * f_v
+        phi_o = 360.0 - centre - 0.5 * eng.dur_seat
+        phi_c = 360.0 - centre + 0.5 * eng.dur_seat
+        dur = float(eng.dur_seat)
+    else:
+        phi_o = np.full(B, 180.0 - eng.evo_btdc)
+        phi_c = np.full(B, 360.0 + eng.evc_atdc)
+        dur = float(phi_c[0] - phi_o[0])
+
+    n = int(np.ceil(dur / eng.dphi)) + 1
+    dphi_e = dur / (n - 1)
+    dth = np.radians(dphi_e)
+    phi = phi_o[:, None] + np.arange(n, dtype=float)[None, :] * dphi_e
+
+    m = np.empty((B, n))
+    T = np.empty((B, n))
+    mdot = np.zeros((B, n))
+    mdot_out = np.zeros((B, n))
+    mdot_in = np.zeros((B, n))
+    m[:, 0] = m0
+    T[:, 0] = T_evo
+
+    port_area = np.pi * eng.ev_port_d ** 2 / 4.0
+    lift_fn = cam_lift_fn_array(eng, dur)
+    curtain = eng.n_ev * np.pi * eng.ev_diam
+    dt_half = 0.5 * dth / omega
+
+    def deriv(phi_k, mk, Tk):
+        V = _cyl_vol_array(eng, phi_k)
+        dVdth = _dv_dtheta_array(eng, phi_k)
+        p = mk * ph.R_AIR * Tk / V
+        u = (phi_k - phi_o) / dur
+        lift = eng.ev_lift * lift_fn(u)
+        area = np.minimum(curtain * lift, port_area) * eng.cd
+        out_flow = p > p_port
+        md_o = np.where(out_flow, orifice_mdot(p, Tk, p_port, area, 1.0, gamma), 0.0)
+        md_i = np.where(out_flow, 0.0, orifice_mdot(p_port, T_port, p, area, 1.0, gamma))
+        dVdt = dVdth * omega
+        dUdt = -p * dVdt + md_i * cp_ * T_port - md_o * cp_ * Tk
+        dmdt = md_i - md_o
+        dTdt = (dUdt - cv_ * Tk * dmdt) / (mk * cv_)
+        return dmdt, dTdt, md_o, md_i
+
+    for k in range(n - 1):
+        dm1, dT1, _, _ = deriv(phi[:, k], m[:, k], T[:, k])
+        m_mid = m[:, k] + dt_half * dm1
+        T_mid = T[:, k] + dt_half * dT1
+        dm2, dT2, mo2, mi2 = deriv(phi[:, k] + 0.5 * dphi_e,
+                                   np.maximum(m_mid, 1e-9), np.maximum(T_mid, 100.0))
+        m[:, k + 1] = m[:, k] + dth / omega * dm2
+        T[:, k + 1] = T[:, k] + dth / omega * dT2
+        mdot[:, k] = mo2 - mi2
+        mdot[:, k + 1] = mo2 - mi2
+        mdot_out[:, k] = mo2
+        mdot_out[:, k + 1] = mo2
+        mdot_in[:, k] = mi2
+        mdot_in[:, k + 1] = mi2
+
+    dt = np.radians(dphi_e) / omega
+    mass_cycle = np.sum(mdot * dt[:, None], axis=1)
+    rho_port = ph.density(p_port, T_port)
+    mode = getattr(eng, "source_flow", "clip")
+    if mode == "net":
+        m_ac = mdot
+    elif mode == "out":
+        m_ac = mdot_out
+    else:
+        m_ac = np.maximum(mdot, 0.0)
+    udot = m_ac / rho_port[:, None]
+    return {
+        "phi": phi, "mdot": mdot, "mdot_out": mdot_out, "mdot_in": mdot_in,
+        "udot": udot, "mass_cycle": mass_cycle,
+        "T_port": T_port, "p_port": p_port, "rho_port": rho_port, "ve": ve,
+        "phi_o": phi_o, "dphi": dphi_e, "n": n,
+    }
+
+
+def bank_source_batch(eng: EngineParams, rpm, load, pulse=None):
+    """Vectorised :func:`bank_source` over a batch of operating points.
+
+    Returns dict with 'U' (B, N/2+1) peak Fourier coefficients of the single
+    cylinder port volume velocity, 'mdot_bank' (B,), 'T_port' (B,), plus the
+    bank firing angles (identical for every point).
+    """
+    rpm = np.maximum(np.asarray(rpm, float).ravel(), 100.0)
+    load = np.asarray(load, float).ravel()
+    if pulse is None:
+        pulse = exhaust_pulse_batch(eng, rpm, load)
+    B = rpm.size
+    dphi = eng.dphi
+    N = int(round(720.0 / dphi))
+    udot = np.zeros((B, N))
+    mdot_g = np.zeros((B, N))
+    ang = np.mod(pulse["phi"], 720.0)
+    idx = np.round(ang / dphi).astype(int) % N
+    for b in range(B):
+        np.add.at(udot[b], idx[b], pulse["udot"][b])
+        np.add.at(mdot_g[b], idx[b], pulse["mdot"][b])
+    spec = np.fft.rfft(udot, axis=1) * 2.0 / N
+    spec[:, 0] = 0.0
+    tdc_deg, cyl_amp, tdc_b_deg, cyl_amp_b = bank_tdc(eng)
+    mdot_bank = pulse["mass_cycle"] * len(eng.bank_a) * (rpm / 120.0)
+    return {
+        "U": spec, "N": N, "dphi": dphi, "mdot_bank": mdot_bank,
+        "T_port": pulse["T_port"], "p_port": pulse["p_port"],
+        "tdc_deg": tdc_deg, "cyl_amp": cyl_amp,
+        "tdc_b_deg": tdc_b_deg, "cyl_amp_b": cyl_amp_b,
+        "pulse": pulse, "udot_cycle": udot, "mdot_cycle": mdot_g,
     }

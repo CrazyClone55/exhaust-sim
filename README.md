@@ -30,6 +30,10 @@ no `pyproject.toml` or `setup.py`; run everything from the repository root as
 scipy 1.18.1, soundfile 0.14.0. The web build and the parity test also need Node.js on PATH
 (v20.19.2 verified); no npm packages are required.
 
+Optional: PyTorch 2.x (`pip install torch`) enables the CUDA batched solver. Without it, or
+on a CPU-only machine, the solver falls back to NumPy automatically; both paths produce the
+same numbers (see `tests/test_batch_parity.py`).
+
 ## Quickstart
 
 List the bundled presets:
@@ -88,11 +92,15 @@ sweeping 1 segment(s), preset=BMW E46 M3 (S54B32) - US-spec stock, research-back
 }
 ```
 
-A full dyno pull takes minutes, not seconds. Measured on the development machine: a 1 s
-pull from 6000 to 7000 rpm at default settings (`--frame-dt 0.02` → 50 frames, `--no-noise`)
-took 10.7 s, so a 5 s pull is about a minute. Cost is one dense complex solve per frame per
-rpm/load pair; the frame cache is keyed on rpm and load, so constant-rpm segments are nearly
-free after the first frame and `--fmax` scales the harmonic count directly.
+A full dyno pull now takes seconds, not minutes. Measured on the development machine (CPU
+only, no GPU): a 5 s pull 1500→8000 rpm at 1.0 load (`--frame-dt 0.02`, `--fmax 7000`,
+251 frames) took 5.1 s end-to-end with the batched solver, against 40.6 s for the legacy
+per-frame loop (`EXHAUSTSIM_BATCH=0`). Sources and network solves are vectorised across all
+unique operating points, and each frame's pressure amplitudes come from one batched dense
+complex solve; the frame cache still makes constant-rpm segments nearly free and `--fmax`
+scales the harmonic count directly. On a CUDA machine (`--backend auto` with torch installed)
+the same tensor code runs on the GPU; that path is numerically identical (pinned by
+`tests/test_batch_parity.py`) but has not been timed on GPU hardware here.
 
 Compare two presets:
 
@@ -129,6 +137,7 @@ grid stays fast).
 | `--csv FILE` | none | per-frame rows: time, rpm, load, gear, SPL, dBA, dominant orders |
 | `--spl-ref` | 132.0 | dB SPL that maps to 0 dBFS (the model's own 20 µPa scale, no offset) |
 | `--noise` / `--no-noise` | on | add the broadband flow-noise model |
+| `--backend` | auto | batched solver backend: `auto` (torch+CUDA if available, else numpy), `numpy`, `torch`; env `EXHAUSTSIM_BACKEND` sets the same default. `EXHAUSTSIM_BATCH=0` forces the legacy per-frame loop |
 
 `python3 -m exhaustsim analyze [--rpm 6000] [--load 1.0] [--top 10] [--mic-dist M]
 [--mic-offset M]` — order spectrum, octave-band energies and total SPL/dBA at one
@@ -206,8 +215,12 @@ exhaustsim/
   physics.py    gas constants, Sutherland viscosity, Kirchhoff attenuation,
                 radiation impedance, A-weighting, SPL helpers
   network.py    Edge, AcousticNetwork, segment transfer matrix, nodal admittance
-                assembly, monopole far-field factor
+                assembly, monopole far-field factor (scalar reference path)
+  batched.py    vectorised (frames x harmonics x nodes) assembly + solve, topology
+                grouping; numpy or torch via an ops shim
+  backend.py    backend selection: torch+CUDA if available else numpy, EXHAUSTSIM_BACKEND
   source.py     cylinder volume vs crank angle, blowdown ODE, Fourier bank source
+                (scalar and batched-over-operating-points variants)
   geometry.py   preset -> acoustic network for the sym and anti modes, junction
                 losses, cooling profile, tail/mic geometry
   sweep.py      engine dict -> EngineParams, schedule -> FrameData, additive synthesis
@@ -467,6 +480,9 @@ also checks two modified presets against live Python: the knobs that are off by 
 ## Tests and diagnostics
 
 - `tests/test_js_parity.py` — Python vs JS core, described above.
+- `tests/test_batch_parity.py` — batched solver vs the scalar reference: source batch,
+  SPL/dBA at every `web/ref.json` point (< 0.01 dB), full schedule with dispersion,
+  `EXHAUSTSIM_BATCH=0` switch, torch backend vs numpy.
 - `tests/test_invariants.py` — analytic invariants of the solver (transfer matrices,
   reciprocity, passivity, temperature profile, preset sanity). Run with pytest.
 - `tests/test_audit.py` — pins the docstring/code agreements (`docs/audit_numerics.md`).

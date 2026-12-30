@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import os
 import numpy as np
 
 from . import physics as ph
-from .source import EngineParams, bank_source
+from .source import EngineParams, bank_source, bank_source_batch
 from .geometry import OpPoint, build_network, cooling_length
 from .network import compute_response
+from .batched import transfer_batch
 
 
 # ----------------------------------------------------------------------------
@@ -212,9 +214,86 @@ def _frame_transfer(params, eng: EngineParams, rpm, load, n_max, cache):
     return out
 
 
-def render(params, schedule, fs=48000, frame_dt=0.02, f_max=7000.0, verbose=True):
+def _render_batched(params, eng: EngineParams, sched, f_max, verbose=True):
+    """Batched render: every unique operating point is evaluated once, with the
+    sources and the whole network solve vectorised across points.
+
+    Reproduces :func:`render`'s legacy loop exactly (same point keys, same
+    dispersion power-averaging); see tests/test_batch_parity.py.
+    """
+    tf = sched["t"]
+    rpm_f = sched["rpm"].astype(float)
+    load_f = np.clip(sched["load"].astype(float), 0.0, 1.5)
+    f_cycle_f = np.maximum(rpm_f, 100.0) / 120.0
+    n_global = int(np.ceil(f_max / f_cycle_f.min())) + 1
+    n_fr = len(tf)
+    n_max_fr = np.minimum(n_global, np.floor(f_max / f_cycle_f).astype(int))
+    disp = float(params.get("sim", {}).get("dispersion", 0.0))
+
+    def key_of(r, l):
+        return (round(float(r), 1), round(float(l), 3))
+
+    pts = {}                        # key -> [rpm, load, n_max]
+    sub_idx = []
+    for i in range(n_fr):
+        r, l, nm = float(rpm_f[i]), float(load_f[i]), int(n_max_fr[i])
+        variants = [r]
+        if disp > 0.0:
+            variants += [r * (1.0 - disp), r * (1.0 + disp)]
+        ks = []
+        for rr in variants:
+            k = key_of(rr, l)
+            if k in pts:
+                pts[k][2] = max(pts[k][2], nm)
+            else:
+                pts[k] = [float(rr), l, nm]
+            ks.append(k)
+        sub_idx.append(ks)
+
+    keys = list(pts)
+    rpms = np.array([pts[k][0] for k in keys], float)
+    loads = np.array([pts[k][1] for k in keys], float)
+    nmaxs = np.array([pts[k][2] for k in keys], int)
+    if verbose:
+        print(f"  batch: {len(keys)} unique points, {n_fr} frames")
+    src = bank_source_batch(eng, rpms, loads)
+    A_list = transfer_batch(params, eng, rpms, loads, nmaxs, src, verbose=verbose)
+    pos = {k: i for i, k in enumerate(keys)}
+
+    A = np.zeros((n_fr, n_global + 1), complex)
+    mdot_b = np.zeros(n_fr)
+    T_port_b = np.zeros(n_fr)
+    for i in range(n_fr):
+        nm = int(n_max_fr[i])
+        ks = sub_idx[i]
+        A0 = A_list[pos[ks[0]]]
+        if disp > 0.0:
+            acc = np.abs(A0[1:nm + 1]) ** 2
+            for k in ks[1:]:
+                acc = acc + np.abs(A_list[pos[k]][1:nm + 1]) ** 2
+            mag = np.sqrt(acc / len(ks))
+            a0 = A0[1:nm + 1]
+            phz = np.where(np.abs(a0) > 0.0, a0 / np.maximum(np.abs(a0), 1e-30), 1.0 + 0j)
+            A[i, 1:nm + 1] = mag * phz
+        else:
+            A[i, :nm + 1] = A0[:nm + 1]
+        j0 = pos[ks[0]]
+        mdot_b[i] = src["mdot_bank"][j0]
+        T_port_b[i] = src["T_port"][j0]
+
+    return FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
+                     n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
+                     mdot_bank=mdot_b, T_port=T_port_b)
+
+
+def render(params, schedule, fs=48000, frame_dt=0.02, f_max=7000.0, verbose=True,
+           batch=None):
     eng = engine_from_dict(params["engine"])
     sched = make_schedule(schedule, frame_dt) if isinstance(schedule, list) else schedule
+    if batch is None:
+        batch = os.environ.get("EXHAUSTSIM_BATCH", "1") != "0"
+    if batch:
+        return _render_batched(params, eng, sched, f_max, verbose=verbose)
     tf = sched["t"]
     rpm_f = sched["rpm"].astype(float)
     load_f = np.clip(sched["load"].astype(float), 0.0, 1.5)

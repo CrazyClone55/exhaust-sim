@@ -74,6 +74,9 @@ def build_schedule(a, preset):
 
 # ----------------------------------------------------------------------------
 def cmd_sweep(a):
+    from . import backend as bk
+    if getattr(a, "backend", None):
+        bk.BACKEND = bk.detect_backend(a.backend)
     preset = json.load(open(a.preset))
     segs = build_schedule(a, preset)
     t0 = time.time()
@@ -112,6 +115,7 @@ def cmd_sweep(a):
         info["csv"] = {"path": a.csv, "rows": nrows}
     info["duration_s"] = float(len(syn) / a.fs)
     info["elapsed_s"] = round(time.time() - t0, 1)
+    info["solver"] = bk.backend_name()
     info["schedule"] = segs
     print(info["level_summary"])
     print(json.dumps(info, indent=2))
@@ -202,6 +206,8 @@ def main(argv=None):
                    help="dB SPL that maps to 0 dBFS in the WAV (132 = the model's own 20 uPa scale; the EU static-test anchor is a no-load test, see docs/validation.md)")
     s.add_argument("--noise", dest="noise", action="store_true", default=True)
     s.add_argument("--no-noise", dest="noise", action="store_false")
+    s.add_argument("--backend", choices=["auto", "numpy", "torch"], default=None,
+                   help="batched solver backend (default: auto -> torch+CUDA if available, else numpy)")
     s.set_defaults(func=cmd_sweep)
 
     a = sub.add_parser("analyze", help="order spectrum at one operating point")
