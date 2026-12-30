@@ -29,6 +29,13 @@ Source documents (implement verbatim from these):
   5. Psychoacoustic mastering & binaural stereo spatialisation (`--master --stereo`,
      `--raw-pa --mono` scientific mode, dual-ear observer, optional outdoor IR, studio toggles).
 
+## Deferred feature: fluid-dynamics visualization exporter
+Spec: `docs/research/fluid_viz_exporter.md` (user 2026-12-30). `exhaustsim/viz.py` +
+`--viz-mp4 out/pull.mp4`: record 60 fps `P(x,t)`, `T(x,t)`, `u(x,t)` from the Branch 4 TD
+solver plus mic waveform/spectrogram; render a 3-panel Matplotlib animation (temperature /
+shock schematic, x-t wave diagram, scrolling waveform + rpm/load/dBA telemetry) muxed with
+the WAV into an MP4; animate real pressure-wave colormaps in the `web/studio.html` schematic.
+
 ## Known issues / small items (unowned)
 - `tests/validate_spectrum.py` — 7 PASS / 3 WARN / 6 FAIL (SwRI reference + half-order
   family; documented in `docs/spectral_validation.md`).
