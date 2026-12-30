@@ -57,8 +57,11 @@ def test_rendered_rms_matches_target_envelope(preset, dur):
     assert abs(lvl - tgt) <= 1.5, (
         f"dur={dur}: rendered noise {lvl:.2f} dB vs target {tgt:.2f} dB "
         f"(delta {lvl - tgt:+.2f} dB)")
-    # and the absolute target at 6000 rpm WOT is the calibrated one
-    assert abs(tgt - 92.8) <= 1.0, f"target p_rms at 6000 rpm WOT is {tgt:.1f} dB"
+    # and the absolute target at 6000 rpm WOT is the calibrated one.
+    # 0.0075 (not the old free-field 0.0045): the Branch-3 ground term lifts the
+    # tonal ~+3 dB, so K was refitted to hold the measured 10-15 dB gap
+    # (broadband now 95.0 dB at 6000 WOT vs 92.8 dB free-field).
+    assert abs(tgt - 95.0) <= 1.0, f"target p_rms at 6000 rpm WOT is {tgt:.1f} dB"
 
 
 def test_calibration_level_does_not_depend_on_duration(preset):

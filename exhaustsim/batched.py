@@ -33,6 +33,9 @@ class _NumpyOps:
     def asarray(self, x):
         return np.asarray(x, float)
 
+    def asarray_c(self, x):
+        return np.asarray(x, np.complex128)
+
     def zeros(self, shape):
         return np.zeros(shape, float)
 
@@ -128,6 +131,12 @@ class _TorchOps(_NumpyOps):
             return x
         return self.torch.as_tensor(np.asarray(x, float), dtype=self.torch.float64,
                                     device=self.device)
+
+    def asarray_c(self, x):
+        if isinstance(x, self.torch.Tensor):
+            return x
+        return self.torch.as_tensor(np.asarray(x, np.complex128),
+                                    dtype=self.torch.complex128, device=self.device)
 
     def zeros(self, shape):
         return self.torch.zeros(shape, dtype=self.torch.float64, device=self.device)
@@ -281,7 +290,18 @@ def _seg_matrix_batched(X, T, d, mdot, f, L, loss_a, loss_p,
 # ---------------------------------------------------------------------------
 # Grouping helpers
 # ---------------------------------------------------------------------------
-def _signature(net, src_nodes, tails, grounded):
+def _ext_key(sim):
+    """Hashable key for the exterior propagation config (ground/directivity)."""
+    if not sim:
+        return ()
+    out = []
+    for name in ("ground", "directivity"):
+        blk = sim.get(name) or {}
+        out.append((name, tuple(sorted((str(k), repr(v)) for k, v in blk.items()))))
+    return tuple(out)
+
+
+def _signature(net, src_nodes, tails, grounded, sim=None):
     return (
         net.n_nodes,
         tuple(int(s) for s in src_nodes),
@@ -289,7 +309,10 @@ def _signature(net, src_nodes, tails, grounded):
                bool(e.R_ac > 0 and e.length <= 1e-6)) for e in net.edges),
         tuple(str(g) for g in (grounded or ())),
         tuple((int(t["node"]), float(t["diam"]), float(t["r"]),
+               float(t.get("r2", 0.0)), float(t.get("cos_g", 0.0)),
+               float(t.get("cos_d1", 1.0)), float(t.get("cos_d2", 1.0)),
                bool(t.get("rad", True)), float(t.get("side", 1.0))) for t in tails),
+        _ext_key(sim),
     )
 
 
@@ -301,7 +324,8 @@ def _nf_bucket(nf: int, ladder: float = 1.6) -> int:
 # ---------------------------------------------------------------------------
 # One topology-consistent batch of frames in one mode
 # ---------------------------------------------------------------------------
-def _eval_group(nets, src_nodes, tails, grounded, freqs, backend=None, mode="sym"):
+def _eval_group(nets, src_nodes, tails, grounded, freqs, backend=None, mode="sym",
+                sim=None):
     """Radiated transfer G (B, nf) for a group of frames sharing a topology.
 
     ``freqs`` : (B, nf) -- each frame carries its own harmonic frequencies.
@@ -434,6 +458,13 @@ def _eval_group(nets, src_nodes, tails, grounded, freqs, backend=None, mode="sym
             Y[:, :, t["node"], t["node"]] += Yrad
         fac = (X.I * w * rho_amb / (4.0 * X.pi) * Yrad
                * X.exp(-X.I * k_amb * t["r"]) / t["r"])
+        if sim:
+            from . import exterior as ext
+            # freqs is (B, nf): every frame has its own fundamental, so the
+            # exterior factor is evaluated on the flattened grid and reshaped
+            fq = np.asarray(freqs, float)
+            ext_np = ext.tail_factor(fq.reshape(-1), t, sim, c_amb).reshape(fq.shape)
+            fac = fac * X.asarray_c(ext_np)
         tail_fac.append(fac)
 
     ns = len(src_nodes)
@@ -508,7 +539,8 @@ def transfer_batch(params, eng, rpms, loads, n_maxs, src, backend=None, verbose=
     groups = {}
     for i in range(P):
         nf = int(n_maxs[i])
-        key = (_signature(*specs[i]["sym"]), _signature(*specs[i]["anti"]), _nf_bucket(nf))
+        key = (_signature(*specs[i]["sym"], sim=sim),
+               _signature(*specs[i]["anti"], sim=sim), _nf_bucket(nf))
         groups.setdefault(key, []).append(i)
 
     out = [None] * P
@@ -529,10 +561,12 @@ def transfer_batch(params, eng, rpms, loads, n_maxs, src, backend=None, verbose=
             freqs = (rp / 120.0)[:, None] * np.arange(1, nf_g + 1, dtype=float)[None, :]
             Gs = _eval_group([specs[i]["sym"][0] for i in chunk],
                              specs[chunk[0]]["sym"][1], specs[chunk[0]]["sym"][2],
-                             specs[chunk[0]]["sym"][3], freqs, backend=backend, mode="sym")
+                             specs[chunk[0]]["sym"][3], freqs, backend=backend, mode="sym",
+                             sim=sim)
             Ga = _eval_group([specs[i]["anti"][0] for i in chunk],
                              specs[chunk[0]]["anti"][1], specs[chunk[0]]["anti"][2],
-                             specs[chunk[0]]["anti"][3], freqs, backend=backend, mode="anti")
+                             specs[chunk[0]]["anti"][3], freqs, backend=backend, mode="anti",
+                             sim=sim)
             w_sym, w_anti = weights(nf_g)
             if verbose and c0 == 0:
                 print(f"  batch: {len(idxs)} frames, {nf_g} harmonics, {nn} nodes "
@@ -544,4 +578,14 @@ def transfer_batch(params, eng, rpms, loads, n_maxs, src, backend=None, verbose=
                     A[1:avail + 1] = U[i, 1:avail + 1] * (w_sym[:avail] * Gs[q, :avail]
                                                           + w_anti[:avail] * Ga[q, :avail])
                 out[i] = A
+    # intake tract: coherent sum at the mic (zeros when ``sim.intake.on`` is off)
+    if ((sim.get("intake") or {}).get("on", False)):
+        from .sweep import _intake_frame
+        for i in range(P):
+            sp = {"U_single": src["U"][i], "mdot_bank": float(src["mdot_bank"][i]),
+                  "T_port": float(src["T_port"][i]), "p_port": float(src["p_port"][i]),
+                  "tdc_deg": src["tdc_deg"], "tdc_b_deg": src["tdc_b_deg"],
+                  "cyl_amp": src["cyl_amp"], "cyl_amp_b": src["cyl_amp_b"]}
+            out[i] = out[i] + _intake_frame(params, eng, float(rpms[i]),
+                                            float(loads[i]), int(n_maxs[i]), src=sp)
     return out

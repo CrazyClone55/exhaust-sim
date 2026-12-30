@@ -150,6 +150,12 @@ def _budget(params, f0=100.0, npts=24):
 
 
 def _n3_n6(params, rpm=4000.0):
+    # free-field: this pins the crossing-pipe *geometry* (network) effect, the
+    # measured reference is a free-field mic, so the exterior/intake radiation
+    # terms are switched off here.
+    params["sim"]["ground"]["on"] = False
+    params["sim"]["directivity"]["on"] = False
+    params["sim"]["intake"]["on"] = False
     eng = sweep.engine_from_dict(params["engine"])
     A = sweep._frame_transfer_single(params, eng, rpm, 1.0, 6)
     return DBA(A[3]) - DBA(A[6])

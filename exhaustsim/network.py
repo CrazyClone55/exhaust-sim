@@ -34,6 +34,8 @@ class Edge:
     nseg: int = 4
     label: str = ""
     R_ac: float = 0.0             # series acoustic resistance [Pa s/m^3] (length 0)
+    R_ser: float = 0.0            # lumped series resistance at mid-length [Pa s/m^3]
+                                  # (mean-flow dissipation on a duct with length > 0)
 
     @property
     def area(self):
@@ -104,6 +106,13 @@ def edge_transfer_matrix(e: Edge, f, p=ph.P_ATM, gamma=ph.GAMMA):
     for k in range(nseg):
         frac = (k + 0.5) / nseg
         Tk = e.T_in + (e.T_out - e.T_in) * frac
+        if e.R_ser and k == nseg // 2:
+            # lumped series resistance [p_a, U_a] = [[1, R], [0, 1]] [p_b, U_b]
+            MR = np.zeros((f.size, 2, 2), complex)
+            MR[:, 0, 0] = 1.0
+            MR[:, 1, 1] = 1.0
+            MR[:, 0, 1] = float(e.R_ser)
+            T = T @ MR
         M = _seg_matrix(Tk, e.diam, e.mdot, f, Ls, e.loss_a, e.loss_p, p, gamma)
         T = T @ M
     return T
@@ -141,7 +150,8 @@ def edge_admittance(e: Edge, f, p=ph.P_ATM, gamma=ph.GAMMA):
 
 
 def compute_response(net: AcousticNetwork, freqs, src_nodes, tails,
-                     grounded=None, p_amb=ph.P_ATM, T_amb=ph.T_AMB, gamma=ph.GAMMA):
+                     grounded=None, p_amb=ph.P_ATM, T_amb=ph.T_AMB, gamma=ph.GAMMA,
+                     sim=None):
     """Radiated far-field pressure transfer function.
 
     Parameters
@@ -151,8 +161,14 @@ def compute_response(net: AcousticNetwork, freqs, src_nodes, tails,
     tails : list of dicts {"node": idx, "diam": d, "r": observer distance (m),
             "rad": bool} -- rad=True tails get the radiation admittance added to
             the network; rad=False tails are "ghosts" that only evaluate the
-            far field at another observer distance for the same node.
+            far field at another observer distance for the same node.  Optional
+            keys r2 / cos_g / cos_d1 / cos_d2 (geometry.build_network) carry the
+            image-source and mouth-directivity angles.
     grounded : optional list of node indices forced to p = 0 (pressure node).
+    sim : optional preset ``sim`` dict.  When given, each tail's far-field
+            factor is multiplied by ``exterior.tail_factor`` (half-space ground
+            reflection + frequency-dependent mouth directivity); without it the
+            response stays the free-field monopole.
 
     Returns
     -------
@@ -188,6 +204,9 @@ def compute_response(net: AcousticNetwork, freqs, src_nodes, tails,
         if t.get("rad", True):
             Y[:, t["node"], t["node"]] += Yrad
         fac = 1j * w * rho_amb / (4 * np.pi) * Yrad * np.exp(-1j * k_amb * t["r"]) / t["r"]
+        if sim:
+            from . import exterior as ext
+            fac = fac * ext.tail_factor(f, t, sim, c_amb)
         tail_fac.append(fac)
 
     ns = len(src_nodes)

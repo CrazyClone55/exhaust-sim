@@ -159,6 +159,21 @@ def _flow_pulse_from_cycle(mdot_cycle, n_cyl):
     return out
 
 
+def _intake_frame(params, eng, rpm, load, n_max, src=None):
+    """Intake-tract mic harmonic pressure [Pa peak] for one frame, index 0 = 0.
+
+    Zero (all orders) unless ``sim.intake.on`` is true, so existing presets are
+    unchanged.  Delegates to :func:`exhaustsim.intake.intake_pressure`; returns
+    the same (n_max+1,) complex layout as the exhaust transfer so the two sum
+    coherently at the virtual microphone.
+    """
+    sim = (params or {}).get("sim", {}) or {}
+    if not (sim.get("intake") or {}).get("on", False):
+        return np.zeros(n_max + 1, complex)
+    from .intake import intake_pressure
+    return intake_pressure(params, eng, float(rpm), float(load), int(n_max), src=src)
+
+
 def _frame_transfer_single(params, eng: EngineParams, rpm, load, n_max):
     """One operating point: complex harmonic pressure (Pa peak at mic, both banks)."""
     src = bank_source(eng, rpm, load)
@@ -181,7 +196,8 @@ def _frame_transfer_single(params, eng: EngineParams, rpm, load, n_max):
     G = {}
     for mode in ("sym", "anti"):
         net, src_nodes, tails, meta = build_network(params, op, mode=mode)
-        H = compute_response(net, freqs, src_nodes, tails, grounded=meta["grounded"])
+        H = compute_response(net, freqs, src_nodes, tails, grounded=meta["grounded"],
+                             sim=sim)
         Ht = H.mean(axis=1)                                      # unit single-source response
         if mode == "sym":
             signs = np.ones(len(tails))
@@ -208,6 +224,9 @@ def _frame_transfer_single(params, eng: EngineParams, rpm, load, n_max):
 
     out = np.zeros(n_max + 1, complex)
     out[1:] = U[1:n_max + 1] * (w_sym * G["sym"] + w_anti * G["anti"])
+    intk = _intake_frame(params, eng, rpm, load, n_max, src=src)
+    if np.any(intk):
+        out = out + intk
     return out
 
 
@@ -299,7 +318,8 @@ def _render_batched(params, eng: EngineParams, sched, f_max, verbose=True):
     for i in range(n_fr):
         nm = int(n_max_fr[i])
         ks = sub_idx[i]
-        A0 = A_list[pos[ks[0]]]
+        j0 = pos[ks[0]]
+        A0 = A_list[j0]
         if disp > 0.0:
             acc = np.abs(A0[1:nm + 1]) ** 2
             for k in ks[1:]:
@@ -310,7 +330,6 @@ def _render_batched(params, eng: EngineParams, sched, f_max, verbose=True):
             A[i, 1:nm + 1] = mag * phz
         else:
             A[i, :nm + 1] = A0[:nm + 1]
-        j0 = pos[ks[0]]
         mdot_b[i] = src["mdot_bank"][j0]
         T_port_b[i] = src["T_port"][j0]
         flow_b[i] = flow_tab[j0]

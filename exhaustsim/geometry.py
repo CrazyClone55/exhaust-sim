@@ -273,6 +273,26 @@ def build_network(params: dict, op: OpPoint, mode: str = "sym"):
     d_tip = tp.get("d", 60.0) * MM
     L_tp = tp.get("L", 160.0) * MM
     tails = []
+
+    def _tail_geom(y_src):
+        """Observer geometry for one tailpipe at lateral position y_src.
+
+        The ground plane is z = 0, the image source sits at z = -z_tip, so the
+        reflected path distance uses (z_tip + z_mic).  cos_g is the angle of the
+        reflected path from the surface normal; cos_d1 / cos_d2 are the angles
+        of the direct / reflected paths from the tailpipe axis (the mic is
+        behind the tip plane, dx = d_mic).  exterior.tail_factor uses these for
+        the spherical-wave image-source reflection and the mouth directivity.
+        """
+        dy = y_src - y_mic
+        dz = z_tip - z_mic
+        r1 = float(np.sqrt(d_mic ** 2 + dy ** 2 + dz ** 2))
+        up = z_tip + z_mic
+        r2 = float(np.sqrt(d_mic ** 2 + dy ** 2 + up ** 2))
+        return {"r": r1, "r2": r2, "cos_g": float(up / r2),
+                "cos_d1": float(d_mic / r1), "cos_d2": float(d_mic / r2)}
+
+    d_tip_obs = tp.get("tip_d", tp.get("d", 60.0)) * MM
     for i in range(n_tips):
         tn = f"tail{i}"
         x0, x1 = st["x"], st["x"] + L_tp
@@ -280,14 +300,12 @@ def build_network(params: dict, op: OpPoint, mode: str = "sym"):
                      mdot=mdot / max(n_tips, 1), nseg=3, label=f"tail{i}"))
         st["x"] = x1
         y_i = y_tips + (i - (n_tips - 1) / 2.0) * pitch
-        r_a = float(np.sqrt(d_mic ** 2 + (y_i - y_mic) ** 2 + (z_tip - z_mic) ** 2))
-        r_b = float(np.sqrt(d_mic ** 2 + (-y_i - y_mic) ** 2 + (z_tip - z_mic) ** 2))
         node = net.node_index[tn]
-        tails.append({"node": node, "diam": tp.get("tip_d", tp.get("d", 60.0)) * MM,
-                      "r": r_a, "side": +1, "rad": True, "y": y_i})
+        tails.append({"node": node, "diam": d_tip_obs, "side": +1, "rad": True,
+                      "y": y_i, **_tail_geom(y_i)})
         # mirror side: same tip node (symmetry), different distance to the mic
-        tails.append({"node": node, "diam": tp.get("tip_d", tp.get("d", 60.0)) * MM,
-                      "r": r_b, "side": -1, "rad": False, "y": y_i})
+        tails.append({"node": node, "diam": d_tip_obs, "side": -1, "rad": False,
+                      "y": y_i, **_tail_geom(-y_i)})
 
     meta = {"x_total": st["x"], "src_nodes": src_nodes, "tails": tails,
             "d_muffler_eq": d_muf, "n_prim": n_prim, "mode": mode, "grounded": grounded}

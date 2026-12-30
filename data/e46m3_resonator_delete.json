@@ -222,13 +222,23 @@
    "offset": 0.9,
    "height": 0.35
   },
+  "ground": {
+   "on": true,
+   "model": "miki",
+   "sigma": 20000000.0,
+   "thickness": 0.0
+  },
+  "directivity": {
+   "on": true,
+   "kind": "unflanged"
+  },
   "T_amb_K": 293.15,
   "L_cool_m": 4.0,
   "L_cool_mdot_ref": 0.22,
   "L_cool_flow_gain": 0.9,
   "T_wall_frac": 0.85,
   "spl_cal_db": 0.0,
-  "noise_k": 0.0045,
+  "noise_k": 0.0075,
   "noise_gain_db": 0.0,
   "noise_pulse_mod": true,
   "noise_pulse_exp": 1.0,
@@ -244,7 +254,11 @@
   "overrun_pop_gain_db": 12.0,
   "overrun_pop_spread_db": 5.0,
   "overrun_pop_fmax": 6000.0,
-  "overrun_seed": 7
+  "overrun_seed": 7,
+  "intake": {
+   "on": true,
+   "gain_db": -12.0
+  }
  },
  "gearbox": {
   "ratios": [

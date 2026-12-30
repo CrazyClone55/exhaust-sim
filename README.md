@@ -4,17 +4,23 @@ A 1-D plane-wave acoustic simulator for a car exhaust system, with the BMW E46 M
 (S54B32, 3.2 L inline-six) as the reference vehicle. It takes a JSON description of the
 exhaust geometry, solves the duct network in the frequency domain at each engine operating
 point, builds the cylinder blowdown pulse from an ODE, and renders the result to a WAV
-file together with order spectra and level tables. A self-contained browser version of the
-same solver is built from `web/studio_template.html`.
+file together with order spectra and level tables. Since branch 3 the far field is a tailpipe
+above a ground plane: the mic pressure is the coherent sum of a direct and a ground-reflected
+path over a porous or rigid surface, shaped by an unflanged-pipe directivity pattern, plus a
+second, coherent intake-tract source (airbox plus runner) driven by the same firing-order
+ladder. A self-contained browser version of the same solver is built from
+`web/studio_template.html`.
 
 The absolute dB scale is the model's own 20 µPa free-field scale: `--spl-ref` defaults to
 **132.0 dB**, so printed levels and WAV levels are the same numbers and there is no
 calibration offset (the earlier −8.5 dB / `--spl-ref 123.5` calibration is withdrawn). The
 scale is anchored on one declared measurement, BMW's 93.0 dB(A) stationary **no-load**
-figure at 0.5 m / 45° / 5925 rpm: at that condition the model gives 88.4 dBA at the preset
-mic (1.6 dB below the 90.0 dBA 1 m half-space equivalent) and 89.5 dBA at the anchor's own
-mic (+3.5 dB against 93.0). Uncertainty on any predicted level is **±6 dB**, and the
-6000 rpm WOT number (98.9 dBA at 1 m, load 1.0) has no public measurement to check against.
+figure at 0.5 m / 45° / 5925 rpm: at that condition the model gives 91.5 dBA at the preset
+mic (1.5 dB above the 90.0 dBA 1 m half-space equivalent, i.e. the old 1.6 dB shortfall was
+mostly the missing ground image) and ≈92.5 dBA at the anchor's own 0.5 m mic (+3 dB for the
+ground term on the old 89.5 free-field figure, against 93.0). Uncertainty on any predicted level
+is **±6 dB**, and the 6000 rpm WOT number (102.2 dBA at 1 m, load 1.0) has no public measurement
+to check against.
 See `docs/validation.md` for what the numbers do and do not mean, and "Known limitations"
 below before quoting any number.
 
@@ -56,17 +62,17 @@ Order spectrum at 6000 rpm, full load, 1 m behind the tips:
 $ python3 -m exhaustsim analyze --rpm 6000 --load 1.0 --top 5
 {
   "rpm": 6000.0, "load": 1.0, "orders_considered": 140,
-  "spl_db": 106.0, "dba": 98.9,
+  "spl_db": 109.4, "dba": 102.2,
   "top_orders": [
-    { "order": 6, "hz": 300.0, "db_peak": 108.9 },
-    { "order": 3, "hz": 150.0, "db_peak": 92.2 },
-    { "order": 12, "hz": 600.0, "db_peak": 82.7 },
-    { "order": 18, "hz": 900.0, "db_peak": 78.9 },
-    { "order": 9, "hz": 450.0, "db_peak": 78.0 } ],
-  "noise_spl_db": 92.8, "noise_dba": 90.0, "noise_f_pk_hz": 492.8,
-  "total_spl_db": 106.2, "total_dba": 99.4,
-  "level_summary": "level @ mic: tonal 106.0 dB SPL / 98.9 dBA + broadband 92.8 dB SPL / 90.0 dBA = total 106.2 dB SPL / 99.4 dBA",
-  "octave_bands_db": [ { "f": 63, "db": -204.9 }, { "f": 125, "db": 89.2 }, { "f": 250, "db": 105.9 }, ... ]
+    { "order": 6, "hz": 300.0, "db_peak": 112.3 },
+    { "order": 3, "hz": 150.0, "db_peak": 97.1 },
+    { "order": 12, "hz": 600.0, "db_peak": 76.1 },
+    { "order": 9, "hz": 450.0, "db_peak": 76.0 },
+    { "order": 24, "hz": 1200.0, "db_peak": 70.6 } ],
+  "noise_spl_db": 95.0, "noise_dba": 92.2, "noise_f_pk_hz": 492.8,
+  "total_spl_db": 109.6, "total_dba": 102.6,
+  "level_summary": "level @ mic: tonal 109.4 dB SPL / 102.2 dBA + broadband 95.0 dB SPL / 92.2 dBA = total 109.6 dB SPL / 102.6 dBA",
+  "octave_bands_db": [ { "f": 63, "db": -198.8 }, { "f": 125, "db": 94.0 }, { "f": 250, "db": 109.3 }, ... ]
 }
 ```
 (trimmed; the full JSON also carries every octave band)
@@ -81,11 +87,11 @@ $ python3 -m exhaustsim sweep --schedule idle --dur 1 --out /tmp/readme_idle.wav
       --csv /tmp/readme_idle.csv --fmax 4000 --frame-dt 0.05
 sweeping 1 segment(s), preset=BMW E46 M3 (S54B32) - US-spec stock, research-backed
 {
-  "tonal_spl_db": 78.1, "tonal_dba": 62.0,
-  "noise_spl_db": -75.4, "noise_dba": -94.9,
-  "spl_db": 78.1, "dba": 62.0, "total_spl_db": 78.1, "total_dba": 62.0,
-  "level_summary": "level @ mic: tonal 78.1 dB SPL / 62.0 dBA + broadband -75.4 dB SPL / -94.9 dBA = total 78.1 dB SPL / 62.0 dBA",
-  "path": "/tmp/readme_idle.wav", "peak_dbfs": -46.1, "spl_ref_db": 132.0, "clipped": false,
+  "tonal_spl_db": 83.4, "tonal_dba": 65.2,
+  "noise_spl_db": -73.2, "noise_dba": -86.4,
+  "spl_db": 83.4, "dba": 65.2, "total_spl_db": 83.4, "total_dba": 65.2,
+  "level_summary": "level @ mic: tonal 83.4 dB SPL / 65.2 dBA + broadband -73.2 dB SPL / -86.4 dBA = total 83.4 dB SPL / 65.2 dBA",
+  "path": "/tmp/readme_idle.wav", "peak_dbfs": -42.0, "spl_ref_db": 132.0, "clipped": false,
   "csv": {"path": "/tmp/readme_idle.csv", "rows": 21},
   "duration_s": 1.0000208333333334, "elapsed_s": 2.3,
   "schedule": [ {"dur": 1.0, "rpm": 870.0, "load": 0.0} ]
@@ -183,15 +189,18 @@ millimetres, kg, K, bar, rpm. Every preset has the same top-level layout:
 | `e46m3_straight_through_race.json` | 2 × 63.5 mm, no cats, small absorptive can | 600 × 180 × 130 mm, 60.5 in / 63.5 out | absorber 1.0 (`loss_a` 4.0, `loss_p` 1.2) |
 
 **All eight presets share the same recalibrated `sim` block** (mic 1.0 m behind the tips,
-0.9 m lateral, 0.35 m high; `T_wall_frac` 0.85; `noise_k` 0.0045). The six E46 M3 files
-also share the same engine and gearbox blocks; only `exhaust` (and the `name` / `_notes` /
-`_provenance` strings) differs among them. At 6000 rpm WOT (`python3 tests/check_presets.py`,
-`--fmax 4000`, tonal 1 m RMS) they read: stock 106.0 / 98.9 dB SPL / dBA, muffler delete
-119.0 / 112.1 (+13.0 / +13.2), cat-back 113.2 / 106.2 (+7.2 / +7.3), resonator delete
-108.2 / 101.1 (+2.2 / +2.2), sport 111.6 / 104.7 (+5.6 / +5.8), straight-through race
-121.1 / 114.6 (+15.1 / +15.7). Each aftermarket muffler is one packed absorber path whose
-`loss_a` is fitted so the row matches `docs/recalibration.md`; those are model parameters,
-not measurements.
+0.9 m lateral, 0.35 m high; `T_wall_frac` 0.85; `noise_k` 0.0075; and the three branch-3 blocks
+`ground` on / Miki / σ 2·10⁷ / 0 mm, `directivity` on / `unflanged`, `intake` on / `gain_db`
+−12.0 — see "Exterior acoustics and intake" below). The six E46 M3 files also share the same
+engine and gearbox blocks; only `exhaust` (and the `name` / `_notes` / `_provenance` strings)
+differs among them. At 6000 rpm WOT (`python3 tests/check_presets.py --fmax 4000`, tonal 1 m RMS)
+they read: stock 109.4 / 102.2 dB SPL / dBA, muffler delete 122.2 / 115.1 (+12.8 / +12.9),
+cat-back 116.3 / 109.3 (+6.9 / +7.1), resonator delete 111.5 / 104.4 (+2.1 / +2.2), sport
+114.7 / 107.6 (+5.3 / +5.4), straight-through race 124.1 / 116.9 (+14.7 / +14.7). These are
+~3 dB above the free-field numbers of `docs/recalibration.md` because the preset ground adds the
+coherent half-space term; the *differences* between rear sections are unchanged. Each aftermarket
+muffler is one packed absorber path whose `loss_a` is fitted so the row matches
+`docs/recalibration.md`; those are model parameters, not measurements.
 
 ### Stochastic source and overrun knobs (`sim` block)
 
@@ -225,16 +234,17 @@ below; provenance rows are in `docs/provenance.md` §3.
 
 | File | Engine | Geometry sources | 6000 rpm WOT (tonal / broadband / total, dBA) |
 |---|---|---|---|
-| `nissan_vq35de_350z_stock.json` | Nissan VQ35DE 3.5 V6, 2003–2006 350Z, 287 hp: 95.5 × 81.4 mm, 10.3:1, 750 rpm idle, 6600 rpm redline, firing order 1-2-3-4-5-6, banks [1,3,5] / [2,4,6], FS6R31A 6MT (ratios 3.794 … 0.794, final 3.538) | `research/vq35de_350z.md` — stock Y-pipe/dual-inlet transverse muffler dimensions and bore sizes tagged `[spec]` / `[measured]` / `[estimate]` with URLs | 100.0 / 85.6 / 100.2 |
-| `audi_s4_3.0t_supercharged_stock.json` | Audi B8 S4 3.0 TFSI EA837 supercharged V6, 2010–2016, 333 PS: 84.5 × 89.0 mm, 10.3:1, 700 rpm idle, 7000 rpm redline, firing order 1-4-3-6-2-5, banks [1,2,3] / [4,5,6], 6 MT (ratios 3.667 … 0.778, final 3.682) | `research/ea837_s4.md` (SSP 437, Audi UK tech data, 034Motorsport cam card) | 94.7 / 91.8 / 96.5 |
+| `nissan_vq35de_350z_stock.json` | Nissan VQ35DE 3.5 V6, 2003–2006 350Z, 287 hp: 95.5 × 81.4 mm, 10.3:1, 750 rpm idle, 6600 rpm redline, firing order 1-2-3-4-5-6, banks [1,3,5] / [2,4,6], FS6R31A 6MT (ratios 3.794 … 0.794, final 3.538) | `research/vq35de_350z.md` — stock Y-pipe/dual-inlet transverse muffler dimensions and bore sizes tagged `[spec]` / `[measured]` / `[estimate]` with URLs | 103.3 / 87.8 / 103.4 |
+| `audi_s4_3.0t_supercharged_stock.json` | Audi B8 S4 3.0 TFSI EA837 supercharged V6, 2010–2016, 333 PS: 84.5 × 89.0 mm, 10.3:1, 700 rpm idle, 7000 rpm redline, firing order 1-4-3-6-2-5, banks [1,2,3] / [4,5,6], 6 MT (ratios 3.667 … 0.778, final 3.682) | `research/ea837_s4.md` (SSP 437, Audi UK tech data, 034Motorsport cam card) | 98.6 / 94.0 / 99.9 |
 
 Both engine files carry their own `engine` and `gearbox` blocks and the same shared `sim`
 block. The S4 has **no compressor stage in the model**: its 0.8 bar boost is folded into the
 trapped-mass `ve_curve` (peak VE 1.51 at 4000–4500 rpm), which reproduces the published
 440 Nm / 245 kW curve on the S54 calibration constant. See the `note` strings inside each
-JSON. `sim.noise_k` is still the E46-fitted 0.0045 and the broadband law is not scaled per
-engine: at 6000 rpm WOT the broadband lands 17 dB under the tonal for the 350Z, 14 dB for
-the E46 and only 7.4 dB for the S4 (see "Known limitations").
+JSON. `sim.noise_k` is still the E46-fitted value (0.0075, refitted upward from 0.0045 for the
+ground term — see "Known limitations") and the broadband law is not scaled per engine: at
+6000 rpm WOT the broadband lands 15.5 dB under the tonal for the 350Z, 12.2 dB for the E46 and
+4.6 dB for the S4, all dBA (see "Known limitations").
 
 Where each number comes from, and which of them are assumptions, is in
 `docs/provenance.md`; the five aftermarket files carry a per-component `_provenance`
@@ -263,6 +273,12 @@ exhaustsim/
                 pulse-synchronous amplitude modulation (pulse_modulation)
   overrun.py    overrun afterfire pops: lift-off detection, Poisson events,
                 header-node impulses through the sym/anti network
+  exterior.py   ground reflection + directivity: Miki / Delany-Bazley porous
+                impedance, spherical-wave ground factor Q, unflanged/directivity
+                pattern, per-tail far-field factor, comb_report
+  intake.py     intake tract as a second (5-node) network: airbox Helmholtz,
+                runner quarter-wave, throttle resistance, mean-flow duct loss,
+                mic transfer and harmonic ladder
   audio.py      WAV export with fixed SPL->dBFS map, SPL/dBA, order tables
   report.py     compare/orders/scan commands and CSV writers
   __main__.py   argparse CLI: sweep, analyze, presets, compare, orders, scan
@@ -272,7 +288,8 @@ tests/          parity test, invariant tests, diagnostic scripts
 out/            default output dir    docs/      physics.md, provenance.md, validation.md,
                                           recalibration.md, spectral_validation.md, pulse_shape.md,
                                           audit_numerics.md, abs_level_diagnosis.md,
-                                          resonance_100hz_analysis.md
+                                          resonance_100hz_analysis.md,
+                                          research/branch3_exterior_intake.md
 ```
 
 `geometry.py` builds one chain per bank: 3 primaries → collector → catalyst → section 1 →
@@ -317,11 +334,17 @@ approximation (random decaying multi-mode bursts shaped by a bank gain, not `ove
 network impulse responses). For anything audible or quantitative the **Python renderer is
 authoritative**; the studio's broadband/overrun display is readout/demo-grade.
 
+The studio also mirrors the branch-3 blocks in its own JS: `porousZ`, `groundQ`,
+`pipeDirectivity`, `tailFactor` and the intake network (`intakeModel`, `intakeFrame`,
+`zeta_flow`/`zeta_filter` in its params block), so a preset rendered in the browser carries the
+same ground reflection, directivity pattern and coherent intake sum as the Python path —
+`tests/test_js_parity.py` compares the two on seven reference points.
+
 Rebuild after editing `web/studio_template.html`:
 
 ```
 $ python3 web/build.py
-wrote /root/projects/exhaust-sim/web/studio.html 120493 bytes, 8 presets
+wrote /root/projects/exhaust-sim/web/studio.html 153221 bytes, 8 presets
 ```
 
 Check that the Python and JavaScript cores agree:
@@ -329,54 +352,54 @@ Check that the Python and JavaScript cores agree:
 ```
 $ python3 tests/test_js_parity.py
 -- stored reference (web/ref.json)
-    870 rpm load 0.00: SPL py  78.10 js  78.09 (d=0.005) | dBA py  62.02 js  61.96 (d=0.066) | mdot rel 3.1e-05 T 0.00 K
-   3000 rpm load 0.00: SPL py  83.25 js  83.25 (d=0.000) | dBA py  72.05 js  72.05 (d=0.000) | mdot rel 2.1e-07 T 0.00 K
-   3000 rpm load 0.50: SPL py  97.50 js  97.50 (d=0.000) | dBA py  88.83 js  88.83 (d=0.000) | mdot rel 2.5e-08 T 0.00 K
-   4500 rpm load 0.15: SPL py  85.38 js  85.38 (d=0.000) | dBA py  74.39 js  74.39 (d=0.000) | mdot rel 1.1e-13 T 0.00 K
-   6000 rpm load 1.00: SPL py 106.00 js 106.00 (d=0.000) | dBA py  98.93 js  98.93 (d=0.000) | mdot rel 9.6e-15 T 0.00 K
-   7000 rpm load 0.00: SPL py  92.33 js  92.33 (d=0.000) | dBA py  85.72 js  85.72 (d=0.000) | mdot rel 2.9e-13 T 0.00 K
-   7900 rpm load 1.00: SPL py 103.72 js 103.72 (d=0.000) | dBA py  99.08 js  99.08 (d=0.000) | mdot rel 3.3e-14 T 0.00 K
-   max delta 0.066 dB
+    870 rpm load 0.00: SPL py  83.35 js  83.35 (d=0.002) | dBA py  65.22 js  65.17 (d=0.053) | mdot rel 3.1e-05 T 0.00 K
+   3000 rpm load 0.00: SPL py  87.71 js  87.71 (d=0.000) | dBA py  75.15 js  75.15 (d=0.000) | mdot rel 2.1e-07 T 0.00 K
+   3000 rpm load 0.50: SPL py 101.25 js 101.25 (d=0.000) | dBA py  91.88 js  91.88 (d=0.000) | mdot rel 2.5e-08 T 0.00 K
+   4500 rpm load 0.15: SPL py  89.34 js  89.34 (d=0.000) | dBA py  76.19 js  76.19 (d=0.000) | mdot rel 1.1e-13 T 0.00 K
+   6000 rpm load 1.00: SPL py 109.38 js 109.38 (d=0.000) | dBA py 102.23 js 102.23 (d=0.000) | mdot rel 9.6e-15 T 0.00 K
+   7000 rpm load 0.00: SPL py  95.87 js  95.87 (d=0.000) | dBA py  88.72 js  88.72 (d=0.000) | mdot rel 2.9e-13 T 0.00 K
+   7900 rpm load 1.00: SPL py 106.28 js 106.28 (d=0.000) | dBA py 101.35 js 101.35 (d=0.000) | mdot rel 3.3e-14 T 0.00 K
+   max delta 0.053 dB
 -- total levels at the reference points (tonal + broadband, JS readout vs audio.total_levels)
-    870 rpm load 0.00: broadband py -75.34 js -75.34 | total py  78.10/ 62.02 js  78.09/ 61.96 dB SPL/dBA (d=0.121) | f_pk py     3.0 js     3.0 Hz
-   3000 rpm load 0.00: broadband py  -9.50 js  -9.50 | total py  83.25/ 72.05 js  83.25/ 72.05 dB SPL/dBA (d=0.120) | f_pk py    20.3 js    20.3 Hz
-   3000 rpm load 0.50: broadband py  43.90 js  43.90 | total py  97.50/ 88.83 js  97.50/ 88.83 dB SPL/dBA (d=0.011) | f_pk py   107.2 js   107.2 Hz
-   4500 rpm load 0.15: broadband py  37.82 js  37.82 | total py  85.38/ 74.39 js  85.38/ 74.39 dB SPL/dBA (d=0.022) | f_pk py    82.9 js    82.9 Hz
-   6000 rpm load 1.00: broadband py  92.76 js  92.76 | total py 106.20/ 99.45 js 106.20/ 99.45 dB SPL/dBA (d=0.000) | f_pk py   492.8 js   492.8 Hz
-   7000 rpm load 0.00: broadband py  27.76 js  27.76 | total py  92.33/ 85.72 js  92.33/ 85.72 dB SPL/dBA (d=0.052) | f_pk py    59.3 js    59.3 Hz
-   7900 rpm load 1.00: broadband py  97.99 js  97.99 | total py 104.75/100.76 js 104.75/100.76 dB SPL/dBA (d=0.000) | f_pk py   565.6 js   565.6 Hz
+    870 rpm load 0.00: broadband py -73.12 js -73.12 | total py  83.35/ 65.22 js  83.35/ 65.17 dB SPL/dBA (d=0.121) | f_pk py     3.0 js     3.0 Hz
+   3000 rpm load 0.00: broadband py  -7.28 js  -7.28 | total py  87.71/ 75.15 js  87.71/ 75.15 dB SPL/dBA (d=0.120) | f_pk py    20.3 js    20.3 Hz
+   3000 rpm load 0.50: broadband py  46.12 js  46.12 | total py 101.25/ 91.88 js 101.25/ 91.88 dB SPL/dBA (d=0.011) | f_pk py   107.2 js   107.2 Hz
+   4500 rpm load 0.15: broadband py  40.04 js  40.04 | total py  89.34/ 76.19 js  89.34/ 76.19 dB SPL/dBA (d=0.022) | f_pk py    82.9 js    82.9 Hz
+   6000 rpm load 1.00: broadband py  94.98 js  94.98 | total py 109.54/102.65 js 109.54/102.65 dB SPL/dBA (d=0.000) | f_pk py   492.8 js   492.8 Hz
+   7000 rpm load 0.00: broadband py  29.98 js  29.98 | total py  95.87/ 88.72 js  95.87/ 88.72 dB SPL/dBA (d=0.052) | f_pk py    59.3 js    59.3 Hz
+   7900 rpm load 1.00: broadband py 100.20 js 100.20 | total py 107.23/103.01 js 107.23/103.01 dB SPL/dBA (d=0.000) | f_pk py   565.6 js   565.6 Hz
    max delta 0.121 dB (tolerance 0.3 dB)
 -- variant: dispersion + loss_scale + junction floor + T_part gain + source_flow=net
-   3000 rpm load 0.00: SPL py  86.84 js  86.84 (d=0.000) | dBA py  78.63 js  78.63 (d=0.000) | mdot rel 1.6e-07 T 0.00 K
-   4500 rpm load 0.15: SPL py  84.06 js  84.06 (d=0.000) | dBA py  73.75 js  73.75 (d=0.000) | mdot rel 9.2e-14 T 0.00 K
-   6000 rpm load 1.00: SPL py  99.40 js  99.40 (d=0.000) | dBA py  92.20 js  92.20 (d=0.000) | mdot rel 6.6e-15 T 0.00 K
+   3000 rpm load 0.00: SPL py  90.65 js  90.65 (d=0.000) | dBA py  81.75 js  81.75 (d=0.000) | mdot rel 1.6e-07 T 0.00 K
+   4500 rpm load 0.15: SPL py  87.88 js  87.88 (d=0.000) | dBA py  76.10 js  76.10 (d=0.000) | mdot rel 9.2e-14 T 0.00 K
+   6000 rpm load 1.00: SPL py 103.25 js 103.25 (d=0.000) | dBA py  95.98 js  95.98 (d=0.000) | mdot rel 6.6e-15 T 0.00 K
    max delta 0.000 dB
 -- variant totals: dispersion + loss_scale + junction floor + T_part gain + source_flow=net
-   3000 rpm load 0.00: broadband py  -2.60 js  -2.60 | total py  86.84/ 78.63 js  86.84/ 78.63 dB SPL/dBA (d=0.120) | f_pk py    27.2 js    27.2 Hz
-   4500 rpm load 0.15: broadband py  41.88 js  41.88 | total py  84.06/ 73.75 js  84.06/ 73.75 dB SPL/dBA (d=0.013) | f_pk py   100.9 js   100.9 Hz
-   6000 rpm load 1.00: broadband py  92.84 js  92.84 | total py 100.27/ 94.29 js 100.27/ 94.29 dB SPL/dBA (d=0.000) | f_pk py   494.8 js   494.8 Hz
+   3000 rpm load 0.00: broadband py  -0.38 js  -0.38 | total py  90.65/ 81.75 js  90.65/ 81.75 dB SPL/dBA (d=0.120) | f_pk py    27.2 js    27.2 Hz
+   4500 rpm load 0.15: broadband py  44.10 js  44.10 | total py  87.88/ 76.10 js  87.88/ 76.10 dB SPL/dBA (d=0.013) | f_pk py   100.9 js   100.9 Hz
+   6000 rpm load 1.00: broadband py  95.06 js  95.06 | total py 103.86/ 97.54 js 103.86/ 97.54 dB SPL/dBA (d=0.000) | f_pk py   494.8 js   494.8 Hz
    max delta 0.120 dB (tolerance 0.3 dB)
 -- variant: firing dispersion (deg + amp) + slow cam flank
-   3000 rpm load 0.00: SPL py  83.08 js  83.08 (d=0.000) | dBA py  71.79 js  71.79 (d=0.000) | mdot rel 1.9e-07 T 0.00 K
-   4500 rpm load 0.15: SPL py  86.07 js  86.07 (d=0.000) | dBA py  75.83 js  75.83 (d=0.000) | mdot rel 1.1e-13 T 0.00 K
-   6000 rpm load 1.00: SPL py 105.54 js 105.54 (d=0.000) | dBA py  98.41 js  98.41 (d=0.000) | mdot rel 6.2e-15 T 0.00 K
+   3000 rpm load 0.00: SPL py  87.59 js  87.60 (d=0.000) | dBA py  74.82 js  74.82 (d=0.000) | mdot rel 1.9e-07 T 0.00 K
+   4500 rpm load 0.15: SPL py  90.07 js  90.07 (d=0.000) | dBA py  77.77 js  77.77 (d=0.000) | mdot rel 1.1e-13 T 0.00 K
+   6000 rpm load 1.00: SPL py 108.97 js 108.97 (d=0.000) | dBA py 101.75 js 101.75 (d=0.000) | mdot rel 6.2e-15 T 0.00 K
    max delta 0.000 dB
 -- variant totals: firing dispersion (deg + amp) + slow cam flank
-   3000 rpm load 0.00: broadband py -10.72 js -10.72 | total py  83.08/ 71.79 js  83.08/ 71.79 dB SPL/dBA (d=0.120) | f_pk py    19.6 js    19.6 Hz
-   4500 rpm load 0.15: broadband py  37.67 js  37.67 | total py  86.07/ 75.83 js  86.07/ 75.83 dB SPL/dBA (d=0.023) | f_pk py    82.5 js    82.5 Hz
-   6000 rpm load 1.00: broadband py  92.80 js  92.80 | total py 105.76/ 99.01 js 105.76/ 99.01 dB SPL/dBA (d=0.000) | f_pk py   493.4 js   493.4 Hz
+   3000 rpm load 0.00: broadband py  -8.50 js  -8.50 | total py  87.59/ 74.82 js  87.60/ 74.82 dB SPL/dBA (d=0.120) | f_pk py    19.6 js    19.6 Hz
+   4500 rpm load 0.15: broadband py  39.88 js  39.88 | total py  90.07/ 77.77 js  90.07/ 77.77 dB SPL/dBA (d=0.023) | f_pk py    82.5 js    82.5 Hz
+   6000 rpm load 1.00: broadband py  95.01 js  95.01 | total py 109.14/102.21 js 109.14/102.21 dB SPL/dBA (d=0.000) | f_pk py   493.4 js   493.4 Hz
    max delta 0.120 dB (tolerance 0.3 dB)
 -- variant: loss_scale<1 + source_flow=out + muffler core tube
-   3000 rpm load 0.00: SPL py  81.83 js  81.83 (d=0.000) | dBA py  74.65 js  74.65 (d=0.000) | mdot rel 1.5e-07 T 0.00 K
-   4500 rpm load 0.15: SPL py  97.06 js  97.06 (d=0.000) | dBA py  92.23 js  92.23 (d=0.000) | mdot rel 8.6e-14 T 0.00 K
-   6000 rpm load 1.00: SPL py 112.50 js 112.50 (d=0.000) | dBA py 105.59 js 105.59 (d=0.000) | mdot rel 9.8e-15 T 0.00 K
+   3000 rpm load 0.00: SPL py  85.57 js  85.57 (d=0.000) | dBA py  76.68 js  76.68 (d=0.000) | mdot rel 1.5e-07 T 0.00 K
+   4500 rpm load 0.15: SPL py  99.79 js  99.79 (d=0.000) | dBA py  93.41 js  93.41 (d=0.000) | mdot rel 8.6e-14 T 0.00 K
+   6000 rpm load 1.00: SPL py 115.65 js 115.65 (d=0.000) | dBA py 108.58 js 108.58 (d=0.000) | mdot rel 9.8e-15 T 0.00 K
    max delta 0.000 dB
 -- variant totals: loss_scale<1 + source_flow=out + muffler core tube
-   3000 rpm load 0.00: broadband py  -0.22 js  -0.22 | total py  81.83/ 74.65 js  81.83/ 74.65 dB SPL/dBA (d=0.120) | f_pk py    30.1 js    30.1 Hz
-   4500 rpm load 0.15: broadband py  43.40 js  43.40 | total py  97.06/ 92.23 js  97.06/ 92.23 dB SPL/dBA (d=0.011) | f_pk py   108.6 js   108.6 Hz
-   6000 rpm load 1.00: broadband py  92.87 js  92.87 | total py 112.55/105.71 js 112.55/105.71 dB SPL/dBA (d=0.000) | f_pk py   495.7 js   495.7 Hz
+   3000 rpm load 0.00: broadband py   2.00 js   2.00 | total py  85.57/ 76.68 js  85.57/ 76.68 dB SPL/dBA (d=0.120) | f_pk py    30.1 js    30.1 Hz
+   4500 rpm load 0.15: broadband py  45.62 js  45.62 | total py  99.79/ 93.41 js  99.79/ 93.41 dB SPL/dBA (d=0.011) | f_pk py   108.6 js   108.6 Hz
+   6000 rpm load 1.00: broadband py  95.09 js  95.09 | total py 115.69/108.69 js 115.69/108.69 dB SPL/dBA (d=0.000) | f_pk py   495.7 js   495.7 Hz
    max delta 0.120 dB (tolerance 0.3 dB)
-PARITY OK (max delta 0.066 dB / tonal, 0.121 dB / total; tolerance 0.15 / 0.3 dB)
+PARITY OK (max delta 0.053 dB / tonal, 0.121 dB / total; tolerance 0.15 / 0.3 dB)
 ```
 
 The test pulls the JS core out of `web/studio.html` (so run `web/build.py` first), runs it
@@ -385,7 +408,7 @@ under Node, and compares the result with the stored Python reference `web/ref.js
 also checks two modified presets against live Python: the knobs that are off by default
 (`dispersion`, `loss_scale`, `junction_mdot_floor`, `T_part_rpm_gain`, `source_flow` =
 `net` and `out`) and the muffler core-tube path. Tolerances are 0.15 dB (tonal) and 0.3 dB
-(total); the current worst delta is 0.066 dB tonal (0.121 dB total), both at idle and the low-load points below 3000 rpm. It only needs `node` on PATH.
+(total); the current worst delta is 0.053 dB tonal (0.121 dB total), both at idle (below 1000 rpm) where the level is lowest. It only needs `node` on PATH.
 
 ## Calibration and levels
 
@@ -399,9 +422,12 @@ also checks two modified presets against live Python: the knobs that are off by 
   by default (`--spl-ref 132.0`). The map is fixed rather than peak-normalised so that
   absolute level survives export and two files are comparable; if the signal would exceed
   full scale the file is rescaled and `"clipped": true` is reported.
-- The broadband noise model has its own empirical constant `sim.noise_k` = 0.0045 (the code
-  default is 0.02). At 6000 rpm WOT it puts broadband 92.8 dB SPL / 90.0 dBA under the
-  106.0 / 98.9 tonal level (13.2 dB down in SPL), so the total is 106.2 dB SPL / 99.4 dBA.
+- The broadband noise model has its own empirical constant `sim.noise_k` = 0.0075 (the code
+  fallback default matches; it was 0.0045 until the branch-3 ground term raised the tonal). At
+  6000 rpm WOT it puts broadband 95.0 dB SPL / 92.2 dBA under the 109.4 / 102.2 tonal level
+  (14.4 dB down in SPL), so the total is 109.6 dB SPL / 102.6 dBA. K is an acoustic-power
+  coefficient (`W = K ρ U_pk⁸ D² / c⁵`), so the 0.0045 → 0.0075 rise (10·log10 1.667 = +2.2 dB)
+  renders as exactly +2.2 dB of broadband (92.8 → 95.0 dB SPL).
   It is a Lighthill `U^8 D^2` scaling with Strouhal shaping (`f_pk = St·U_pk/D`, 40–6000 Hz
   clamp): the spectral shape is `q/(1+q²)^1.5` with a 4th-order ceiling at 8 kHz, i.e.
   −12 dB/oct above `f_pk` and steeper above 8 kHz, which replaced the old `(1+q²)^0.75`
@@ -409,7 +435,12 @@ also checks two modified presets against live Python: the knobs that are off by 
   above 6 kHz at 8000 rpm WOT fell by 16–60 dB (worst case 16–24 kHz −75 dB) while the
   level below 3 kHz is unchanged. Calibrated only to sit 10–15 dB below the tonal level at
   WOT; see `exhaustsim/noise.py`, `tests/test_noise.py` and
-  `test_broadband_high_frequency_roll_off`.
+  `test_broadband_high_frequency_roll_off`. ⚠ The branch-3 ground term raises the tonal level
+  ~3 dB without touching the broadband layer (it is added at the mic, not through
+  `tail_factor`), which pushed the gap to 16.6 dB at 6000 rpm WOT. `sim.noise_k` was therefore
+  refitted 0.0045 → 0.0075 (+2.2 dB in K), which brings the gap back to 14.4 dB at 6000 rpm and
+  10.5 dB at 7000 rpm, inside the 10–15 dB window; the broadband layer still has no ground
+  reflection.
 
 ## Stochastic source: cycle jitter, pulse-modulated noise, overrun pops
 
@@ -482,6 +513,117 @@ not add a physical dispersion mechanism. And the browser studio's broadband and 
 display is readout/demo-grade (its own layer, see "Web studio"): the **Python renderer is
 authoritative** for anything audible or numeric.
 
+## Exterior acoustics and intake (ground reflection, directivity, intake tract)
+
+The mic is no longer in free field and the engine now has an induction side. Three blocks in
+the preset `sim` add a half-space ground reflection, a tailpipe directivity pattern and an
+intake-tract network; all three are **off in the code defaults and on in all eight presets**
+(`data/*.json`), so a hand-written `sim` without them still reproduces the old free-field
+monopole numbers.
+
+| Knob | Preset value | Meaning |
+|---|---|---|
+| `ground.on` | `true` | ground-reflection term in the far field (per tail) |
+| `ground.model` | `"miki"` | `"miki"` (default) or `"db"` (Delany–Bazley) porous impedance; a rigid plane is `sigma` → 1e11 |
+| `ground.sigma` | `20000000.0` | flow resistivity [Pa·s/m²]: 2·10⁷ dense asphalt, 3·10⁴–10⁵ porous, 1e11 rigid |
+| `ground.thickness` | `0.0` | 0 = semi-infinite; > 0 = porous layer of that depth on a rigid backing |
+| `directivity.on` | `true` | tailpipe radiation pattern in the far field |
+| `directivity.kind` | `"unflanged"` | `"unflanged"` (Levine & Schwinger), `"piston"`, `"none"` |
+| `directivity.gain0` | `false` | on-axis power gain; off keeps `D(0) = 1` and the `--spl-ref 132` scale |
+| `intake.on` | `true` | intake tract as a second, coherently summed mic source |
+| `intake.gain_db` | `−12.0` | intake-vs-exhaust level offset (same dB / Pa convention as the exhaust) |
+| `intake.zeta_flow` | `1.0` | mean-flow loss coefficient on the trumpet and runner ducts |
+| `intake.zeta_filter` | `2.0` | extra loss on the snorkel (airbox filter element); 1 + 2 = 3 total |
+| `intake.airbox_volume_l` / `runner_len` / `runner_diam` / `snorkel_len` / `snorkel_diam` | 10.0 / 0.30 / 0.050 / 0.30 / 0.070 | tract geometry (metres, litres); defaults for the rest in `exhaustsim/intake.py` |
+
+**How it works.** Each radiating tip gets a per-tail far-field factor
+`exterior.tail_factor(f, tail, sim, c_amb)`: the direct term `D1·e^{-ikR1}/R1` plus the ground
+image `Q·D2·e^{-ikR2}/R2`, where `Q` is the spherical-wave ground factor
+(`exterior.ground_Q`, exact integral form with the `wofz` boundary-loss function) and `D` the
+unflanged directivity of `exterior.pipe_directivity` (Levine & Schwinger, pattern-normalised to
+`D(0) = 1`; the bracket carries the piston factor `[J1(ka sinθ)/(ka sinθ)]²/4`). It multiplies the
+tonal far field in `network.compute_response(..., sim=...)` and `batched._eval_group` (evaluated
+per frame, because every frame has its own harmonic ladder); `overrun.py`'s pop impulse responses
+go through the same path. The intake is a **second 5-node network** (`exhaustsim/intake.py`:
+valve, throttle, runner_in, airbox, mouth) with a Helmholtz airbox volume and a quarter-wave
+runner, solved per frame and summed **coherently** in the mic complex pressure in
+`sweep._frame_transfer_single`, `batched.transfer_batch` and `sweep._render_batched` (the
+dispersion power-average includes it too). The throttle plate enters as a series resistance
+`throttle_R_ac` driven by `load`, so the intake tracks the load without a throttle-angle input.
+`c_air` is threaded from the preset ambient temperature into the porous impedance, the ground `Q`
+and the layer `k0`. The scalar (`--backend cpu` single-frame) and batched paths agree to
+< 0.01 dB with all three features on. The single-file JS studio mirrors the same three blocks
+(`porousZ`, `groundQ`, `pipeDirectivity`, `tailFactor`, the intake ladder), so
+`tests/test_js_parity.py` still passes (max delta 0.053 dB tonal / 0.121 dB total).
+
+**Measured effect** at the reference mic (E46 M3 stock, mic 1.0 m behind / 0.9 m offset / 0.35 m
+high, asphalt σ = 2·10⁷, Miki; dB SPL / dBA):
+
+| configuration | 5925 rpm, load 0 | 6000 rpm, WOT |
+|---|---|---|
+| free field (all three off) | 95.71 / 88.39 | 106.00 / 98.93 |
+| + ground | 98.89 / 91.46 | 109.11 / 101.95 |
+| + directivity (`gain0` off) | 98.89 / 91.46 | 109.11 / 101.95 |
+| + intake (`gain_db` −12, shipped) | 98.89 / 91.46 | 109.38 / 102.23 |
+
+Ground is the big term: the coherent half-space sum is ≈ **+3 dB** broadband. Directivity moves
+these totals by < 0.1 dB (the mic sits at 42° where the dominant orders still have ka ≲ 1) but it
+attenuates the high orders off axis. With the intake on at −12 dB the load-0 point is unchanged
+(`load 0` → zero intake flow → exactly zero intake pressure) and 6000 rpm WOT rises 0.27 dB.
+
+**The comb.** The mirror path is 0.21 m longer than the direct path at the preset height, so a
+comb sits right where the firing-order energy is. `exterior.comb_report` for the near tip
+(`y = 0.61 m`, mic `offset = 0.9 m` → 0.29 m lateral, `h_tip = h_mic = 0.35`):
+
+| `mic.height` | ΔR = R2−R1 [m] | cosθ_g | f_null1 [Hz] |
+|---|---|---|---|
+| 0.25 | 0.1557 | 0.499 | 1101.4 |
+| 0.35 | 0.2134 | 0.558 | 803.5 |
+| 0.50 | 0.2921 | 0.632 | 587.0 |
+
+At 0.35 m the full model's first dip is **−17.3 dB near 984 Hz** against the −16.55 dB at 1002 Hz
+that `docs/research/branch3_exterior_intake.md` §1.5 predicted from the idealised equal-height
+image — consistent; the few-Hz shift and the 0.8 dB of depth are the finite impedance (`arg Q`
+moves the null) plus the unflanged pattern. A rigid plane (σ = 1e11) gives a **−18.5 dB** notch;
+a porous surface largely fills the null — at σ = 3·10⁴ the on/off minimum collapses to −4.2 dB
+at 470 Hz (band mean −0.3 dB), and the porous limit contributes only **+0.16 dB** above the
+free-field level at the comb minimum, so what survives at the mic is the +3 dB plateau rather
+than a deep notch.
+
+**Intake damping: a defect found and fixed.** The first version of the intake network had no duct
+damping at all: a purely convective mean flow shifts the poles but dissipates nothing, so the
+~237 Hz runner resonance reached `|G| = 116 932` at **Q = 47** and the 56.6 Hz airbox Helmholtz
+peak `|G| = 2590` at **Q = 94**. Whether a firing order landed on a pole was chance: the
+intake-only A-weighted level swung **84 → 106 dBA** across rpm at WOT (97.3 dBA at 2500 rpm against
+84.1 at 3000) and at 5000 rpm WOT sat **15 dB above** the exhaust. The fix is the mean-flow
+(turbulent) series acoustic resistance
+
+```
+R_ser = 0.5 · ζ · ṁ / S²   [Pa·s/m³]
+```
+
+the same quasi-steady linearisation as `throttle_R_ac` and `geometry._res_ac`, inserted as a
+lumped series matrix `[[1, R_ser], [0, 1]]` at mid-length of each duct edge (`Edge.R_ser`, applied
+in `exhaustsim/network.py::edge_transfer_matrix`), with `zeta_flow = 1.0` on trumpet + runner and
+`zeta_flow + zeta_filter = 3.0` on the snorkel (the filter element dominates). After the fix the
+runner peak is `|G| = 21 959` at **Q = 9.0** (was 47), the Helmholtz peak `|G| ≈ 1440`, and the
+mean-flow pressure drop at 6000 rpm WOT is ≈ **9.7 kPa** (2 × 3.5 kPa in Ø50 mm at 76.8 m/s plus
+2.7 kPa in Ø70 mm at 39 m/s). The rpm scan with the damping in and `gain_db = 0` puts
+intake-minus-exhaust at −12.7 dB (7500 rpm) … +8.2 dB (4750 rpm), mean −3.7 dB — a broad intake
+honk around 4500–5000 rpm, which is why the shipped gain is **−12 dB** rather than −6 dB: it keeps
+the intake under the exhaust at the exterior mic and keeps `corr(rpm, dBA) > 0.9` at WOT
+(0.916 at −12 dB, 0.901 at −8, 0.831 at −2). Part-load behaviour at 5000 rpm, intake alone
+(gain 0): 109.6 / 103.1 / 89.3 / 73.6 / 56.8 dBA at load 1.0 / 0.5 / 0.3 / 0.2 / 0.1, exactly 0 at
+load 0 — the throttle-angle dependence the acceptance test checks.
+
+⚠ **Calibrated, not measured.** One Ø50 mm duct in the network carries the whole engine's flow
+(the real S54 has six ITBs), so `ṁ/S²` and the 9.7 kPa are lumped values ~6× the per-runner
+dynamic head; `zeta_flow = 1.0` and `zeta_filter = 2.0` are calibrated duct-loss aggregates, not
+measured S54 data, and they trade against runner length, airbox volume and `cd`. `intake.gain_db`
+is likewise a model-side choice, not a measured ratio — the −6 dB of the design note came from a
+7.5 m pass-by figure. Read intake peaks, Q values and the intake contribution as
+order-of-magnitude, and see `docs/research/branch3_exterior_intake.md` §8 for the full record.
+
 ## Known limitations and unvalidated items
 
 - **V6 bank balance is weaker than reality.** With no cross-branch stub (`hpipe.enabled` false
@@ -492,14 +634,15 @@ authoritative** for anything audible or numeric.
 - **The 350Z exit diameter is a noise-law compromise.** The real tips are 101 mm OD / 57 mm
   pipe, but the `U^8` flow-noise term with 57 mm exits predicts ~118 dBA broadband (it was
   fitted on the E46's four 60 mm tips), so the preset uses 89 mm as the acoustic exit
-  diameter, which gives 91.2 dB SPL broadband and leaves the tonal chain untouched. It is
-  not a measured exit area; it is a fudge to keep the un-rescaled broadband law sane.
+  diameter, which gives 93.4 dB SPL broadband at 6000 rpm WOT and leaves the tonal chain
+  untouched. It is not a measured exit area; it is a fudge to keep the un-rescaled
+  broadband law sane.
 - **All S4 exhaust lengths and both cars' muffler internals are estimates.** See the
   "estimates" lists in `research/vq35de_350z.md` and `research/ea837_s4.md`; the maker's
   box internals, cat length and WOT backpressure are not published.
 - **The broadband law is fitted on the E46 and not rescaled per engine.** `sim.noise_k` is
-  the same 0.0045 in every preset and the tip-flow scaling does the rest. At 6000 rpm WOT
-  the broadband sits 17 dB below the tonal for the 350Z, 14 dB for the E46 and only 7.4 dB
+  the same 0.0075 in every preset and the tip-flow scaling does the rest. At 6000 rpm WOT
+  the broadband sits 15.5 dB below the tonal for the 350Z, 12.2 dB for the E46 and 4.6 dB
   for the S4 (its smaller tips raise `U_pk`, so the jet term is relatively louder). The S4
   total is therefore dominated by the broadband layer's own uncertainty, which is larger
   than the tonal model's; no per-engine `noise_k` fit exists.
@@ -513,17 +656,21 @@ authoritative** for anything audible or numeric.
   the scale to BMW's declared 93.0 dB(A) stationary figure (0.5 m / 45° / 5925 rpm / no
   load; = 87.0 dB(A) at 1 m, 90.0 dBA 1 m half-space). With `--spl-ref 132.0` = the model's
   own 20 µPa scale there is no calibration constant (the −8.5 dB offset is withdrawn): at
-  that condition the model gives 88.4 dBA at the preset mic (1.6 dB below the 90.0 dBA
-  half-space equivalent) and 89.5 dBA at the anchor's own mic (+3.5 dB against 93.0;
-  +0.5 dB with the +3 dB hard-floor term). The load split at 5925 rpm (load 0 → 1 =
-  88.4 → 98.7 dBA) is unmeasured and enters the WOT number by assumption; uncertainty on
-  any predicted level is **±6 dB** (RSS ±5.7 dB, `docs/validation.md` §8.10). The D9
-  Bedford 101 dB(A) static-pass bound is met at 100.4 dB(A); ISO 5130's own note (1.9 dB
+  that condition the model gives 91.5 dBA at the preset mic (1.5 dB above the 90.0 dBA
+  half-space equivalent — the old free-field 88.4 dBA was 1.6 dB below it) and ≈92.5 dBA at
+  the anchor's own mic (+3 dB ground term on the old 89.5 figure, against 93.0). The load
+  split at 5925 rpm (load 0 → 1 = 91.5 → 102.2 dBA at the preset mic) is unmeasured and
+  enters the WOT number by assumption; uncertainty on
+  any predicted level is **±6 dB** (RSS ±5.7 dB, `docs/validation.md` §8.10). ⚠ The D9 Bedford
+  101 dB(A) static-pass bound was met at 100.4 dB(A) in the *free-field* model (6000 rpm WOT at
+  0.5 m / 45°); with the preset ground term the same geometry recomputes at ≈106.8 dBA
+  (`--mic-dist 0.354 --mic-offset 0.964`), i.e. the bound now fails by ~6 dB and the D9 row in
+  `docs/validation.md` has not been re-derived for branch 3. ISO 5130's own note (1.9 dB
   site-to-site, differences under 5 dB not significant) applies to every comparison, and
   **no public 1 m dyno-room WOT measurement of a stock E46 M3 exists**.
 - **Idle matches the one datum; the WOT-to-idle span is unchecked.** Model idle (870 rpm,
-  load 0, 1 m free field) is 62.0 dBA against a phone-app datapoint of ≈63.5 dBA (+1.5 dB).
-  The model's span from 6000 rpm WOT to idle is 36.9 dB, but the WOT end has no measurement
+  load 0, preset mic) is 65.2 dBA against a phone-app datapoint of ≈63.5 dBA (+1.7 dB).
+  The model's span from 6000 rpm WOT to idle is 37.3 dB, but the WOT end has no measurement
   and the phone reading is at ~0.3 m, so the span is recorded, not tuned away.
 - **End correction and radiation fit.** Doubling the end correction from `0.3 r` to `0.6 r`
   (`geometry.py:147`) moved levels by ≤ 0.3 dB. The radiation-impedance fit
@@ -539,7 +686,7 @@ authoritative** for anything audible or numeric.
   and passivity/reciprocity hold (`tests/audit_network.py`, `docs/audit_numerics.md`).
   Load is now monotone in dBA and zero load at 8000 rpm is 11.1 dB below WOT.
 - **The neighbour presets are fitted, not measured.** All six presets share the stock `sim`
-  block (0.9 m mic offset, `T_wall_frac` 0.85, `noise_k` 0.0045), the 57 mm resonator bore and
+  block (0.9 m mic offset, `T_wall_frac` 0.85, `noise_k` 0.0075), the 57 mm resonator bore and
   the single-absorber muffler convention from `docs/recalibration.md`; the aftermarket
   mufflers' `loss_a` (3.2 / 3.0 / 4.0 Np/m) are fitted so each row reproduces the
   recalibration table, not derived from hardware. The stock fits (two-absorber split,
@@ -551,10 +698,17 @@ authoritative** for anything audible or numeric.
   `f_c1 = 0.586 c/d`, which for the 120 mm catalyst body is about 1.7 kHz with cold gas and
   2.9 kHz with 900 K gas (the 60 mm tailpipes cut on at 3.4 kHz cold). Above that the 1-D
   expansion chambers still respond, but the mode structure is not physical.
-- **Tailpipe radiation is a simple monopole.** Both tips are point monopoles with the
-  unflanged-pipe admittance; there is no directivity, no tip-to-tip interaction other than
-  path-length differences, no ground plane and no body shielding. `mic.dist` is the axial
-  distance from the tip plane; `mic.offset`/`height` only enter through `r`.
+- **Tailpipe radiation is a monopole with a half-space ground term, not a full radiation
+  model.** Both real tips have the unflanged-pipe admittance, a per-tail ground reflection
+  (`sim.ground`, Miki impedance, spherical-wave `Q`) and an unflanged directivity factor
+  (`sim.directivity`) — but the ground is a flat, homogeneous, semi-infinite (or single-layer)
+  plane at `y = 0` with the car body ignored, there is no tip-to-tip interaction other than
+  path-length difference and no shielding/diffraction from the bumper, and the broadband jet-noise
+  layer does **not** get the ground term (only the tonal chain and the intake do). The
+  `mic.height`/`offset` enter through `r`, `R2` and `cosθ_g`; switching both blocks off recovers
+  the old free-field monopole, while a perfectly rigid plane (`ground.sigma` → 1e11) doubles the
+  far field (+6 dB, two coherent tips over an image). `sim.directivity.gain0` is off, so `D` is
+  pattern-normalised and the absolute scale is still the free-field one.
 - **The 1.5× rev order (n3) is still too strong at low frequency.** Below ~5000 rpm n3 leads
   the firing order in the model; the literature on even-firing I6s puts the firing order in
   front from ~3000 rpm at full load. `tests/validate_spectrum.py` reports
@@ -592,7 +746,7 @@ authoritative** for anything audible or numeric.
   3000 rpm / 0.5 load); it adds cycle-to-cycle spectral variance, and it is a source-layer
   draw, not a combustion-dispersion or 3-D model. The pulse-synchronous modulation is
   unit-mean-square and rescaled, so `sim.noise_k` (the calibrated broadband level) is still
-  the same 0.0045. Neither adds a systematic level shift, so the ±6 dB calibration
+  the same 0.0075. Neither adds a systematic level shift, so the ±6 dB calibration
   uncertainty in `docs/validation.md` §8.10 is unchanged.
 - **The web studio is the same 1-D model**, so none of the above is improved there. Its
   JS core is a transliteration; numerical agreement with Python is enforced by
@@ -600,10 +754,15 @@ authoritative** for anything audible or numeric.
   `overrunPops` helper are readout/demo-grade — the studio WAV does not include broadband
   noise, and `overrunPops` (which is mixed into the WAV) uses random decaying-burst
   stand-ins instead of `overrun.py`'s network impulse responses.
-- **Tests.** `python3 -m pytest -q` → 114 passed; `tests/test_js_parity.py` → PARITY OK
-  (0.066 dB tonal / 0.121 dB total); `tests/check_presets.py` → OK; `tests/recalibrate.py` → 10 PASS / 0 FAIL;
+- **Tests.** `python3 -m pytest -q` → **179 passed, 0 failed** on
+  `feat/exterior-acoustics-and-intake`; `tests/test_js_parity.py` → PARITY OK
+  (0.053 dB tonal / 0.121 dB total); `tests/check_presets.py` → OK; `tests/recalibrate.py` → 10 PASS / 0 FAIL;
   `tests/check_audio.py` → 55/55; `tests/validate_spectrum.py` → 7 PASS / 3 WARN / 6 FAIL
-  (the FAILs are the SwRI reference mismatch above). Run pytest from the repository root;
+  (the FAILs are the SwRI reference mismatch above). `tests/test_lf_shape.py` and
+  `tests/test_resonance.py::test_n3_n6_follows_the_crossing_pipe_length` now switch the three
+  branch-3 `sim` blocks off: they pin network/source algebra against free-field references, so
+  they must not ride on the ground/directivity/intake terms. `tests/test_noise.py`'s 6000 rpm
+  WOT power anchor is 95.0 dB SPL. Run pytest from the repository root;
   the test files do not add the root to `sys.path` when executed as a plain script.
   `tests/audit_network.py` and `tests/fdtd_crosscheck.py` are standalone audits
   (reciprocity/passivity and the time-domain cross-check).
@@ -613,6 +772,16 @@ authoritative** for anything audible or numeric.
 
 ## Tests and diagnostics
 
+- `tests/test_exterior.py` — ground impedance (Miki/DB limits, passivity, layer form), the
+  spherical-wave `Q` against the rigid/soft limits, the directivity pattern and its `ka` table,
+  per-tail `tail_factor` and `comb_report` geometry.
+- `tests/test_intake.py` — intake network (Helmholtz and runner poles, `edge_transfer_matrix`
+  with `R_ser`), throttle resistance vs load, `gain_db` shift, off → zeros, `intake_report`.
+- `tests/test_branch3_acceptance.py` — the branch-3 acceptance set: comb null frequency follows
+  mic height, notch depth vs ground impedance, the rendered audio carries the comb, intake level
+  scales with throttle, intake sums coherently and scales with `gain_db`, `R_ser` formula,
+  runner Q ≤ 15, batched-vs-scalar parity with all features on, presets share the blocks, and all
+  features off is bit-identical to free field.
 - `tests/test_js_parity.py` — Python vs JS core, described above.
 - `tests/test_batch_parity.py` — batched solver vs the scalar reference: source batch,
   SPL/dBA at every `web/ref.json` point (< 0.01 dB), full schedule with dispersion,
@@ -656,4 +825,7 @@ authoritative** for anything audible or numeric.
   before/after tables.
 - `docs/audit_numerics.md` — numerical audit: the admittance sign error, the time-domain
   cross-check, passivity/reciprocity residuals, the radiation-fit shortfall.
+- `docs/research/branch3_exterior_intake.md` — design study for the ground reflection,
+  directivity and intake tract, with the implementation record (§8: measured effect, the intake
+  damping defect and `R_ser` fix, the corrected Levine & Schwinger expression, the wiring).
 - `research/` — the underlying notes with per-measurement URLs.

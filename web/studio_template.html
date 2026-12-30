@@ -92,11 +92,11 @@ const PRESETS0 = __PRESETS_JSON__;
 /* CORE-START */
 const R_AIR=287.05, P_ATM=101325.0, T_AMB=293.15, GAMMA=1.35, PRANDTL=0.71, MM=1e-3, P_REF=2e-5;
 const CP=GAMMA*R_AIR/(GAMMA-1), CV=R_AIR/(GAMMA-1);
-const cSound=T=>Math.sqrt(GAMMA*R_AIR*T);
+const cSound=(T,gamma=GAMMA)=>Math.sqrt((gamma??GAMMA)*R_AIR*T);
 const density=(p,T)=>p/(R_AIR*T);
-function alphaVT(f,T,d,p){
-  const a=0.5*d, c=cSound(T), mu=1.458e-6*Math.pow(T,1.5)/(T+110.4), nu=mu/density(p,T);
-  return (1/(a*c))*Math.sqrt(Math.PI*f*nu)*(1+(GAMMA-1)/Math.sqrt(PRANDTL));
+function alphaVT(f,T,d,p,gamma=GAMMA){
+  const gm=gamma??GAMMA, a=0.5*d, c=Math.sqrt(gm*R_AIR*T), mu=1.458e-6*Math.pow(T,1.5)/(T+110.4), nu=mu/density(p,T);
+  return (1/(a*c))*Math.sqrt(Math.PI*f*nu)*(1+(gm-1)/Math.sqrt(PRANDTL));
 }
 /* packing/perforate attenuation: f^loss_p below the knee, Delany-Bazley f^0.4 above */
 const LOSS_KNEE_HZ=400.0, LOSS_P_HI=0.4;
@@ -115,6 +115,176 @@ const cadd=(a,b)=>[a[0]+b[0],a[1]+b[1]];
 const csub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
 const csc=(a,s)=>[a[0]*s,a[1]*s];
 const cexp=a=>{const e=Math.exp(a[0]);return [e*Math.cos(a[1]),e*Math.sin(a[1])];};
+const cabs=a=>Math.hypot(a[0],a[1]);
+function csqrt(a){
+  const r=Math.hypot(a[0],a[1]);
+  if(r===0) return [0,0];
+  let re=Math.sqrt(0.5*(r+a[0])), im=Math.sqrt(0.5*(r-a[0]));
+  if(a[1]<0) im=-im;
+  return [re,im];
+}
+function ctan(a){
+  const d=Math.cos(2*a[0])+Math.cosh(2*a[1]);
+  return [Math.sin(2*a[0])/d, Math.sinh(2*a[1])/d];
+}
+
+/* ---------------- exterior acoustics (port of exhaustsim/exterior.py) ---------------- */
+/* Faddeeva w(z) = exp(-z^2) erfc(-i z): power series for |z| < 3,
+   Laplace continued fraction otherwise; w(z) = 2 exp(-z^2) - w(-z) below
+   the real axis.  Matches scipy.special.wofz to ~1e-9 over the porous-ground
+   reflection arguments. */
+function wofz(z){
+  const xr=z[0], yi=z[1];
+  if(yi<0){
+    const wm=wofz([-xr,-yi]);
+    const z2=cmul([xr,yi],[xr,yi]);
+    const ex=cexp([-z2[0],-z2[1]]);
+    return csub(csc(ex,2),wm);
+  }
+  const r2=xr*xr+yi*yi;
+  if(r2<9.0){
+    const z2=cmul([xr,yi],[xr,yi]);
+    let t=csc([xr,yi],2/Math.sqrt(Math.PI));
+    let S=[t[0],t[1]];
+    for(let m=1;m<400;m++){
+      t=csc(cmul(t,z2),-1/(m+0.5));
+      S=[S[0]+t[0],S[1]+t[1]];
+      if(cabs(t)<1e-18*(cabs(S)+1e-300)) break;
+    }
+    const ex=cexp([-z2[0],-z2[1]]);
+    return [ex[0]-S[1],ex[1]+S[0]];
+  }
+  let fr=0, fi=0;
+  for(let n=160;n>=1;n--){
+    const dr=xr-fr, di=yi-fi, d2=dr*dr+di*di, ar=0.5*n;
+    fr=ar*dr/d2; fi=-ar*di/d2;
+  }
+  const dr=xr-fr, di=yi-fi, d2=dr*dr+di*di, s=1/Math.sqrt(Math.PI);
+  return [s*di/d2, s*dr/d2];
+}
+function porousZ(f,sigma,thickness=0.0,model="miki",c_air=343.0){
+  if(!(sigma>0)) throw new Error("flow resistivity sigma must be > 0");
+  const key=String(model).toLowerCase();
+  if(!(key==="miki"||key==="db"||key==="delany"||key==="delany-bazley"||key==="delany_bazley"))
+    throw new Error("unknown porous model "+model);
+  let fq=f;
+  if(Math.abs(fq)<1e-3) fq=(fq<0)?-1e-3:1e-3;
+  const X=Math.max(1000.0*Math.abs(fq)/sigma,1e-6);
+  let Zc,kc;
+  if(key==="miki"){
+    Zc=[1.0+5.50*Math.pow(X,-0.632),-8.43*Math.pow(X,-0.632)];
+    kc=[1.0+7.81*Math.pow(X,-0.618),-11.41*Math.pow(X,-0.618)];
+  } else {
+    Zc=[1.0+9.08*Math.pow(X,-0.75),-11.9*Math.pow(X,-0.73)];
+    kc=[1.0+10.8*Math.pow(X,-0.70),-10.3*Math.pow(X,-0.59)];
+  }
+  if(thickness && thickness>0){
+    const k0=2*Math.PI*fq/(c_air??343.0);
+    let den=ctan(cmul(kc,[k0*thickness,0]));
+    if(cabs(den)<1e-30) den=[1e-30,0];
+    return cdiv(cmul([0,-1],Zc),den);
+  }
+  return Zc;
+}
+function groundQ(f,sigma,R2,cos_g,thickness=0.0,model="miki",c_air=343.0){
+  const Z=porousZ(f,sigma,thickness,model,c_air);
+  const Zs=[Z[0],-Z[1]];
+  const k=2*Math.PI*f/(c_air??343.0);
+  const zc=cmul(Zs,[cos_g,0]);
+  const Rp=cdiv(csub(zc,[1,0]),cadd(zc,[1,0]));
+  const w0=csqrt([0,0.5*k*R2]);
+  const inv=cdiv([1,0],Zs);
+  const w=cmul(w0,cadd([cos_g,0],inv));
+  const wz=wofz(w);
+  const F=cadd([1,0],cmul(cmul([0,Math.sqrt(Math.PI)],w),wz));
+  const Q=cadd(Rp,cmul(csub([1,0],Rp),F));
+  return [Q[0],-Q[1]];
+}
+function pipeReflectionDeficit(ka0){
+  const ka=Math.max(ka0,0.0), kas=Math.max(ka,1e-12);
+  const logterm=Math.log(1.0/(1.781*kas))+19.0/12.0;
+  const lowArg=(ka<=1.0)?(Math.pow(ka,4)/6.0*logterm):0.0;
+  const u=0.5*ka*ka-Math.log1p(lowArg);
+  const Rlow=Math.exp(-u), omLow=-Math.expm1(-2.0*u);
+  const Rhi=(ka>0.0)?Math.sqrt(Math.PI*ka)*Math.exp(-ka)*(1.0+3.0/(32.0*kas*kas)):0.0;
+  const omHi=1.0-Rhi*Rhi;
+  return (ka<=1.0)?[ka,Rlow,omLow]:[ka,Rhi,omHi];
+}
+function besselJ1(x){
+  x=Math.abs(x);
+  if(x===0) return 0;
+  if(x<=12.0){
+    const h=0.5*x, h2=h*h;
+    let term=h, sum=h;
+    for(let m=1;m<80;m++){
+      term*=-h2/(m*(m+1));
+      sum+=term;
+      if(Math.abs(term)<1e-18*Math.abs(sum)) break;
+    }
+    return sum;
+  }
+  const z=x-0.75*Math.PI, inv=1.0/x, amp=Math.sqrt(2.0/(Math.PI*x));
+  const s1=3.0*inv/8.0, c2=15.0*inv*inv/128.0, s3=315.0*inv*inv*inv/1024.0;
+  return amp*(Math.cos(z)*(1.0-c2)-Math.sin(z)*(s1-s3));
+}
+function pistonFactor(x){
+  if(Math.abs(x)<1e-8) return 1.0;
+  return Math.abs(2.0*besselJ1(x)/x);
+}
+function pipeDirectivity(cos_theta,ka,kind="unflanged"){
+  const key=String(kind).toLowerCase();
+  if(key==="none") return 1.0;
+  const c=Math.min(Math.max(cos_theta,-1.0),1.0);
+  const sin2=Math.max(0.0,1.0-c*c), x=ka*Math.sqrt(sin2);
+  if(key==="piston") return pistonFactor(x);
+  if(key==="unflanged"){
+    const R=pipeReflectionDeficit(ka)[1];
+    const kl=0.6127*Math.max(ka,0.0);
+    const bracket=(1.0+c)*(1.0+c)+2.0*sin2*R*Math.cos(2.0*kl)+(1.0-c)*(1.0-c)*R*R;
+    const rad=pistonFactor(x)*pistonFactor(x)*bracket/4.0;
+    return Math.sqrt(Math.max(rad,0.0));
+  }
+  throw new Error("unknown directivity kind "+kind);
+}
+function pipeGain0(ka,kind="unflanged"){
+  const key=String(kind).toLowerCase();
+  const k=Math.max(ka,0.0);
+  if(key==="none") return 1.0;
+  if(key==="piston") return Math.sqrt(k*k/2.0);
+  if(key==="unflanged"){
+    const rd=pipeReflectionDeficit(k), kac=rd[0], om=rd[2];
+    const denom=Math.max(om,1e-300), g=Math.sqrt(kac*kac/denom);
+    return (kac>0.0)?g:1.0;
+  }
+  throw new Error("unknown directivity kind "+kind);
+}
+function tailFactor(f,tail,sim,c_amb=343.0){
+  c_amb=c_amb??343.0;
+  const gnd=(sim&&sim.ground)||{}, dirc=(sim&&sim.directivity)||{};
+  const gOn=!!gnd.on, dOn=!!dirc.on;
+  if(!gOn&&!dOn) return [1,0];
+  const k=2*Math.PI*f/c_amb, ka=k*0.5*tail.diam;
+  let D1=[1,0], D2=[1,0];
+  if(dOn){
+    const kind=dirc.kind??"unflanged";
+    const c1=(tail.cos_d1!==undefined)?tail.cos_d1:1.0;
+    const c2=(tail.cos_d2!==undefined)?tail.cos_d2:c1;
+    let d1=pipeDirectivity(c1,ka,kind), d2=pipeDirectivity(c2,ka,kind);
+    if(dirc.gain0){ const g0=pipeGain0(ka,kind); d1*=g0; d2*=g0; }
+    D1=[d1,0]; D2=[d2,0];
+  }
+  const r1=tail.r, r2=tail.r2;
+  if(gOn && r2!==undefined && r2!==null && r2>0.0){
+    const sigma=gnd.sigma??2.0e7, thickness=gnd.thickness??0.0, model=gnd.model??"miki";
+    const cos_g=(tail.cos_g!==undefined)?tail.cos_g:1.0;
+    const Q=groundQ(f,sigma,r2,cos_g,thickness,model,c_amb);
+    const ph=cexp([0,-k*(r2-r1)]);
+    let term=cmul(Q,csc(D2,r1/r2));
+    term=cmul(term,ph);
+    return cadd(D1,term);
+  }
+  return D1;
+}
 
 /* ---------------- engine ---------------- */
 function engineFromDict(d){
@@ -291,7 +461,7 @@ function bankSource(e,rpm,load,nmax){
     Ur[n]=2*sr/N; Ui[n]=2*si/N;
   }
   const mdot_bank=pulse.mass_cycle*e.bank_a.length*(rpm/120);
-  return {Ur,Ui,tdc,amp,tdcB,ampB,nM,mdot_bank,T_port:pulse.T_port,ve:pulse.ve,mass_cycle:pulse.mass_cycle};
+  return {Ur,Ui,tdc,amp,tdcB,ampB,nM,mdot_bank,T_port:pulse.T_port,p_port:pulse.p_port,ve:pulse.ve,mass_cycle:pulse.mass_cycle};
 }
 
 /* ---------------- network ---------------- */
@@ -402,24 +572,29 @@ function buildNetwork(params,op,mode){
   const n_tips=tp.n_per_side??1, y_tips=tp.y_tip??0.35, z_tip=tp.z_tip??z_mic, pitch=tp.y_pitch??0.12;
   const d_tip=(tp.tip_d??tp.d??60)*MM, L_tp=(tp.L??160)*MM;
   const tails=[];
+  const geomTail=(ys)=>{
+    const dy=ys-y_mic, dz=z_tip-z_mic, up=z_tip+z_mic;
+    const r1=Math.sqrt(d_mic*d_mic+dy*dy+dz*dz);
+    const r2=Math.sqrt(d_mic*d_mic+dy*dy+up*up);
+    return {r:r1,r2:r2,cos_g:up/r2,cos_d1:d_mic/r1,cos_d2:d_mic/r2};
+  };
   for(let i=0;i<n_tips;i++){
     const tn="tail"+i, x0=st.x, x1=st.x+L_tp;
     add(mk({a:st.node,b:tn,length:L_tp,diam:d_tip,T_in:T(x0),T_out:T(x1),mdot:mdot/Math.max(n_tips,1),nseg:3,label:"tail"+i}));
     st.x=x1;
     const yi=y_tips+(i-(n_tips-1)/2)*pitch;
-    const ra=Math.sqrt(d_mic*d_mic+Math.pow(yi-y_mic,2)+Math.pow(z_tip-z_mic,2));
-    const rb=Math.sqrt(d_mic*d_mic+Math.pow(-yi-y_mic,2)+Math.pow(z_tip-z_mic,2));
+    const ga=geomTail(yi), gb=geomTail(-yi);
     const nd=index.get(tn);
-    tails.push({node:nd,diam:d_tip,r:ra,side:1,rad:true,y:yi});
-    tails.push({node:nd,diam:d_tip,r:rb,side:-1,rad:false,y:yi});
+    tails.push(Object.assign({node:nd,diam:d_tip,side:1,rad:true,y:yi},ga));
+    tails.push(Object.assign({node:nd,diam:d_tip,side:-1,rad:false,y:yi},gb));
   }
   return {names,index,edges,srcNodes,tails,grounded,meta:{x_total:st.x}};
 }
 
 /* 2x2 transfer matrix of one sub-segment */
-function segMatrix(Tk,d,mdot,f,L,loss_a,loss_p){
-  const S=Math.PI*d*d/4, c=cSound(Tk), rho=density(P_ATM,Tk), u=mdot/(rho*S), Z0=rho*c/S, w=2*Math.PI*f;
-  let alpha=alphaVT(f,Tk,d,P_ATM); if(loss_a) alpha+=packAlpha(f,loss_a,loss_p);
+function segMatrix(Tk,d,mdot,f,L,loss_a,loss_p,gamma=GAMMA){
+  const gm=gamma??GAMMA, S=Math.PI*d*d/4, c=Math.sqrt(gm*R_AIR*Tk), rho=density(P_ATM,Tk), u=mdot/(rho*S), Z0=rho*c/S, w=2*Math.PI*f;
+  let alpha=alphaVT(f,Tk,d,P_ATM,gm); if(loss_a) alpha+=packAlpha(f,loss_a,loss_p);
   const a=cexp([-alpha*L,-w/(c+u)*L]);
   const b=cexp([+alpha*L,+w/(c-u)*L]);
   const ia=cdiv([1,0],a), ib=cdiv([1,0],b);
@@ -427,12 +602,18 @@ function segMatrix(Tk,d,mdot,f,L,loss_a,loss_p){
   const B=csc(csub(ia,ib),0.5*Z0);
   return [A,B,csc(B,1/(Z0*Z0)),A];
 }
-function edgeTransfer(e,f){
+function edgeTransfer(e,f,gamma=GAMMA){
   const nseg=Math.max(1,e.nseg|0), Ltot=e.length+e.end_corr, Ls=Ltot/nseg;
   let t=[ [1,0],[0,0],[0,0],[1,0] ];
   for(let k=0;k<nseg;k++){
     const frac=(k+0.5)/nseg, Tk=e.T_in+(e.T_out-e.T_in)*frac;
-    const m=segMatrix(Tk,e.diam,e.mdot,f,Ls,e.loss_a,e.loss_p);
+    if(e.R_ser && k===(nseg>>1)){
+      /* lumped series resistance at mid-length: T = T @ [[1,R],[0,1]] */
+      const n01=cadd(cmul(t[0],[e.R_ser,0]),t[1]);
+      const n11=cadd(cmul(t[2],[e.R_ser,0]),t[3]);
+      t=[t[0],n01,t[2],n11];
+    }
+    const m=segMatrix(Tk,e.diam,e.mdot,f,Ls,e.loss_a,e.loss_p,gamma);
     const n00=cadd(cmul(t[0],m[0]),cmul(t[1],m[2]));
     const n01=cadd(cmul(t[0],m[1]),cmul(t[1],m[3]));
     const n10=cadd(cmul(t[2],m[0]),cmul(t[3],m[2]));
@@ -441,12 +622,12 @@ function edgeTransfer(e,f){
   }
   return t;
 }
-function edgeAdmittance(e,f){
+function edgeAdmittance(e,f,gamma=GAMMA){
   if(e.R_ac>0 && e.length<=1e-6){
     const g=1/e.R_ac;
     return {y00:[g,0],y01:[-g,0],y10:[-g,0],y11:[g,0]};
   }
-  const T=edgeTransfer(e,f);
+  const T=edgeTransfer(e,f,gamma);
   const t11=T[0],t12=T[1],t21=T[2],t22=T[3];
   const one=cdiv([1,0],t12);
   /* currents LEAVING the nodes: U_a towards +x, -U_b at node b, so row 1 is
@@ -492,7 +673,7 @@ function solveComplex(Ar,Ai,n,nrhs,Br,Bi){
     }
   }
 }
-function computeG(net, freqs, phasorFn, T_amb, mode){
+function computeG(net, freqs, phasorFn, T_amb, mode, sim){
   const nn=net.names.length, nf=freqs.length;
   const Gr=new Float64Array(nf), Gi=new Float64Array(nf);
   const c_amb=cSound(T_amb), rho_amb=density(P_ATM,T_amb);
@@ -526,6 +707,7 @@ function computeG(net, freqs, phasorFn, T_amb, mode){
       let fac=cmul([0,w*rho_amb/(4*Math.PI)],Yrad);
       fac=cmul(fac,cexp([0,-k_amb*t.r]));
       fac=csc(fac,1/t.r);
+      if(sim) fac=cmul(fac,tailFactor(f,t,sim,c_amb));
       targ.push({node:t.node,side:t.side,fac});
     }
     Br.fill(0); Bi.fill(0);
@@ -546,6 +728,142 @@ function computeG(net, freqs, phasorFn, T_amb, mode){
     Gr[fi]=sr; Gi[fi]=si;
   }
   return {Gr,Gi};
+}
+
+/* ---------------- intake tract (port of exhaustsim/intake.py) ---------------- */
+const INTAKE_DEFAULTS={
+  on:false,gain_db:0.0,load_exp:1.0,airbox_volume_l:10.0,
+  snorkel_len:0.30,snorkel_diam:0.07,runner_len:0.30,runner_diam:0.05,trumpet_len:0.06,
+  throttle_bore:0.05,throttle_shaft:0.008,throttle_closed_deg:5.0,cd:0.64,
+  mouth_diam:0.07,gamma:1.40,dist:1.5,z_mouth:0.6,cos_dir:0.6,zeta_flow:1.0,zeta_filter:2.0
+};
+function intakeCfg(params){
+  const cfg=Object.assign({},INTAKE_DEFAULTS);
+  const blk=params&&params.sim&&params.sim.intake;
+  if(blk&&typeof blk==="object") Object.assign(cfg,blk);
+  cfg.on=!!cfg.on;
+  return cfg;
+}
+function intakeTemperature(params){
+  const e=(params&&params.engine)||{}, s=(params&&params.sim)||{};
+  for(const v of [e.T_intake_K,s.T_intake_K,params&&params.T_intake_K])
+    if(v!==undefined&&v!==null) return Number(v);
+  return T_AMB;
+}
+function throttleRAc(load,mdot,bore=0.05,shaft=0.008,closedDeg=5.0,cd=0.64){
+  const frac=Math.min(Math.max(load,0.02),1.0);
+  const A_bore=Math.PI*bore*bore/4.0, A=A_bore*frac;
+  const zeta=Math.max(Math.pow(A_bore/(cd*A),2)-1.0,0.0);
+  return 0.5*zeta*Math.max(mdot,0.0)/(A_bore*A_bore);
+}
+function flowResistance(mdot,diam,zeta=1.0){
+  const S=Math.PI*diam*diam/4.0;
+  return 0.5*zeta*Math.abs(mdot)/(S*S);
+}
+function intakeModel(params,op,eng){
+  const cfg=intakeCfg(params), gamma=Number(cfg.gamma??1.40);
+  const T=intakeTemperature(params), c=Math.sqrt(gamma*R_AIR*T), rho=density(P_ATM,T);
+  const V=Number(cfg.airbox_volume_l)*1e-3, shuntC=V/(rho*c*c);
+  const mb=Number(op.mdot_bank||0);
+  let mdotTotal=0.0;
+  if(mb>0){
+    if(eng){
+      const ncyl=Math.max(eng.n_cyl|0,1), nb=Math.max(eng.bank_a.length,1);
+      const fr=Number(eng.fuel_ratio||1.0)||1.0;
+      mdotTotal=mb*ncyl/nb/Math.max(fr,1e-6);
+    } else mdotTotal=mb*2.0;
+  }
+  const load=Number(op.load??1.0);
+  const openFrac=Math.min(Math.max(load,0.02),1.0);
+  const bore=Number(cfg.throttle_bore);
+  const R_ac0=throttleRAc(load,mdotTotal,bore,Number(cfg.throttle_shaft),
+                          Number(cfg.throttle_closed_deg),Number(cfg.cd??0.64));
+  const R_ac=(R_ac0>0.0)?R_ac0:1.0;
+  const zf=Number(cfg.zeta_flow??1.0), zflt=Number(cfg.zeta_filter??2.0);
+  const d_run=Number(cfg.runner_diam), d_snk=Number(cfg.snorkel_diam);
+  const Tk={T_in:T,T_out:T,mdot:mdotTotal,loss_a:0.0,loss_p:1.5,end_corr:0.0};
+  const edges=[
+    Object.assign({a:"valve",b:"throttle",length:Number(cfg.trumpet_len),diam:d_run,nseg:2,
+                   label:"trumpet",R_ac:0.0,R_ser:flowResistance(mdotTotal,d_run,zf)},Tk),
+    Object.assign({a:"throttle",b:"runner_in",length:0.0,diam:bore,nseg:1,
+                   label:"throttle",R_ac:R_ac,R_ser:0.0},Tk),
+    Object.assign({a:"runner_in",b:"airbox",length:Number(cfg.runner_len),diam:d_run,nseg:4,
+                   label:"runner",R_ac:0.0,R_ser:flowResistance(mdotTotal,d_run,zf)},Tk),
+    Object.assign({a:"airbox",b:"mouth",length:Number(cfg.snorkel_len),diam:d_snk,nseg:4,
+                   label:"snorkel",R_ac:0.0,R_ser:flowResistance(mdotTotal,d_snk,zf+zflt)},Tk)
+  ];
+  const mic=(params&&params.sim&&params.sim.mic)||{};
+  const h_mic=Number(mic.height??0.35), d=Number(cfg.dist), z=Number(cfg.z_mouth);
+  const r=Math.sqrt(d*d+(z-h_mic)*(z-h_mic));
+  const r2=Math.sqrt(d*d+(z+h_mic)*(z+h_mic));
+  const cos_g=(z+h_mic)/r2, cos_dir=Number(cfg.cos_dir);
+  const tail={r:r,r2:r2,cos_g:cos_g,cos_d1:cos_dir,cos_d2:cos_dir,diam:Number(cfg.mouth_diam),z:z};
+  return {cfg,gamma,T,c,rho,shuntC,mdotTotal,load,openFrac,edges,tail,nodes:["valve","throttle","runner_in","airbox","mouth"]};
+}
+function intakeFrame(params,eng,rpm,load,nmax,src){
+  const outR=new Float64Array(nmax+1), outI=new Float64Array(nmax+1);
+  const cfg=intakeCfg(params);
+  if(!cfg.on) return {r:outR,i:outI};
+  const {gamma,T,c,rho,shuntC,edges,tail,nodes}=
+    intakeModel(params,{mdot_bank:src.mdot_bank,load:load},eng);
+  const idx=new Map(nodes.map((nm,i)=>[nm,i]));
+  const nn=nodes.length, nf=nmax;
+  const Ar=new Float64Array(nn*nn), Ai=new Float64Array(nn*nn);
+  const Br=new Float64Array(nn), Bi=new Float64Array(nn);
+  const Gr=new Float64Array(nf), Gi=new Float64Array(nf);
+  const d_mouth=tail.diam, S=Math.PI*d_mouth*d_mouth/4.0;
+  const f_cycle=rpm/120.0;
+  for(let fi=0;fi<nf;fi++){
+    const f=(fi+1)*f_cycle, w=2*Math.PI*f;
+    Ar.fill(0); Ai.fill(0);
+    for(const e of edges){
+      const Y=edgeAdmittance(e,f,gamma);
+      const ia=idx.get(e.a), ib=idx.get(e.b);
+      Ar[ia*nn+ia]+=Y.y00[0]; Ai[ia*nn+ia]+=Y.y00[1];
+      Ar[ia*nn+ib]+=Y.y01[0]; Ai[ia*nn+ib]+=Y.y01[1];
+      Ar[ib*nn+ia]+=Y.y10[0]; Ai[ib*nn+ia]+=Y.y10[1];
+      Ar[ib*nn+ib]+=Y.y11[0]; Ai[ib*nn+ib]+=Y.y11[1];
+    }
+    const iab=idx.get("airbox");
+    Ai[iab*nn+iab]+=w*shuntC;
+    const im=idx.get("mouth");
+    const rn=radiationNorm(f,d_mouth,c);
+    const Yrad=cdiv([S/(rho*c),0],[rn[0],rn[1]]);
+    Ar[im*nn+im]+=Yrad[0]; Ai[im*nn+im]+=Yrad[1];
+    Br.fill(0); Bi.fill(0); Br[idx.get("valve")]=1.0;
+    solveComplex(Ar,Ai,nn,1,Br,Bi);
+    let fac=cmul([0,w*rho/(4*Math.PI)],Yrad);
+    fac=cmul(fac,cexp([0,-(w/c)*tail.r]));
+    fac=csc(fac,1/tail.r);
+    let g=cmul([Br[im],Bi[im]],fac);
+    g=cmul(g,tailFactor(f,tail,params.sim||{},c));
+    Gr[fi]=g[0]; Gi[fi]=g[1];
+  }
+  const T_intake=T;
+  const T_port=src.T_port??(eng.T_evo_wot??T_intake);
+  const p_port=(src.p_port!==undefined&&src.p_port!==null)?src.p_port:P_ATM;
+  const rho_ratio=density(p_port,T_port)/density(P_ATM,T_intake);
+  const scale=rho_ratio*Math.pow(load,Number(cfg.load_exp))*Math.pow(10,Number(cfg.gain_db)/20.0);
+  const tdcB=src.tdcB||src.tdc.map(t=>t+720.0/(2.0*src.tdc.length));
+  const ampB=src.ampB||src.amp;
+  const navail=Math.min(nmax,src.nM);
+  for(let n=1;n<=navail;n++){
+    let wr=0, wi=0;
+    for(let i=0;i<src.tdc.length;i++){
+      const ang=-2*Math.PI*n*src.tdc[i]/720.0, a=src.amp?src.amp[i]:1.0;
+      wr+=a*Math.cos(ang); wi+=a*Math.sin(ang);
+    }
+    for(let i=0;i<tdcB.length;i++){
+      const ang=-2*Math.PI*n*tdcB[i]/720.0, a=ampB?ampB[i]:1.0;
+      wr+=a*Math.cos(ang); wi+=a*Math.sin(ang);
+    }
+    const ur=src.Ur[n], ui=src.Ui[n];
+    // G * U * w_int * scale
+    let vr=Gr[n-1]*ur-Gi[n-1]*ui, vi=Gr[n-1]*ui+Gi[n-1]*ur;
+    const vr2=vr*wr-vi*wi, vi2=vr*wi+vi*wr;
+    outR[n]=vr2*scale; outI[n]=vi2*scale;
+  }
+  return {r:outR,i:outI};
 }
 
 /* one operating point: complex harmonic amplitudes at mic [Pa peak] per frame */
@@ -571,7 +889,7 @@ function frameTransferSingle(params,eng,rpm,load,nmax){
   const Gs={},Ga={};
   for(const mode of ["sym","anti"]){
     const net=buildNetwork(params,op,mode);
-    const g=computeG(net,freqs,phasorFn,T_amb,mode);
+    const g=computeG(net,freqs,phasorFn,T_amb,mode,sim);
     if(mode==="sym") {Gs.r=g.Gr;Gs.i=g.Gi;} else {Ga.r=g.Gr;Ga.i=g.Gi;}
   }
   const outR=new Float64Array(nmax+1), outI=new Float64Array(nmax+1);
@@ -600,6 +918,8 @@ function frameTransferSingle(params,eng,rpm,load,nmax){
     const ur=src.Ur[n], ui=src.Ui[n];
     outR[n]=ur*tr-ui*ti; outI[n]=ur*ti+ui*tr;
   }
+  const intk=intakeFrame(params,eng,rpm,load,nmax,src);
+  for(let n=1;n<=nmax;n++){ outR[n]+=intk.r[n]; outI[n]+=intk.i[n]; }
   return {Ur:outR,Ui:outI,mdot_bank:src.mdot_bank,T_port:src.T_port};
 }
 /* frame transfer with optional cycle-to-cycle dispersion: power-average the
@@ -1046,7 +1366,7 @@ function broadbandLevels(P,fd){
   x+=(tp.L??0)*1e-3;
   const T_amb=sim.T_amb_K??T_AMB;
   const L0=sim.L_cool_m??4.0, ref=sim.L_cool_mdot_ref??0.22, gain=sim.L_cool_flow_gain??0.9;
-  const K=(sim.noise_k??0.0045)*Math.pow(10,(sim.noise_gain_db??0)/10);
+  const K=(sim.noise_k??0.0075)*Math.pow(10,(sim.noise_gain_db??0)/10);
   const r_mic=Math.max((sim.mic||{}).dist??1.0,0.3);
   const rho_amb=P_ATM/(R_AIR*T_amb), c_amb=Math.sqrt(GAMMA*R_AIR*T_amb);
   const out=[];

@@ -503,11 +503,15 @@ is unchanged — but the noise is now loud during blowdown and quiet between pul
 replaces the earlier "stationary shaped noise" caveat. `--no-noise` skips the whole layer
 as before; the modulation is set only in the preset, not by a CLI flag.
 
-`sim.noise_k` (= 0.0045 in every preset, code default 0.02) is a free constant with no
-measurement behind it, fitted so the broadband floor sits roughly 10–15 dB below the tonal
-level at 6000–7000 rpm WOT on the E46 (92.8 dB SPL / 90.0 dBA against 106.0 / 98.9 tonal at
-6000 rpm WOT; 13.2 dB down in SPL). It is not rescaled per engine, so presets with smaller
-tip area (the supercharged S4) come out relatively louder in broadband. `sweep` and
+`sim.noise_k` (= 0.0075 in every preset, code default the same) is a free constant with no
+measurement behind it, fitted so the broadband floor sits 10–15 dB below the tonal level at
+6000–7000 rpm WOT on the E46 (95.0 dB SPL / 92.2 dBA against 109.4 / 102.2 tonal at 6000 rpm
+WOT; 14.4 dB down in SPL, 10.5 dB at 7000 rpm). The value was 0.0045 until Branch 3: the
+ground term lifts the tonal ~+3 dB and leaves the broadband layer (added at the mic, not
+through `tail_factor`) untouched, which opened the 6000 rpm gap to 16.6 dB, so K was refitted
++2.2 dB in power to put the gap back inside the window. `sim.noise_k` is still not rescaled
+per engine, so presets with smaller tip area (the supercharged S4) come out relatively louder
+in broadband. `sweep` and
 `analyze` report the tonal, broadband and total figures separately (`tonal_*`, `noise_*`,
 `total_*`), and `spl_db`/`dba` remain the tonal-only values. `noise_shape_amplitude` is the
 single source of truth (`audio.noise_shape_power` and the studio JS call it); see

@@ -12,7 +12,7 @@ velocity, taken as PULSE_FACTOR x mean), with a Strouhal-shaped spectrum
 whose short-time RMS follows the frame-by-frame power.
 
 CALIBRATION (BMW E46 M3 stock preset, data/e46m3_stock.json)
-* K = sim["noise_k"] = 0.0045 (code default is the same), noise_gain_db = 0.
+* K = sim["noise_k"] = 0.0075 (code default is the same), noise_gain_db = 0.
   Flow state per frame: T_tip from the wall-floor cooling law
   (Tw = T_amb + T_wall_frac (T_port - T_amb), T_wall_frac = 0.85,
   L_cool = 4 m), rho = P_ATM/(R T_tip), U_mean = 2*mdot_bank/(rho*A_tot)
@@ -154,7 +154,7 @@ def flow_state(fd: FrameData, params: dict):
     mdot_tot = 2.0 * fd.mdot_bank                      # both banks
     U_mean = mdot_tot / (rho_tip * A_tot)
     U_pk = PULSE_FACTOR * U_mean
-    K = float(sim.get("noise_k", 0.0045)) * 10 ** (float(sim.get("noise_gain_db", 0.0)) / 10.0)
+    K = float(sim.get("noise_k", 0.0075)) * 10 ** (float(sim.get("noise_gain_db", 0.0)) / 10.0)
     W = K * rho_tip * U_pk ** 8 * d_tip ** 2 / c_tip ** 5
     r_mic = float(sim.get("mic", {}).get("dist", 1.0))
     r_mic = max(r_mic, 0.3)

@@ -113,7 +113,8 @@ def pop_impulse_responses(params: dict, rpm: float, load: float, fs: int = 48000
     f_p = freqs[1:]                    # skip DC: the duct matrix is singular at f=0
     for mode in ("sym", "anti"):
         net, src_nodes, tails, meta = build_network(params, op, mode=mode)
-        H = compute_response(net, f_p, src_nodes, tails, grounded=meta["grounded"])
+        H = compute_response(net, f_p, src_nodes, tails, grounded=meta["grounded"],
+                             sim=sim)
         Ht = H.mean(axis=1)
         if mode == "sym":
             signs = np.ones(len(tails))

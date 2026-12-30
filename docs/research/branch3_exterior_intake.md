@@ -16,14 +16,23 @@ convention in which the standard outdoor-propagation papers [1][2] are printed, 
 | item | where | current behaviour |
 |---|---|---|
 | mic geometry | `geometry.build_network`, preset `sim.mic.{dist,offset,height}` | `data/e46m3_stock.json` has 1.0 m behind, 0.9 m lateral, h = 0.35 m; tail `z_tip = 0.35` m |
-| two tailpipes | `tails` list built in `build_network` | 2 real entries (`side = ±1`, `y = ±0.9`) + 2 "ghost" mirror entries with `rad=False` that re-use the same node pressure but the opposite-side geometry |
+| two tailpipes | `tails` list built in `build_network` | 2 real entries (`side = +1`, `y = 0.61` and `0.75`, each with its own mouth node) + 2 "ghost" mirror entries (`side = -1`, `rad=False`) that re-use the same node pressure but the opposite-side geometry |
 | mouth termination | `network.compute_response` | `Yrad = S/(ρc) / (R + iX)` from `physics.radiation_impedance_norm`; far field `H *= 1j·ω·ρ/(4π)·Yrad·e^{-ikr}/r`, so `r` is the only geometric term |
 | broadband | `noise.py` | "half-space radiation" already folded into the calibration constant at `r = dist` |
 
-There is **no** microphone height above ground, **no** reflection, and **no** directivity factor.
-With the default preset (`dx = 1.0`, `dy = 0.9`, `h_tip = h_mic = 0.35`) the mirror path is only
-0.17 m longer than the direct path, so the missing ground term is worth up to ±6 dB and puts the
-first comb null at ≈1.00 kHz — it is not a subtle correction.
+There is **no** microphone height above ground, **no** reflection, and **no** directivity factor
+in the code this note was written against. With the default preset (`dx = 1.0`, `dy = 0.9`,
+`h_tip = h_mic = 0.35`) the mirror path is only 0.17 m longer than the direct path, so the
+missing ground term is worth up to ±6 dB and puts the first comb null at ≈1.00 kHz — it is not a
+subtle correction.
+
+> **Status (implemented).** Everything below is now in the tree: `exhaustsim/exterior.py`
+> (Miki/Delany-Bazley ground impedance, spherical-wave `Q`, `pipe_directivity`, per-tail
+> `tail_factor`), `exhaustsim/intake.py` (airbox + runners + throttle as a second network),
+> and every preset in `data/*.json` switches `ground`, `directivity` and `intake` on. §5.1,
+> §5.2 and §5.5 have been rewritten to the shipped knob names and defaults; §8 records what
+> changed against this design, the damping defect that was found during implementation, and the
+> numbers measured at the reference points.
 
 ---
 
@@ -117,6 +126,30 @@ porous surface the reflection fades (`|Q| ≈ 0.3`, α ≈ 0.9) and the combs wa
 asphalt the nulls stay but are 2–5 dB shallower than the rigid case (−16.6 vs −18.9 dB at 1 kHz,
 −13.8 vs −18.9 at 3 kHz); at 850 Hz the dense case is 0.9 dB *deeper* purely because arg(Q)
 shifts the null a few Hz sideways.
+
+**Shipped geometry (measured, `exterior.comb_report`).** `build_network` puts the near real tip at
+`y = 0.61 m` and the mic `offset = 0.9 m` to the side, so the lateral separation is
+`0.9 − 0.61 = 0.29 m`, not 0.9. With `h_tip = h_mic = 0.35 m` that gives `R1 = 1.0412`,
+`R2 = 1.2546`, **ΔR = 0.2134 m**, `cosθ_g = 0.558`, `f_null1 = 803.5 Hz` — i.e. the real preset
+hears its first null ~200 Hz lower than the 1.00 kHz equal-height estimate above. The remaining
+table (the same near tip, other mic heights):
+
+| `mic.height` | ΔR [m] | cosθ_g | f_null1 [Hz] |
+|---|---|---|---|
+| 0.25 | 0.1557 | 0.499 | 1101.4 |
+| 0.35 | 0.2134 | 0.558 | 803.5 |
+| 0.50 | 0.2921 | 0.632 | 587.0 |
+
+The two ghost/mirror entries sit ~0.8–0.9 m further away (`R1 = 1.81 / 1.93 m`) and comb at
+1.31/1.39 kHz (h = 0.35), so the summed spectrum keeps a shallow double notch rather than one
+clean one. With the finite-impedance `Q` and the unflanged directivity the full model's first dip
+comes out at **−17.3 dB near 984 Hz** against the tabulated **−16.55 dB at 1002 Hz** — the depth
+is consistent, and the residual frequency shift is arg(Q) plus `D` (the table has `|Q|` only).
+Ground-only on/off over the two near tips at 6000 rpm WOT (σ = 2·10⁷, no directivity) bottoms at
+**−14.8 dB near 0.79 kHz** with a 300–1500 Hz mean of −1.5 dB; rigid ground (σ = 1·10¹¹) deepens
+it to −15.5 dB at 0.79 kHz and −19.4 dB at 2.38 kHz; porous σ = 3·10⁴ fills the comb altogether
+(min −4.2 dB at 470 Hz, mean −0.3 dB), which is the "porous asphalt largely fills the null" case
+of §2.3.
 
 ### 1.6 Reference implementation
 
@@ -250,9 +283,19 @@ Corrected LS Eq. (VII.5) — the printed bracket `(1−cos²θ)|R|²` is a mispr
 pattern is within 0.7 dB (ka ≤ 1) and 1.6 dB (ka ≤ 3) of exact at **all** angles:
 
 ```
-D(θ,ka)² = [ (1+cosθ)² + 2·sin²θ·|R|·cos(2kℓ) + (1−cosθ)²·|R|² ] / 4        (D(0)=1, D(π)=|R|)
-kℓ = 0.6127·ka
+D(θ,ka)² = [J1(ka sinθ)/(ka sinθ)]²/4 · [ (1+cosθ)² + 2·sin²θ·|R|·cos(2kℓ) + (1−cosθ)²·|R|² ]
+kℓ = 0.6127·ka                                  (D(0)=1, D(π)=|R|; J1(x)/x → 1/2 at x → 0)
 ```
+
+> **Corrected during implementation.** The first draft of this note gave the bracket alone, which
+> is *not* what Levine & Schwinger (1948) Eq. VII.5 prints: the bracket carries the piston factor
+> `[J1(ka sinθ)/(ka sinθ)]² = [2J1(x)/x]²/4`, and without it the pattern is wrong at large θ (it
+> loses the `θ → 180°` roll-off and the no-null/no-side-lobe structure). The paper was re-read
+> (p. 404) to confirm, and `exhaustsim/exterior.py::pipe_directivity` implements the form above
+> (unflanged, pattern-normalised to `D(0) = 1`, `|R|` from `pipe_reflection_mag`, radicand clamped
+> ≥ 0). Checked against the table below it reproduces the exact-integral values with a **max
+> deviation of 0.109** (`ka = 2`, `θ = 90°`: 0.22 vs 0.33 — the approximation's own limit at the
+> widest angles, not the normalisation).
 The exact LS integral (if wanted; needs `iv`/`kv` from scipy and a quadrature):
 ```
 G(θ) = 2√(2ka/π)·J1(ka sinθ)/(sinθ·√(1+cosθ)) · R/(1−R²) · e^{ka cosθ − T(θ)}
@@ -392,42 +435,69 @@ with no extra fudge factor.
 
 ### 5.1 New/extended preset knobs
 
+As shipped (every preset in `data/*.json` carries the same three blocks; the keys the presets
+actually override are `on`/`sigma`/`thickness`, `on`/`kind` and `on`/`gain_db`, everything else
+is the module default):
+
 ```json
 "sim": {
-  "mic":  {"dist": 1.0, "offset": 0.9, "height": 0.35},          // height already used; add "z_tip" per tail
+  "mic":  {"dist": 1.0, "offset": 0.9, "height": 0.35},
   "ground": {
-    "on": true, "model": "miki",                // "rigid" | "miki" | "delany" | "table"
-    "sigma": 20000000.0,                        // dense asphalt (Nord2000 "normal road")
-    "thickness": 0.0,                           // 0 = semi-infinite; 0.05 = porous layer
-    "coherent": true                            // false -> power sum (broadband/noise path only)
+    "on": true, "model": "miki",            // "miki" | "db" (Delany-Bazley); "rigid" = sigma -> 1e11
+    "sigma": 20000000.0,                    // dense asphalt (Nord2000 "normal road")
+    "thickness": 0.0                        // 0 = semi-infinite; >0 = porous layer on a rigid backing
   },
-  "directivity": {"on": true, "kind": "unflanged"},   // "none" | "piston" | "unflanged"
+  "directivity": {
+    "on": true, "kind": "unflanged",        // "none" | "piston" | "unflanged"
+    "gain0": false                          // opt-in on-axis power gain (see below); off keeps --spl-ref
+  },
   "intake": {
-    "on": false, "cylinders": 6, "firing_orders": [3, 6],
+    "on": true, "gain_db": -12.0,           // the only two keys the presets set
+    "load_exp": 1.0,                        // source amplitude ~ load**load_exp
     "airbox_volume_l": 10.0, "snorkel_diam": 0.07, "snorkel_len": 0.30,
-    "runner_diam": 0.050, "runner_len": 0.30, "trumpet_diam": 0.050,
-    "throttle_bore": 0.050, "throttle_shaft": 0.008, "throttle_closed_deg": 5.0,
-    "throttle_deg": 90.0, "cd": 0.64,
-    "gain_db": -6.0,                            // intake-vs-exhaust offset at WOT, to be calibrated
-    "ground_on": true, "mic_side": -1           // intake mouth at the opposite end of the car
+    "runner_diam": 0.050, "runner_len": 0.30, "trumpet_len": 0.06,
+    "throttle_bore": 0.050, "throttle_shaft": 0.008, "throttle_closed_deg": 5.0, "cd": 0.64,
+    "zeta_flow": 1.0, "zeta_filter": 2.0,   // duct / filter-element loss coefficients (§8.2)
+    "mouth_diam": 0.07, "z_mouth": 0.6, "cos_dir": 0.6, "dist": 1.5, "gamma": 1.40
   }
 }
 ```
-Defaults chosen so that turning everything on with `e46m3_stock` reproduces §1.5: first comb null
-at 1.0 kHz, |Q| = 0.97 at 1 kHz. Everything except `mic` is off by default so existing
-`out/manifest.json` results do not shift.
+
+`ground`, `directivity` and `intake` are all **off** in the Python/JS code defaults and switched
+**on** by the presets, so a bare `{}` sim still reproduces the old free-field numbers and the
+existing `out/manifest.json` renders are unchanged. Notes on the knobs:
+
+* `ground.model`: `"miki"` (the default) and `"db"` are implemented; there is no `"table"` model
+  and no `thickness`-only shorthand — a layered ground is `thickness > 0` on a rigid backing.
+* `ground.sigma` semantics are §2.2: 2·10⁷ dense road, 1·10¹¹ is effectively rigid, 3·10⁴–10⁵
+  porous. The presets use 2·10⁷ ("asphalt").
+* `directivity.gain0` is **false** in the presets: `D` is pattern-normalised (`D(0) = 1`), so the
+  existing `--spl-ref` calibration is untouched; turning it on adds `20 log10(pipe_gain0)` and
+  requires recalibrating the absolute level.
+* `intake.cylinders`, `firing_orders`, `throttle_deg` and `mic_side` from the original plan do not
+  exist: the intake is driven by the same harmonic ladder as the exhaust (`load` sets the throttle
+  opening through `throttle_R_ac`, not an angle), and the mouth position is `z_mouth`/`dist`.
+* There is no `intake.ground_on` flag (the intake mouth obeys the same `sim.ground` block) and no
+  `incoherent`/`coherent` switch: the tail sum is always coherent (§5.4).
 
 ### 5.2 Functions
 
+As shipped (signatures are the real ones; `c_air` is the ambient speed of sound threaded from the
+preset `sim.T_amb_K`):
+
 | function | module | signature / purpose |
 |---|---|---|
-| `porous_Z(f, sigma, thickness=0.0, model="miki")` | `physics.py` (or new `exterior.py`) | normalised `Z_s/(ρc)` in `e^{+iωt}`; `Zc` if `thickness==0` else `−i·Zc·cot(kc·t)` |
-| `ground_Q(f, sigma, R2, cos_theta, thickness=0.0)` | `exterior.py` | §1.6; returns complex `Q` in `e^{+iωt}` |
-| `pipe_directivity(theta, ka, kind="unflanged")` | `exterior.py` | normalised amplitude `D`, `D(0)=1`; LS VII.5 corrected + `|R|` fits, `piston` = `2J1(x)/x`, `none` = 1 |
-| `pipe_gain0(ka, kind)` | `exterior.py` | `sqrt(ka²/(1−|R|²))` (unflanged) or `sqrt(ka²/2)` (piston) |
-| `exterior_factor(f, geom, sim)` | `exterior.py` | returns `D1·e^{-ikR1}/R1 + Q·D2·e^{-ikR2}/R2`; replaces `exp(-1j k r)/r` |
-| `build_intake(...)` | `geometry.py` | adds the intake sub-network to the same `nodes/edges` lists |
-| `throttle_R_ac(phi, mdot, bore, shaft, phi0, cd)` | `exterior.py` | §4.3, returns `ζ·ṁ/S²` |
+| `porous_Z(f, sigma, thickness=0.0, model="miki", c_air=None)` | `exterior.py` | normalised `Z_s/(ρc)` in `e^{+iωt}`; `model` `"miki"` or `"db"` (Delany–Bazley); `Zc` if `thickness==0` else `−i·Zc·cot(kc·t)` on a rigid backing; also `normal_alpha` for the §2.3 absorption table |
+| `ground_Q(f, sigma, R2, cos_g, thickness=0.0, model="miki", c_air=None)` | `exterior.py` | §1.6 spherical-wave `Q` in `e^{+iωt}` (`wofz` boundary-loss factor) |
+| `pipe_directivity(cos_theta, ka, kind="unflanged")` | `exterior.py` | **cosine**, not angle; normalised amplitude `D`, `D(0)=1`; corrected LS VII.5 (§3.2) with `|R|` from `pipe_reflection_mag(ka)`, `piston` = `|2J1(x)/x|`, `none` = 1 |
+| `pipe_gain0(ka, kind)` | `exterior.py` | `sqrt(ka²/(1−|R|²))` (unflanged) or `sqrt(ka²/2)` (piston); only used when `directivity.gain0` is true |
+| `tail_factor(freqs, tail, sim, c_amb=343.0)` | `exterior.py` | per-tail far-field factor replacing `exp(-ikr)/r`: `D1·e^{-ikR1}/R1 + Q·D2·e^{-ikR2}/R2`, returns 1 exactly when both blocks are off; fed by `tails[i]` (`r, r2, cos_g, cos_d1, cos_d2, diam`) |
+| `comb_report(tail, c_amb=343.0)` | `exterior.py` | reporting only: `r1, r2, delta_r, f_null1, cos_g, cos_dir1` for one tail entry |
+| `build_intake(params, op, eng=None)` | `intake.py` | builds the second (5-node) network — mouth, snorkel, airbox, runner, port — from `sim.intake`; `solve_intake(model, freqs, params=None)` solves it per frequency |
+| `intake_transfer(params, op, freqs, eng=None)` | `intake.py` | mouth-source → far-field transfer `G(f)` plus `meta` (`mdot_total`, `R_ac`, `f_helmholtz`, `f_quarter_runner`, `throttle_open_frac`, `T_intake`, `tail`, the `IntakeModel`); `intake_pressure(params, eng, rpm, load, n_max, src=None, op=None)` fills the harmonic ladder at one rpm/load |
+| `throttle_R_ac(load, mdot, bore=0.05, shaft=0.008, closed_deg=5.0, cd=0.64)` | `intake.py` | §4.3; `0.5·ζ·ṁ/S²` with `ζ` from the open-area fraction `clip(load, 0.02, 1.0)` |
+| `flow_resistance(mdot, diam, zeta=1.0)` | `intake.py` | §8.2 mean-flow series resistance `0.5·ζ·ṁ/S²` [Pa·s/m³], applied as `R_ser` on the trumpet/runner edges with `ζ = zeta_flow` and on the snorkel with `ζ = zeta_flow + zeta_filter` |
+| `intake_report(params)` | `intake.py` | `f_helmholtz`, `f_quarter_runner`, `throttle_table`, `tail` — reporting/test surface (`tests/test_intake.py`); there is no CLI flag for it |
 
 ### 5.3 Hooks (minimal diff, no change to the solve)
 
@@ -475,20 +545,33 @@ atmosphere ──[snorkel Edge, length 0.30, Ø70]── (airbox node)
   → 1.38/0.72 kHz†), and intake `A`-weighted level dropping ≥ 5 dB when `throttle_deg` goes
   90° → 20° at fixed rpm.
 
-### 5.5 Defaults I would ship
+### 5.5 Defaults shipped
 
-| knob | default | basis |
+| knob | shipped | basis |
 |---|---|---|
-| `ground.on` | true | — |
+| `ground.on` | true (preset) / false (code) | — |
 | `ground.model` | `miki` | [6][7], fits the ISO 8 % limit |
 | `ground.sigma` | 2·10⁷ | Nord2000 "normal road" [8] |
 | `ground.thickness` | 0.0 | dense road = semi-infinite |
+| `directivity.on` | true (preset) / false (code) | — |
 | `directivity.kind` | `unflanged` | [13][14], error ≤1.6 dB |
+| `directivity.gain0` | false | keeps `--spl-ref`; `D` is pattern-normalised |
 | `mic.height` | 0.35 | preset (must stay, it is the *measured* value) |
+| `intake.on` | true (preset) / false (code) | — |
 | `intake.airbox_volume_l` | 10.0 ⚠ | estimate |
 | `intake.runner_len` | 0.30 ⚠ | estimate |
 | `intake.cd` | 0.64 | [18] |
-| `intake.gain_db` | −6.0 | intake 63 vs exhaust 69 dBA at 7.5 m [23] |
+| `intake.zeta_flow` | 1.0 ⚠ | calibrated duct-loss aggregate (§8.2); trumpet + runner |
+| `intake.zeta_filter` | 2.0 ⚠ | calibrated filter-element aggregate (§8.2); added on the snorkel |
+| `intake.gain_db` | **−12.0** | measured rpm scan (§8.2): keeps intake below exhaust at 1 m and `corr(rpm, dBA) > 0.9` |
+
+The planned −6.0 dB was the 7.5 m pass-by ratio [23]; at 1 m the model's intake tract is loud
+enough that −12 dB is what keeps the exterior mic exhaust-dominated (intake − exhaust = −12.7 dB
+at 7500 rpm to +8.2 dB at 4750 rpm at gain 0). Both `zeta_*` are fitted to give physical Q values,
+not measured S54 loss data: treat them as calibration constants (§8.2, §7). The JS studio carries
+the same `ground`, `directivity` and `intake` blocks (`porousZ`, `groundQ`, `pipeDirectivity`,
+`tailFactor`, the intake ladder) so the single-file `web/studio.html` stays in parity with the
+Python core; `tests/test_js_parity.py` passes at 0.053 / 0.121 dB with all three on.
 
 ---
 
@@ -536,4 +619,141 @@ atmosphere ──[snorkel Edge, length 0.30, Ø70]── (airbox node)
   curve.
 * **Intake-vs-exhaust ratio** is sourced only at the pass-by target level (−6 dB) [23]; the
   100 mm intake-orifice dBA targets are separate acceptance limits, not a ratio. If we need
-  WOT-at-1 m number, calibrate `gain_db` against a measured car.
+  WOT-at-1 m number, calibrate `gain_db` against a measured car. The shipped −12 dB is a
+  *model-side* choice (§8.2), not a sourced ratio.
+* **`zeta_flow` / `zeta_filter` are calibrated aggregates**, not measured S54 duct losses.
+  `zeta_flow = 1.0` lumps every loss in the trumpet+runner run (bends, bellows, valve, port
+  contraction) and `zeta_filter = 2.0` the airbox filter element; both were chosen so the
+  resonances come out with physical Q values, so they trade against runner length, airbox volume
+  and `cd`. Do not quote a Q or a peak |G| from this model as a prediction — only as an
+  order-of-magnitude. A measured S54 duct-loss table would replace them.
+
+---
+
+## 8. Implementation record (what changed against this design)
+
+### 8.1 Reference numbers at the preset mic
+
+E46 M3 stock, `mic` 1.0 m behind / 0.9 m offset / 0.35 m high, asphalt σ = 2·10⁷, Miki, 140
+orders (`fmax` 7 kHz), dB SPL / dBA:
+
+| configuration | 5925 rpm, load 0 | 6000 rpm, WOT |
+|---|---|---|
+| free field (all three off) | 95.71 / 88.39 | 106.00 / 98.93 |
+| + `ground` (coherent half-space sum) | 98.89 / 91.46 | 109.11 / 101.95 |
+| + `directivity` (`unflanged`, `gain0` off) | 98.89 / 91.46 | 109.11 / 101.95 |
+| + `intake` at `gain_db` −12 (shipped) | 98.89 / 91.46 | 109.38 / 102.23 |
+
+* Ground adds ≈ +3 dB broadband, as a coherent half-space sum should — +3.2 dB at 6000 WOT and
+  +3.1 dB at 5925 rpm load 0, where the comb happens to sit between the low harmonics.
+* Directivity moves the *total* by < 0.1 dB at both points because they sit at 42° off axis where
+  the dominant low orders still have ka ≲ 1; its real effect is on the high orders off axis
+  (`D` = 0.45 at 45° and 0.10 at 90° for ka = 3, §3.2 table), which for a Ø60 tip is ≥ 5.5 kHz
+  and 15–25 dB down in the spectrum.
+* Intake is exactly zero at load 0 (no flow, no source) and adds +0.3 dB at 6000 rpm WOT with the
+  preset's −12 dB gain.
+
+### 8.2 Intake damping defect and fix
+
+**Defect.** The intake network as first implemented was essentially undamped: a purely convective
+mean flow shifts the poles (the `mdot` term in each duct's transfer matrix) but dissipates nothing,
+and the only resistances were the throttle plate and the radiation end. The runner quarter-wave
+peak (~237 Hz) reached **|G| = 116 932 at Q = 47** and the airbox Helmholtz peak (56.6 Hz)
+**|G| = 2590 at Q = 94**. Whether a firing order landed on a pole was therefore luck: the
+intake-only A-weighted level swung **84 → 106 dBA** across the rpm range at WOT (97.3 dBA at
+2500 rpm against 84.1 at 3000 rpm) and at 5000 rpm WOT sat **15 dB above the exhaust** — the
+model was unusable as a mixture, and the swing was an artefact, not engine behaviour.
+
+**Fix.** Add the mean-flow (turbulent) series acoustic resistance
+
+```
+R_ser = 0.5 · ζ · ṁ / S²        [Pa·s/m³],   S = π d²/4
+```
+
+the quasi-steady orifice loss `Δp = ζ·½ρu|u|` linearised about the mean flow (ρ cancels via
+`u = ṁ/(ρS)`), i.e. the same convention as `throttle_R_ac` and `geometry._res_ac`
+(`intake.flow_resistance`). It enters as a lumped series matrix `[[1, R_ser], [0, 1]]` at
+mid-length of each duct edge — `Edge.R_ser`, consumed in
+`exhaustsim/network.py::edge_transfer_matrix` — with
+
+* `zeta_flow = 1.0` on the trumpet and the runner,
+* `zeta_flow + zeta_filter = 3.0` on the snorkel (the airbox filter element dominates:
+  `zeta_filter = 2.0`).
+
+**After the fix.** The ~235 Hz runner peak drops to **|G| = 21 959, Q = 9.0** (was 47) and the
+Helmholtz peak to **|G| ≈ 1440**; the pressure drop implied at 6000 rpm WOT is ≈ **9.7 kPa**
+(trumpet + runner 2 × 3.5 kPa at 76.8 m/s in Ø50 mm, snorkel 2.7 kPa at 39 m/s in Ø70 mm).
+On the shipped 10 L airbox at 6000 rpm WOT the two poles sit at 57.4 Hz (Q 1.6) and 230.2 Hz
+(Q 7.6); across 1000→7500 rpm WOT the runner pole falls 246.9 → 224.9 Hz with Q 45.3 → 6.6 and
+the Helmholtz pole sits at 56–57 Hz with Q 13.3 → 1.3, against Q ≈ 120–126 and 42–90 with
+`zeta_flow = zeta_filter = 0` — i.e. the damping term, not mesh resolution, is what sets the Q,
+and the pole track is monotone so no rpm lands on a singularity.
+
+⚠ **Lumped-model caveat.** One Ø50 mm duct carries the whole engine's flow in this network (the
+real S54 has six individual throttle bodies of 50 mm each), so `ṁ/S²` — and the 9.7 kPa — is a
+lumped quantity, ~6× the per-runner dynamic head. Similarly `zeta_flow` and `zeta_filter` are
+calibrated duct-loss aggregates, not measured S54 data (§7): they were tuned so the resonances
+land at Q ≈ 8–16 and the rpm sweep stays monotone, and they trade against runner length, airbox
+volume and `cd`.
+
+**Rpm scan and why `gain_db` is −12.** With the damping in and `gain_db = 0` the intake-only level
+minus the exhaust-only level, A-weighted, runs from **−12.7 dB at 7500 rpm to +8.2 dB at
+4750 rpm** with a mean of **−3.7 dB**: a broad intake honk around 4500–5000 rpm (the runner pole
+sweeping under the 6th-order line). That is the reason the preset carries **−12 dB** rather than
+the planned −6 dB: it keeps the intake below the exhaust at the exterior mic and keeps the
+rpm-vs-level correlation at WOT above 0.9 — measured **0.916** at −12 dB, 0.901 at −8 dB,
+0.831 at −2 dB.
+
+**Part-load** (gain 0, 5000 rpm, intake-only dBA) — the throttle-angle dependence the acceptance
+test checks, driven by `throttle_R_ac`:
+
+| load | 1.0 | 0.5 | 0.3 | 0.2 | 0.1 | 0.0 |
+|---|---|---|---|---|---|---|
+| intake-only dBA | 109.6 | 103.1 | 89.3 | 73.6 | 56.8 | 0 (exactly) |
+
+Load 0.2 against 1.0 is a 36 dB drop, far beyond the ≥ 5 dB asked for in §5.4. The absolute
+column is sensitive to the `op` handed to `intake_pressure`: the ladder above is the
+source-consistent call, while `intake_pressure(..., op=None)` on the same preset reads
+101.8 / 94.6 / 82.5 / 68.2 / 52.3 dBA (~7 dB lower) because `op` sets `mdot_bank` and hence
+`R_ser`; compare load-to-load ratios, not absolutes, when the caller builds its own `OpPoint`.
+
+### 8.3 Directivity formula
+
+§3.2 was corrected during implementation (the bracket alone is not LS VII.5; it carries the
+`[J1(ka sinθ)/(ka sinθ)]²/4` piston factor). `exterior.pipe_directivity` implements the corrected
+form; see the note in §3.2 and the `ka` table check (max deviation 0.109).
+
+### 8.4 Wiring
+
+* `exterior.tail_factor(f, tail, sim, c_amb)` is a **per-tail multiplicative far-field factor**:
+  it replaces `exp(-ikr)/r` in `network.compute_response(..., sim=...)` and in
+  `batched._eval_group`, evaluated per frame because each frame has its own harmonic ladder.
+  `overrun.py`'s pop impulse responses go through the same path, so pops get the ground term too.
+* The intake is a **second network** (`exhaustsim/intake.py`, 5 nodes: valve, throttle, runner_in,
+  airbox, mouth) solved per frame and summed **coherently** in the mic complex pressure — in
+  `sweep._frame_transfer_single`, `batched.transfer_batch` and `sweep._render_batched`. The
+  dispersion power-average includes the intake term.
+* `c_air` is threaded from the preset ambient temperature (`sim.T_amb_K`, 293.15 K) into the
+  porous impedance, the ground `Q` and the layer `k0`; the Miki model is the default and
+  Delany–Bazley is available as `model: "db"`.
+* The scalar (`--backend cpu` single-frame) and batched paths agree to **< 0.01 dB** with all
+  three features on.
+
+### 8.5 Broadband-noise re-fit (`sim.noise_k`) and free-field test pins
+
+The ground term lifts the tonal level ~+3 dB while the broadband layer is added at the mic and
+never passes through `tail_factor`, so the broadband floor did not move and every tonal-vs-
+broadband gap grew by ~2.2 dB. With the old `sim.noise_k = 0.0045` the gap at 6000 rpm WOT went
+**14.4 → 16.59 dB** (outside the 10–15 dB window the constant is calibrated to) and at 7000 rpm
+**10.5 → 12.73 dB**. `sim.noise_k` was therefore refitted **0.0045 → 0.0075** in every preset,
+in `exhaustsim/noise.py` and in the studio JS default. K is an acoustic-power coefficient
+(`W = K ρ U_pk⁸ D² / c⁵`, `p_rms = sqrt(ρ c W / 2πr²)`), so 10·log10(1.667) = **+2.2 dB** in K
+is +2.2 dB in the rendered broadband: 6000 rpm WOT moves 92.8 → **95.0 dB SPL** (90.0 → 92.2
+dBA) and the gaps return to **14.4 dB** (6000 rpm) and **10.5 dB** (7000 rpm). The asymmetry
+stands: the broadband layer still has no ground reflection, so the raised K absorbs the ~3 dB
+that layer would gain from it.
+
+Two modules pin free-field algebra and must not ride on the branch-3 terms: `tests/test_lf_shape.py`
+and `tests/test_resonance.py::test_n3_n6_follows_the_crossing_pipe_length` now switch `sim.ground`,
+`sim.directivity` and `sim.intake` off, and `tests/test_noise.py`'s 6000 rpm WOT power anchor is
+95.0 dB SPL. `python3 -m pytest -q` → **179 passed, 0 failed**.

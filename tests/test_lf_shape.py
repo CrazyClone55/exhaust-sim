@@ -59,6 +59,13 @@ DB = lambda x: 20.0 * np.log10(np.maximum(np.abs(x), 1e-300))
 
 def _preset(**mods):
     p = copy.deepcopy(STOCK)
+    # these tests pin the source/network algebra against free-field references
+    # (G from compute_response without a sim block), so the Branch-3 radiation
+    # terms are switched off here; the exterior/intake behaviour has its own
+    # tests in test_exterior.py / test_intake.py / test_branch3_acceptance.py.
+    for blk in ("ground", "directivity", "intake"):
+        if blk in p["sim"]:
+            p["sim"][blk]["on"] = False
     for path, val in mods.items():
         d = p
         keys = path.split(".")
