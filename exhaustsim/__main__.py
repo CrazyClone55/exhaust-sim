@@ -23,7 +23,7 @@ import time
 
 import numpy as np
 
-from . import audio, noise, report
+from . import audio, noise, overrun, report
 from .sweep import (render, synthesize, sched_dyno, sched_idle,
                     engine_from_dict)
 
@@ -86,12 +86,22 @@ def cmd_sweep(a):
         nrows = report.write_sweep_csv(a.csv, fd, fs=a.fs)
     else:
         nrows = 0
-    syn = synthesize(fd, fs=a.fs, f_max=a.fmax, verbose=False)
+    syn = synthesize(fd, fs=a.fs, f_max=a.fmax, verbose=False, params=preset)
     # tonal = harmonics only; broadband = flow noise.  Both are reported, plus
     # their power sum (the level of the file that actually gets written).
     tonal_spl = audio.spl(syn)
     tonal_dba = audio.dba(syn, a.fs)
     info = {"tonal_spl_db": tonal_spl, "tonal_dba": tonal_dba}
+    # overrun / afterfire pops: stochastic secondary-combustion impulses at the
+    # header nodes during a rapid lift-off above 3500 rpm
+    if getattr(a, "overrun", True):
+        pop_sig, popinfo = overrun.overrun_pops(fd, preset, tonal=syn, fs=a.fs,
+                                                f_max=a.fmax)
+        info["overrun"] = {"pops": popinfo["pops"], "windows": popinfo["windows"]}
+        if popinfo["pops"]:
+            syn = syn + pop_sig
+            info["overrun"]["pop_spl_db"] = round(audio.spl(pop_sig), 1)
+            info["overrun"]["pop_peak_pa"] = round(popinfo["peak_pa"], 3)
     noise_spl = noise_dba = float("-inf")
     if a.noise:
         nz, nst = noise.flow_noise(fd, preset, fs=a.fs)
@@ -206,6 +216,10 @@ def main(argv=None):
                    help="dB SPL that maps to 0 dBFS in the WAV (132 = the model's own 20 uPa scale; the EU static-test anchor is a no-load test, see docs/validation.md)")
     s.add_argument("--noise", dest="noise", action="store_true", default=True)
     s.add_argument("--no-noise", dest="noise", action="store_false")
+    s.add_argument("--overrun", dest="overrun", action="store_true", default=True,
+                   help="model overrun afterfire pops on rapid lift-off (default on)")
+    s.add_argument("--no-overrun", dest="overrun", action="store_false",
+                   help="disable the overrun afterfire pop model")
     s.add_argument("--backend", choices=["auto", "numpy", "torch"], default=None,
                    help="batched solver backend (default: auto -> torch+CUDA if available, else numpy)")
     s.set_defaults(func=cmd_sweep)

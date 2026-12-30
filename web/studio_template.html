@@ -666,9 +666,44 @@ function renderFrames(params,segs,frameDt,fMax,onProgress){
     frameA.push(r); mdot[i]=r.mdot_bank; Tport[i]=r.T_port;
     if(onProgress && (i%4===0)) onProgress(i/nfr);
   }
-  return {t:sched.t,rpm:sched.rpm,load:sched.load,gear:sched.gear,fcyc,frameA,mdot,Tport,nGlobal};
+  return {t:sched.t,rpm:sched.rpm,load:sched.load,gear:sched.gear,fcyc,frameA,mdot,Tport,nGlobal,
+          sim:params.sim||{}};
 }
-function synthesizeFD(fd,fs,fMax,pruneDb,onProgress){
+/* deterministic PRNG (mulberry32) + Box-Muller normals; shared by the
+   per-cycle jitter and the UI-layer overrun pops so browser renders repeat. */
+function mulberry32(seed){
+  let a=Number(seed)>>>0;
+  return function(){
+    a=(a+0x6D2B79F5)>>>0;
+    let t=Math.imul(a^(a>>>15),1|a);
+    t=(t+Math.imul(t^(t>>>7),61|t))^t;
+    return ((t^(t>>>14))>>>0)/4294967296;
+  };
+}
+function makeNormalRng(seed){
+  const u=mulberry32(seed); let spare=null;
+  return {
+    uniform:u,
+    normal(){
+      if(spare!==null){ const v=spare; spare=null; return v; }
+      let a=u(); while(a<=1e-12) a=u();
+      const b=u(), r=Math.sqrt(-2*Math.log(a)), th=2*Math.PI*b;
+      spare=r*Math.sin(th);
+      return r*Math.cos(th);
+    }
+  };
+}
+/* per-cycle Gaussian blowdown jitter (mirror of source.cycle_jitter):
+   sigma = half/3, clipped to +-half, amp deviations drawn before timing. */
+function cycleJitter(nCycles,ampHalf,degHalf,seed){
+  const n=Math.max(nCycles|0,1);
+  const rng=makeNormalRng(seed??7);
+  const amp=new Float64Array(n), deg=new Float64Array(n);
+  if(ampHalf>0){ for(let i=0;i<n;i++){ const v=rng.normal()*(ampHalf/3); amp[i]=Math.max(-ampHalf,Math.min(ampHalf,v)); } }
+  if(degHalf>0){ for(let i=0;i<n;i++){ const v=rng.normal()*(degHalf/3); deg[i]=Math.max(-degHalf,Math.min(degHalf,v)); } }
+  return {amp,deg};
+}
+function synthesizeFD(fd,fs,fMax,pruneDb,onProgress,params){
   const nSamp=Math.round(fd.t[fd.t.length-1]*fs)+1;
   const out=new Float32Array(nSamp);
   const fcyc=new Float32Array(nSamp), Phi=new Float64Array(nSamp);
@@ -688,6 +723,23 @@ function synthesizeFD(fd,fs,fMax,pruneDb,onProgress){
   const thresh=ref*Math.pow(10,pruneDb/20);
   const nMaxAll=fd.nGlobal;
   const discarded=[];
+  // per-cycle jitter (mirror of sweep.synthesize with sim.cycle_jitter_*)
+  const sim=(params&&params.sim)||fd.sim||{};
+  const jitAmp=Number(sim.cycle_jitter_amp??0.0);
+  const jitDeg=Number(sim.cycle_jitter_deg??0.0);
+  const jitSeed=Number(sim.cycle_jitter_seed??7)|0;
+  const useJit=(jitAmp>0)||(jitDeg>0);
+  let ampS=null, cycIdx=null, timDeg=null;
+  if(useJit){
+    const nCyc=Math.floor(Phi[nSamp-1]/(2*Math.PI))+2;
+    const jit=cycleJitter(nCyc,jitAmp,jitDeg,jitSeed);
+    ampS=new Float32Array(nSamp); cycIdx=new Int32Array(nSamp); timDeg=jit.deg;
+    for(let i=0;i<nSamp;i++){
+      let c=Math.floor(Phi[i]/(2*Math.PI));
+      if(!(c>=0)) c=0; else if(c>=nCyc) c=nCyc-1;
+      cycIdx[i]=c; ampS[i]=1+jit.amp[c];
+    }
+  }
   for(let n=1;n<=nMaxAll;n++){
     let mx=0;
     for(let i=0;i<fd.frameA.length;i++){ const fr=fd.frameA[i]; if(n<fr.Ur.length){ const m=Math.hypot(fr.Ur[n],fr.Ui[n]); if(m>mx) mx=m; } }
@@ -707,11 +759,21 @@ function synthesizeFD(fd,fs,fMax,pruneDb,onProgress){
       if(n*fcyc[i]>fMax) { envR=0; envI=0; }
       re[i]=envR; im[i]=envI;
     }
-    for(let i=0;i<nSamp;i++){
-      const er=re[i], ei=im[i];
-      if(er===0&&ei===0) continue;
-      const ph=n*Phi[i];
-      out[i]+=er*Math.cos(ph)-ei*Math.sin(ph);
+    if(useJit){
+      const kRot=(2*Math.PI/720)*n;
+      for(let i=0;i<nSamp;i++){
+        const er=re[i], ei=im[i];
+        if(er===0&&ei===0) continue;
+        const ph=n*Phi[i]-kRot*timDeg[cycIdx[i]];
+        out[i]+=ampS[i]*(er*Math.cos(ph)-ei*Math.sin(ph));
+      }
+    } else {
+      for(let i=0;i<nSamp;i++){
+        const er=re[i], ei=im[i];
+        if(er===0&&ei===0) continue;
+        const ph=n*Phi[i];
+        out[i]+=er*Math.cos(ph)-ei*Math.sin(ph);
+      }
     }
     if(onProgress) onProgress(n/nMaxAll);
   }
@@ -756,7 +818,7 @@ function encodeWav(samples,fs,scale){
 
 /* expose for tests */
 if(typeof window!=="undefined") window.Exh={engineFromDict,exhaustPulse,bankSource,buildNetwork,computeG,frameTransfer,frameTransferSingle,
-  makeSchedule,renderFrames,synthesizeFD,frameLevels,orderList,encodeWav,aWeightDb,frameLevels};
+  makeSchedule,renderFrames,synthesizeFD,frameLevels,orderList,encodeWav,aWeightDb,frameLevels,cycleJitter,mulberry32};
 
 /* CORE-END */
 /* =====================================================================
@@ -803,6 +865,17 @@ const FIELDS=[
   ["exhaust.tailpipe.n_per_side","Tips per side",1,0],
   ["sim.mic.dist","Mic distance (m)",0.05,2],["sim.mic.offset","Mic lateral offset (m)",0.05,2],
   ["sim.mic.height","Mic height (m)",0.05,2]
+ ]},
+ {g:"Stochastic (branch 2)",f:[
+  ["sim.cycle_jitter_amp","Cycle jitter amp ± (rel)",0.005,3],
+  ["sim.cycle_jitter_deg","Cycle jitter EVO ± (deg)",0.1,2],
+  ["sim.cycle_jitter_seed","Cycle jitter seed",1,0],
+  ["sim.noise_pulse_exp","Noise pulse exponent",0.1,2],
+  ["sim.overrun_pop_rate","Overrun pop rate (/s)",1,1],
+  ["sim.overrun_pop_gain_db","Overrun pop gain (dB)",1,1],
+  ["sim.overrun_pop_spread_db","Overrun gain spread (dB)",0.5,1],
+  ["sim.overrun_min_rpm","Overrun min rpm",100,0],
+  ["sim.overrun_seed","Overrun seed",1,0]
  ]}
 ];
 
@@ -994,6 +1067,179 @@ function broadbandLevels(P,fd){
 }
 /* BB-END */
 
+/* =====================================================================
+   BRANCH 2 STOCHASTIC UI LAYER (not extracted by parity tests):
+   - instantaneous flow-noise pulse modulation for the live readout/display
+     (mirror of noise.pulse_modulation / sweep._flow_pulse_from_cycle)
+   - overrun afterfire pops mixed into the tonal buffer before encodeWav
+     (mirror of overrun.py: windows, Poisson pops, resonant bursts)
+   ===================================================================== */
+function foldFlowPulse(pulse,eng){
+  const dphi=eng.dphi??0.25, N=Math.round(720/dphi);
+  const mdot=new Float64Array(N);
+  for(let k=0;k<pulse.phi.length;k++){
+    const ang=((pulse.phi[k]%720)+720)%720;
+    mdot[Math.round(ang/dphi)%N]+=pulse.mdot[k];
+  }
+  const nc=Math.max(eng.n_cyl|0,1), step=Math.max(Math.floor(N/nc),1);
+  const p=new Float64Array(step);
+  for(let c=0;c<nc;c++) for(let j=0;j<step;j++) p[j]+=Math.max(mdot[c*step+j],0);
+  let mean=0; for(let j=0;j<step;j++) mean+=p[j];
+  mean/=step;
+  if(mean>1e-12){ for(let j=0;j<step;j++) p[j]/=mean; }
+  else { for(let j=0;j<step;j++) p[j]=1; }
+  return p;
+}
+/* per-frame unit-RMS blowdown modulation tables p(phase)^exp */
+function buildLivePulse(P,fd){
+  const sim=P.sim||{};
+  const eng=window.Exh.engineFromDict(P.engine);
+  const exp=Number(sim.noise_pulse_exp??1.0);
+  const enabled=sim.noise_pulse_mod!==false;
+  const tables=[];
+  for(let i=0;i<fd.t.length;i++){
+    if(!enabled){ tables.push(null); continue; }
+    let p=null;
+    try{ p=foldFlowPulse(window.Exh.exhaustPulse(eng,fd.rpm[i],fd.load[i]),eng); }catch(e){ p=null; }
+    if(!p||p.length<2){ tables.push(null); continue; }
+    const m=new Float32Array(p.length); let s=0;
+    for(let j=0;j<p.length;j++){ const v=Math.pow(Math.max(p[j],1e-6),exp); m[j]=v; s+=v*v; }
+    const rms=Math.sqrt(s/p.length)||1;
+    for(let j=0;j<p.length;j++) m[j]/=rms;
+    tables.push(m);
+  }
+  return {tables,reps:Math.max(eng.n_cyl|0,1),exp,enabled};
+}
+function samplePulseTab(tab,phase){
+  if(!tab||!tab.length) return 1.0;
+  const M=tab.length;
+  const x=((phase%1)+1)%1*M;
+  const k0=Math.floor(x)%M, frac=x-Math.floor(x);
+  return tab[k0]*(1-frac)+tab[(k0+1)%M]*frac;
+}
+
+const OVERRUN_DEFAULTS={overrun_thresh:-1.5,overrun_min_rpm:3500.0,overrun_load_max:0.15,
+  overrun_max_dur:1.5,overrun_pop_rate:14.0,overrun_pop_gain_db:12.0,
+  overrun_pop_spread_db:5.0,overrun_pop_fmax:6000.0,overrun_seed:7};
+function overrunCfg(P){
+  const sim=(P&&P.sim)||{}, c={};
+  for(const k in OVERRUN_DEFAULTS){
+    const v=sim[k];
+    c[k]=(v===undefined||v===null||!Number.isFinite(+v))?OVERRUN_DEFAULTS[k]:+v;
+  }
+  return c;
+}
+function detectOverrunWindows(t,rpm,load,thresh,minRpm,loadMax,maxDur){
+  const n=t.length; if(n<2) return [];
+  const dl=new Float64Array(n);
+  dl[0]=(load[1]-load[0])/Math.max(t[1]-t[0],1e-9);
+  dl[n-1]=(load[n-1]-load[n-2])/Math.max(t[n-1]-t[n-2],1e-9);
+  for(let i=1;i<n-1;i++){
+    const h=t[i+1]-t[i-1];
+    dl[i]=(load[i+1]-load[i-1])/Math.max(h,1e-9);
+  }
+  const windows=[]; let i=0;
+  while(i<n){
+    if(!(rpm[i]>minRpm && dl[i]<thresh)){ i++; continue; }
+    const t0=t[i]; let j=i+1;
+    while(j<n && rpm[j]>minRpm && load[j]<=loadMax && (t[j]-t0)<=maxDur) j++;
+    const t1=(j-1>i)?t[j-1]:t[Math.min(i+1,n-1)];
+    if(t1>t0) windows.push([t0,t1]);
+    i=Math.max(j,i+1);
+  }
+  return windows;
+}
+function rngPoisson(rng,lam){
+  lam=Math.max(lam,0);
+  if(lam<=0) return 0;
+  if(lam<30){
+    const L=Math.exp(-lam); let k=0, p=1;
+    do{ k++; p*=rng.uniform(); }while(p>L);
+    return k-1;
+  }
+  return Math.max(0,Math.round(lam+Math.sqrt(lam)*rng.normal()));
+}
+/* short decaying band-limited resonant burst (2-6 ms, 150-1500 Hz modes) */
+function makePopBurst(rng,fs){
+  const dur=0.002+0.004*rng.uniform();
+  const n=Math.max(4,Math.round(dur*fs));
+  const nm=2+Math.floor(rng.uniform()*2);
+  const modes=[];
+  for(let k=0;k<nm;k++){
+    modes.push({f:150+1350*rng.uniform(),
+                tau:dur*(0.12+0.18*rng.uniform()),
+                a:0.4+0.6*rng.uniform(),
+                ph:2*Math.PI*rng.uniform()});
+  }
+  const h=new Float64Array(n);
+  const att=0.0003, fadeN=Math.max(1,Math.floor(0.25*n));
+  let pk=0;
+  for(let i=0;i<n;i++){
+    const tt=i/fs; let v=0;
+    for(const m of modes) v+=m.a*Math.exp(-tt/m.tau)*Math.sin(2*Math.PI*m.f*tt+m.ph);
+    v*=1-Math.exp(-tt/att);
+    if(i>=n-fadeN){ const u=(n-i)/fadeN; v*=0.5*(1-Math.cos(Math.PI*Math.min(u,1))); }
+    h[i]=v; const av=Math.abs(v); if(av>pk) pk=av;
+  }
+  if(pk>0) for(let i=0;i<n;i++) h[i]/=pk;
+  return h;
+}
+function overrunPops(fd,P,tonal,fs){
+  const sim=(P&&P.sim)||{};
+  const nSamp=tonal?tonal.length:(Math.round(fd.t[fd.t.length-1]*fs)+1);
+  const sig=new Float64Array(nSamp);
+  const info={windows:[],pops:0,events:[],peak_pa:0,rms_pa:0};
+  if(sim.overrun_pops===false) return {sig,info};
+  const cfg=overrunCfg(P);
+  const windows=detectOverrunWindows(fd.t,fd.rpm,fd.load,cfg.overrun_thresh,
+    cfg.overrun_min_rpm,cfg.overrun_load_max,cfg.overrun_max_dur);
+  if(!windows.length) return {sig,info};
+  const rng=makeNormalRng(Math.trunc(cfg.overrun_seed));
+  for(const [t0,t1] of windows){
+    const T=t1-t0; if(T<=0) continue;
+    const tm=0.5*(t0+t1);
+    let ref=0;
+    if(tonal){
+      const i0=Math.max(0,Math.round(t0*fs)), i1=Math.min(tonal.length,Math.round(t1*fs));
+      if(i1>i0){ let s=0; for(let i=i0;i<i1;i++) s+=tonal[i]*tonal[i]; ref=Math.sqrt(s/(i1-i0)); }
+    }
+    if(!(ref>1e-9)){
+      const Ttot=Math.max(fd.t[fd.t.length-1],1e-9);
+      const j=Math.min(Math.max(Math.round(tm/Ttot*(fd.rpm.length-1)),0),fd.rpm.length-1);
+      const fr=fd.frameA[j]; let pw=0;
+      if(fr) for(let n=1;n<fr.Ur.length;n++) pw+=0.5*(fr.Ur[n]*fr.Ur[n]+fr.Ui[n]*fr.Ui[n]);
+      ref=Math.sqrt(pw);
+    }
+    const nEv=Math.max(1,rngPoisson(rng,Math.max(cfg.overrun_pop_rate,0)*T));
+    const times=new Array(nEv);
+    for(let k=0;k<nEv;k++) times[k]=t0+rng.uniform()*T;
+    times.sort((a,b)=>a-b);
+    info.windows.push([Math.round(t0*1000)/1000,Math.round(t1*1000)/1000]);
+    for(const tp of times){
+      let gDb=cfg.overrun_pop_gain_db+rng.normal()*cfg.overrun_pop_spread_db;
+      if(rng.uniform()<0.30) gDb-=10.0;
+      gDb=Math.max(-24,Math.min(18,gDb));
+      const amp=ref*Math.pow(10,gDb/20);
+      const which=rng.uniform();
+      const bankGain=which<0.40?1.0:(which<0.70?0.85:-0.85);
+      const h=makePopBurst(rng,fs);
+      const i0=Math.round(tp*fs);
+      if(i0>=nSamp) continue;
+      const nAdd=Math.min(h.length,nSamp-i0);
+      for(let i=0;i<nAdd;i++) sig[i0+i]+=amp*bankGain*h[i];
+      info.events.push({t:Math.round(tp*10000)/10000,gain_db:Math.round(gDb*100)/100});
+      info.pops++;
+    }
+  }
+  info.events.sort((a,b)=>a.t-b.t);
+  if(info.pops){
+    let pk=0, s=0;
+    for(let i=0;i<nSamp;i++){ const v=Math.abs(sig[i]); if(v>pk) pk=v; s+=sig[i]*sig[i]; }
+    info.peak_pa=pk; info.rms_pa=Math.sqrt(s/nSamp);
+  }
+  return {sig,info};
+}
+
 /* drawing */
 function drawSpectrum(rows,fc,fMax){
   const cv=$("spec"), dpr=window.devicePixelRatio||1;
@@ -1065,7 +1311,8 @@ function renderOrders(res){
    LIVE VIEW — engine, exhaust geometry, gas pulses, noise (UI layer only;
    nothing here touches the tonal core or the broadband/readout math).
    ===================================================================== */
-const LIVE={fd:null,levels:null,bb:null,phase:null,iPeak:0,lastSt:null};
+const LIVE={fd:null,levels:null,bb:null,phase:null,iPeak:0,lastSt:null,
+  pulse:null,overrunPops:0,overrunEvents:[],overrunWindows:[]};
 
 /* engine-cycle phase [rad] at each frame, same convention as synthesizeFD */
 function livePhase(fd){
@@ -1083,7 +1330,7 @@ function liveStateAt(t){
   const t0=fd.t[j], t1=fd.t[jn], u=t1>t0?Math.min(Math.max((t-t0)/(t1-t0),0),1):0;
   const mix=(a,b)=>a+(b-a)*u;
   const L0=LIVE.levels[j], L1=LIVE.levels[jn], B0=LIVE.bb[j], B1=LIVE.bb[jn];
-  return {t, rpm:mix(fd.rpm[j],fd.rpm[jn]), load:mix(fd.load[j],fd.load[jn]),
+  const st={t, rpm:mix(fd.rpm[j],fd.rpm[jn]), load:mix(fd.load[j],fd.load[jn]),
     gear:(fd.gear&&fd.gear[j])||1, mdot:mix(fd.mdot[j],fd.mdot[jn]),
     Tport:mix(fd.Tport[j],fd.Tport[jn]), fcyc:mix(fd.fcyc[j],fd.fcyc[jn]),
     phi:mix(LIVE.phase[j],LIVE.phase[jn]),
@@ -1091,6 +1338,24 @@ function liveStateAt(t){
     bb:mix(L0.bb,L1.bb), bbdba:mix(L0.bbdba,L1.bbdba),
     tot:mix(L0.tot,L1.tot), totdba:mix(L0.totdba,L1.totdba),
     fpk:mix(B0.fpk,B1.fpk)};
+  // instantaneous flow-noise pulse modulation (noise.pulse_modulation):
+  // firing phase = n_cyl * cycle phase, amplitude scaled by p(phase)^exp,
+  // unit mean square over one firing interval.  Live readout/display only.
+  const pm=LIVE.pulse;
+  st.pulseMod=1; st.pulseTab=null;
+  if(pm && pm.enabled){
+    const tab0=pm.tables[j], tab1=pm.tables[jn];
+    const phF=((pm.reps*st.phi/(2*Math.PI))%1+1)%1;
+    const p0=samplePulseTab(tab0,phF), p1=samplePulseTab(tab1,phF);
+    let pmod=p0+(p1-p0)*u;
+    if(!(pmod>1e-6)) pmod=1e-6;
+    const db=20*Math.log10(pmod);
+    st.pulseMod=pmod; st.pulseTab=tab0||tab1;
+    st.bbMean=st.bb; st.bbdbaMean=st.bbdba;
+    st.bb+=db; st.bbdba+=db;
+    st.tot=combineSpl(st.spl,st.bb); st.totdba=combineSpl(st.dba,st.bbdba);
+  }
+  return st;
 }
 /* flow at the tip for one frame: mirrors broadbandLevels (noise.flow_state) */
 function liveFlow(P,st){
@@ -1322,6 +1587,38 @@ function drawLive(st,P){
       ctx.fillStyle="rgba(255,176,78,"+(0.22+0.62*st.load).toFixed(2)+")"; ctx.fill();
     }
   }
+  // overrun afterfire markers: window shading + pop ticks on a timeline strip
+  if(LIVE.fd && LIVE.fd.t && LIVE.fd.t.length>1){
+    const T=Math.max(LIVE.fd.t[LIVE.fd.t.length-1],1e-9);
+    const xa=18, xb=W-18, yb=H-10, hb=6;
+    ctx.fillStyle="#0e141b"; ctx.fillRect(xa,yb,xb-xa,hb);
+    for(const w of (LIVE.overrunWindows||[])){
+      const xw0=xa+Math.min(Math.max(w[0]/T,0),1)*(xb-xa);
+      const xw1=xa+Math.min(Math.max(w[1]/T,0),1)*(xb-xa);
+      ctx.fillStyle="rgba(255,90,60,0.25)"; ctx.fillRect(xw0,yb,Math.max(xw1-xw0,1),hb);
+    }
+    for(const e of (LIVE.overrunEvents||[])){
+      const xe=xa+Math.min(Math.max(e.t/T,0),1)*(xb-xa);
+      ctx.fillStyle="#ffb04a"; ctx.fillRect(xe,yb-3,1.2,hb+6);
+    }
+    const xt=xa+Math.min(Math.max(st.t/T,0),1)*(xb-xa);
+    ctx.fillStyle="#5fe08a"; ctx.fillRect(xt,yb-2,1.5,hb+4);
+    ctx.fillStyle="#5f6b7a";
+    ctx.fillText("overrun pops: "+(LIVE.overrunEvents||[]).length,xa+2,yb-5);
+    // flash the tips for a pop happening right now
+    let bestDt=0.05;
+    for(const e of (LIVE.overrunEvents||[])){ const dt=Math.abs(e.t-st.t); if(dt<bestDt) bestDt=dt; }
+    if(bestDt<0.05){
+      const a=1-bestDt/0.05;
+      for(const rail of [railA,railB]){
+        ctx.beginPath(); ctx.arc(tx1+7,rail,8+12*a,0,2*Math.PI);
+        ctx.fillStyle="rgba(255,150,60,"+(0.40*a).toFixed(2)+")"; ctx.fill();
+        ctx.strokeStyle="rgba(255,205,140,"+(0.75*a).toFixed(2)+")"; ctx.stroke();
+      }
+      ctx.fillStyle="rgba(255,205,140,"+(0.55+0.45*a).toFixed(2)+")";
+      ctx.fillText("POP",tx1-4,railA-14);
+    }
+  }
 }
 /* ---------------- noise spectrum + level meters ---------------- */
 function drawLiveNoise(st,P){
@@ -1373,6 +1670,30 @@ function drawLiveNoise(st,P){
   ctx.fillStyle="#5f6b7a";
   for(const f of [31.5,63,125,250,500,1000,2000,4000,8000,16000])
     ctx.fillText(f<1000?String(f):(f/1000+"k"),fx(f)-7,y0+13);
+  // instantaneous mass-flow pulse shaping the broadband noise (live display;
+  // normalised p(phase)^exp over one firing interval, unit RMS)
+  const ptab=st.pulseTab;
+  if(ptab && ptab.length>1){
+    const M=ptab.length; let mx=0;
+    for(let k=0;k<M;k++) if(ptab[k]>mx) mx=ptab[k];
+    mx=Math.max(mx,1e-9);
+    const hgt=(y0-y1)*0.28;
+    ctx.beginPath(); ctx.moveTo(x0,y0);
+    for(let k=0;k<M;k++){
+      const x=x0+k/(M-1)*(x1-x0), v=Math.min(ptab[k]/mx,1);
+      ctx.lineTo(x,y0-v*hgt);
+    }
+    ctx.lineTo(x1,y0); ctx.closePath();
+    ctx.fillStyle="rgba(240,161,58,0.15)"; ctx.fill();
+    ctx.beginPath();
+    for(let k=0;k<M;k++){
+      const x=x0+k/(M-1)*(x1-x0), v=Math.min(ptab[k]/mx,1);
+      if(k) ctx.lineTo(x,y0-v*hgt); else ctx.moveTo(x,y0-v*hgt);
+    }
+    ctx.strokeStyle="rgba(240,161,58,0.70)"; ctx.stroke();
+    ctx.fillStyle="#d69848";
+    ctx.fillText("mdot pulse · noise mod ×"+(st.pulseMod??1).toFixed(2),x0+4,y0-hgt-2);
+  }
   // level meters (40..110 dBA scale)
   const bx0=W-280, bw=W-14-bx0;
   const rows=[["tonal dBA",st.dba,"#4aa3ff"],["broadband dBA",st.bbdba,"#b06cff"],["total dBA",st.totdba,"#5fe08a"]];
@@ -1384,13 +1705,18 @@ function drawLiveNoise(st,P){
     ctx.fillStyle=row[2]; ctx.fillRect(bx0,y+16,bw*fr,10);
     ctx.fillText(row[1].toFixed(1),bx0+bw-34,y+10);
   });
+  if(st.pulseMod!=null){
+    ctx.fillStyle="#d69848";
+    ctx.fillText("pulse mod ×"+st.pulseMod.toFixed(2)+" (p(φ)^"+(LIVE.pulse?LIVE.pulse.exp.toFixed(1):"1.0")+", live only)",bx0,H-6);
+  }
 }
 /* ---------------- readout cells ---------------- */
 const RO_FIELDS=[["rpm","rpm",0],["load","load",0],["gear","gear",0],["speed","speed km/h",0],
   ["cyc","cycle Hz",0],["crank","crank 1 °",0],["fire","last fire",0],["mdot","mdot g/s",0],
   ["tp","T port K",0],["tt","T tip K",0],["upk","U_pk m/s",0],["um","U mean m/s",0],
   ["fpk","f_pk Hz",0],["spl","tonal SPL",0],["dba","tonal dBA",0],["bb","broadband SPL",0],
-  ["bbdba","broadband dBA",0],["tot","total SPL",0],["totdba","total dBA",0],["t","time s",0]];
+  ["bbdba","broadband dBA",0],["tot","total SPL",0],["totdba","total dBA",0],["t","time s",0],
+  ["nmod","noise mod ×",0],["pops","overrun pops",0]];
 function buildLiveReadout(){
   const el=$("liveRo"); if(!el) return;
   el.innerHTML=RO_FIELDS.map(f=>`<div><b>${f[1]}</b><span id="ro_${f[0]}">—</span></div>`).join("");
@@ -1414,6 +1740,8 @@ function updateLiveReadout(st,flow){
   set("bb",st.bb.toFixed(1)); set("bbdba",st.bbdba.toFixed(1));
   set("tot",st.tot.toFixed(1)); set("totdba",st.totdba.toFixed(1));
   set("t",st.t.toFixed(2));
+  set("nmod",(st.pulseMod??1).toFixed(2));
+  set("pops",String(LIVE.overrunPops??0));
   LIVE.lastSt=st;
 }
 /* app state */
@@ -1449,6 +1777,8 @@ async function run(){
     drawTrace(levels,fd.rpm);
     renderOrders(ol);
     LIVE.fd=fd; LIVE.levels=levels; LIVE.bb=bb; LIVE.phase=livePhase(fd); LIVE.iPeak=iPeak;
+    LIVE.pulse=buildLivePulse(P,fd);
+    LIVE.overrunPops=0; LIVE.overrunEvents=[]; LIVE.overrunWindows=[];
     buildLiveReadout(); drawLiveAt(fd.t[iPeak]);
     const lp=levels[iPeak];
     $("splBig").textContent=lp.totdba.toFixed(1)+" dBA";
@@ -1465,9 +1795,26 @@ async function run(){
       resolve(s);
     },10));
     lastSamples=samples; lastFs=u.fs;
+    // overrun afterfire pops: mixed into the tonal buffer after synthesis,
+    // before playback / encodeWav (which keep their own peak guard).
+    let popRes={info:{pops:0,events:[],windows:[]}};
+    try{
+      popRes=overrunPops(fd,P,samples,u.fs);
+      if(popRes.info.pops>0){
+        for(let i=0;i<samples.length;i++) samples[i]+=popRes.sig[i];
+        LIVE.overrunPops=popRes.info.pops;
+        LIVE.overrunEvents=popRes.info.events;
+        LIVE.overrunWindows=popRes.info.windows;
+      }
+    }catch(e){ console.warn("overrun failed",e); }
     let pw=0; for(let i=0;i<samples.length;i++) pw+=samples[i]*samples[i];
     const splTot=10*Math.log10(Math.max(pw/samples.length,1e-30)/P_REF/P_REF);
-    $("runInfo").textContent=`${(samples.length/u.fs).toFixed(1)} s @ ${u.fs} Hz · ${((performance.now()-t0)/1000).toFixed(1)} s compute · ${splTot.toFixed(1)} dB SPL tonal (file; broadband noise is not mixed into the WAV)`;
+    const popTxt=popRes.info.pops>0?` · overrun pops: ${popRes.info.pops} (${popRes.info.windows.length} window${popRes.info.windows.length===1?"":"s"})`:" · overrun pops: 0";
+    $("runInfo").textContent=`${(samples.length/u.fs).toFixed(1)} s @ ${u.fs} Hz · ${((performance.now()-t0)/1000).toFixed(1)} s compute · ${splTot.toFixed(1)} dB SPL tonal (file; broadband noise is not mixed into the WAV)${popTxt}`;
+    if(LIVE.fd===fd){
+      buildLiveReadout();
+      drawLiveAt(LIVE.lastSt?LIVE.lastSt.t:fd.t[LIVE.iPeak]);
+    }
     $("progress").style.width="100%";
     $("statusLine").textContent="done";
     $("playBtn").disabled=false; $("wavBtn").disabled=false;

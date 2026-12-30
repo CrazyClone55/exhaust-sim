@@ -257,6 +257,12 @@ timing, `0.7548776662466927` for amplitude. `bank_source` adds
 `cyl_amp = 1 + d_amp * pat_a[pos]`, which `sweep._frame_transfer_single`
 applies to the steering phasor. No RNG, no seed, no per-call variation;
 the JS mirror uses the identical constants so the two stay in parity.
+(This is the *steady* per-cylinder pattern and stays 0 in the stock preset. A
+separate stochastic per-cycle jitter — `source.cycle_jitter`, `sim.cycle_jitter_amp`
+0.03 / `cycle_jitter_deg` 0.5 / `cycle_jitter_seed` 7, drawn in `sweep.synthesize`
+per 720° cycle — is on in every preset; it is zero-mean and uncorrelated between
+cycles, so it broadens the orders instead of creating half-order lines. See
+`docs/physics.md` §7.)
 
 With both at 0 (`cyl_amp = 1`, zero timing shift) the bank sum is bit-identical
 to the symmetric one: `n % 3 != 0` carry < 1e-12 of the power.

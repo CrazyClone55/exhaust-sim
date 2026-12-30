@@ -53,10 +53,15 @@ NOTES / CAVEATS
   U_pk = 2.5 U_mean adds the pulse factor on top.  The resulting peak
   velocity (148-163 m/s) is plausible for an S54 tailpipe at WOT, but the
   WOT broadband level is very sensitive to T_wall_frac and PULSE_FACTOR.
-* No pulse-synchronous modulation: the noise is stationary shaped noise whose
-  envelope follows the frame jet state.  Real exhaust broadband noise is
-  pulsed at the firing frequency (blow-down bursts), which would add sideband
-  structure the model does not reproduce.
+* No pulse-synchronous modulation in the static model: without a flow waveform
+  the noise is stationary shaped noise whose envelope follows the frame jet
+  state.  With FrameData.flow_pulse available, :func:`pulse_modulation` now
+  modulates the broadband amplitude with the instantaneous (rectified) blowdown
+  mass-flow waveform, phase-locked to the same cycle phase as the tonal
+  synthesis (noise_pulse_mod / noise_pulse_exp in the sim block, default on):
+  the jet is loud during blowdown and quieter between pulses, which adds the
+  firing-frequency sideband structure a real exhaust shows.  The modulation has
+  unit mean square, so the calibrated broadband level is unchanged.
 * No duct attenuation is applied to the noise: it is assumed generated at the
   tip and radiated as a monopole (W / (2*pi*r^2), ambient rho*c), so the
   muffler/cat only shape the tonal orders.  Upstream turbulence noise that
@@ -163,6 +168,50 @@ def flow_state(fd: FrameData, params: dict):
                 p_rms=p_rms, f_pk=f_pk)
 
 
+def pulse_modulation(fd: FrameData, fs: int, n_samp: int, exponent: float = 1.0):
+    """Instantaneous blowdown mass-flow modulation waveform (or None).
+
+    The frame-level Lighthill p_rms already assumes a pulsed exit velocity
+    (U_pk = PULSE_FACTOR * U_mean), but as a *stationary* noise it has no
+    pulse-synchronous structure.  A real pulsed exhaust jet is loud during
+    blowdown and quieter between pulses: the noise amplitude scales with the
+    instantaneous velocity, p_rms ~ U^4 ~ mdot^4 for a free jet (Lighthill), so
+    the amplitude modulation is
+
+        mod(t) = p(t)^exponent / rms(p^exponent)
+
+    where p(t) is the normalised instantaneous exhaust mass flow over one firing
+    interval (mean 1, FrameData.flow_pulse) sampled at the tonal phase
+    n_cyl * Phi(t)/(2 pi) with the same integrated cycle phase synthesize()
+    uses.  exponent = 1 (default) -> amplitude ~ mdot, power ~ mdot^2, the literal
+    "modulate by the instantaneous mass-flow rate" of the roadmap; exponent = 2
+    -> amplitude ~ mdot^2 (power ~ mdot^4, Lighthill free-jet scaling) is also
+    available as sim.noise_pulse_exp.  rms(mod) = 1, so the mean broadband power
+    (the calibrated level) is unchanged.
+    """
+    if fd.flow_pulse is None or fd.flow_reps <= 0.0:
+        return None
+    ts = np.arange(int(n_samp)) / fs
+    fcyc = np.interp(ts, fd.t, fd.f_cycle)
+    cph = np.cumsum(fcyc) / fs
+    cph -= cph[0]                       # cycle phase, same origin as synthesize
+    ph = np.mod(fd.flow_reps * cph, 1.0)
+    Mp = fd.flow_pulse.shape[1]
+    if Mp < 2:
+        return None
+    x = ph * Mp
+    k0 = np.floor(x).astype(np.int64) % Mp
+    frac = x - np.floor(x)
+    i_fr = np.clip(np.searchsorted(fd.t, ts, side="right") - 1, 0, len(fd.t) - 1)
+    p = (fd.flow_pulse[i_fr, k0] * (1.0 - frac)
+         + fd.flow_pulse[i_fr, (k0 + 1) % Mp] * frac)
+    mod = np.maximum(p, 1e-6) ** float(exponent)
+    rms = float(np.sqrt(np.mean(mod ** 2)))
+    if rms <= 0.0:
+        return None
+    return mod / rms
+
+
 def flow_noise(fd: FrameData, params: dict, fs: int = 48000, seed: int = 7):
     """Render the broadband noise signal [Pa] with the same length as the
     schedule.  Returns (signal, info)."""
@@ -226,6 +275,22 @@ def flow_noise(fd: FrameData, params: dict, fs: int = 48000, seed: int = 7):
     t_s = np.arange(len(out)) / fs
     gain = np.interp(t_s, t_blk, ratio, left=ratio[0], right=ratio[-1])
     out *= gain
+    # pulse-synchronous modulation by the instantaneous blowdown mass flow
+    # (unit mean square -> the calibrated mean level is untouched)
+    sim = params.get("sim", {})
+    mod = None
+    if sim.get("noise_pulse_mod", True):
+        mod = pulse_modulation(fd, fs, len(out), float(sim.get("noise_pulse_exp", 1.0)))
+    if mod is not None:
+        rms0 = float(np.sqrt(np.mean(out ** 2)))
+        out = out * mod
+        rms1 = float(np.sqrt(np.mean(out ** 2)))
+        if rms0 > 0 and rms1 > 0:
+            # the modulation has unit mean square, but one realisation can drift
+            # a little because the (narrowband) noise envelope is correlated
+            # over the firing period; rescale so the calibrated level exact.
+            out *= rms0 / rms1
+    st["pulse_mod"] = mod is not None
     st["rms_pa"] = float(np.sqrt(np.mean(out ** 2)))
     st["p_rms_target"] = float(np.sqrt(np.mean(st["p_rms"] ** 2)))
     return out, st

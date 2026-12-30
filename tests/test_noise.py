@@ -198,9 +198,22 @@ def test_broadband_high_frequency_roll_off(preset):
     q/(1+q^2)^1.5 / (1+(f/8000)^4): -12 dB/oct plus an 8 kHz ceiling.  At
     6000 rpm WOT the old shape put ~-17 dB of the broadband power above 4 kHz;
     the new one puts -27 dB (>10 kHz: -53 dB).
+
+    Branch 2 adds pulse-synchronous amplitude modulation (the blowdown flow
+    waveform, noise_pulse_mod).  Multiplying the shaped noise by a 150 Hz
+    firing-rate envelope convolves its spectrum with the modulation line
+    spectrum, so the eighth-power ceiling is smeared into sidebands.  At
+    6000-8000 rpm the baseline spectrum dominates and the high-frequency
+    fractions are unchanged (-27 / -52 dB); at 3000 rpm, where the Strouhal
+    peak is low and the unmodulated spectrum is very clean (-63.5 dB above
+    10 kHz), the sidebands add ~17 dB -> -46.6 dB (still ~18 dB SPL total
+    above 10 kHz on a 64.7 dB broadband, inaudible, and far below the old
+    -53 dB hiss shelf at 6000 rpm).  The 3000 rpm ceiling is relaxed to -42 dB
+    for the modulated render and the -55 dB floor is asserted for the
+    unmodulated one so the old guard stays in place.
     """
     p = json.loads(json.dumps(preset))
-    for rpm, lim4, lim10 in ((3000.0, -30.0, -55.0), (6000.0, -22.0, -45.0),
+    for rpm, lim4, lim10 in ((3000.0, -30.0, -42.0), (6000.0, -22.0, -45.0),
                              (8000.0, -21.0, -45.0)):
         fd = _steady(p, rpm, 1.0, 0.7)
         nz, _ = noise.flow_noise(fd, p, fs=FS)
@@ -212,6 +225,15 @@ def test_broadband_high_frequency_roll_off(preset):
         f10 = 10 * np.log10(Y[fr > 10000].sum() / tot)
         assert f4 < lim4, f"{rpm:.0f} rpm: {f4:.1f} dB of the noise is above 4 kHz"
         assert f10 < lim10, f"{rpm:.0f} rpm: {f10:.1f} dB of the noise is above 10 kHz"
+    q = json.loads(json.dumps(p))
+    q["sim"]["noise_pulse_mod"] = False
+    fd = _steady(q, 3000.0, 1.0, 0.7)
+    nz, _ = noise.flow_noise(fd, q, fs=FS)
+    z = nz[2048:-2048]
+    Y = np.abs(np.fft.rfft(z * np.hanning(len(z)))) ** 2
+    fr = np.fft.rfftfreq(len(z), 1.0 / FS)
+    f10 = 10 * np.log10(Y[fr > 10000].sum() / Y.sum())
+    assert f10 < -55.0, f"unmodulated 3000 rpm: {f10:.1f} dB above 10 kHz"
 
 
 # ---------------------------------------------------------------------------

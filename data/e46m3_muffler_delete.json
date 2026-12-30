@@ -235,7 +235,22 @@
   "T_wall_frac": 0.85,
   "spl_cal_db": 0.0,
   "noise_k": 0.0045,
-  "noise_gain_db": 0.0
+  "noise_gain_db": 0.0,
+  "noise_pulse_mod": true,
+  "noise_pulse_exp": 1.0,
+  "cycle_jitter_amp": 0.03,
+  "cycle_jitter_deg": 0.5,
+  "cycle_jitter_seed": 7,
+  "overrun_pops": true,
+  "overrun_thresh": -1.5,
+  "overrun_min_rpm": 3500.0,
+  "overrun_load_max": 0.15,
+  "overrun_max_dur": 1.5,
+  "overrun_pop_rate": 14.0,
+  "overrun_pop_gain_db": 12.0,
+  "overrun_pop_spread_db": 5.0,
+  "overrun_pop_fmax": 6000.0,
+  "overrun_seed": 7
  },
  "gearbox": {
   "ratios": [

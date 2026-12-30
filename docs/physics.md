@@ -331,8 +331,11 @@ one bank.  Two physical mechanisms were checked against the S1 SwRI reference:
    0.5; reaching 54 % needs `amp ≈ 2`, i.e. negative pulse area on some
    cylinders, which is unphysical.  Cycle-to-cycle variation (which does grow
    at part load as residual fraction rises) is incoherent between cycles and
-   fills a broadband skirt, not phase-coherent half-order lines; it is also
-   excluded by the deterministic, no-RNG requirement.
+   fills a broadband skirt, not phase-coherent half-order lines.  The renderer
+   now does draw a per-cycle jitter (`source.cycle_jitter`, §7: Gaussian
+   blowdown-pressure and EVO-timing scatter, `sim.cycle_jitter_amp` /
+   `_deg`), but it is zero-mean and uncorrelated across cycles, so it produces
+   that broadened skirt and no half-order lines — the gate above is unchanged.
 3. **Load dependence.**  The model already computes `f_load`, trapped mass
    `m0` and `T_port` as functions of `load` (lines 231–251), but none of them
    varies between cylinders.  A residual-gas-scaled amplitude CV of 1 % WOT to
@@ -445,6 +448,28 @@ Complex `A_n` are linearly interpolated in time between frames; harmonics 90 dB 
 strongest are dropped; a harmonic is masked where `n·f_cycle(t) > f_max`. Continuous phase
 keeps engine orders phase-continuous through rpm ramps and shifts.
 
+Per-cycle jitter (Branch 2; `source.cycle_jitter`, on in every preset with
+`sim.cycle_jitter_amp` 0.03, `sim.cycle_jitter_deg` 0.5, seed `sim.cycle_jitter_seed` 7;
+off in code if the half-widths are 0). When `synthesize` is given `params` and either
+half-width is positive, every 720° firing cycle gets its own draw from
+`np.random.default_rng(seed)`:
+
+* a relative blowdown peak-pressure deviation — Gaussian, σ = half-width/3, clipped to
+  ±half-width (±3 %);
+* an exhaust-valve-opening timing deviation — same law, ±0.5° CA.
+
+The pressure deviation multiplies every harmonic of that cycle (`1 + amp_dev`); the timing
+deviation phase-rotates harmonic `n` by `exp(−j n 2π dθ/720)` (`z_k ** n`, with
+`z_k = exp(−j 2π dθ/720)`), both indexed by `floor(Φ/2π)`. Both draws are zero-mean, so the
+average SPL and spectral levels do not move (measured −0.036 dB at 3000 rpm / 0.5 load; a
+2 s re-render of the stock preset reads −0.025 dB — a zero-mean residual of that size, not a
+level shift). What changes is that consecutive cycles are no longer identical, so the
+per-cycle spectral
+variance is non-zero (a small skirt/sideband around each order instead of an infinite
+periodic line). With `params` omitted (or both half-widths 0) the render is the
+deterministic steady-cycle model, and the frame-level commands (`analyze`, `orders`,
+`compare`, `scan`) never apply jitter.
+
 Broadband noise (`noise.py`, `--noise` on by default): Lighthill-type power
 `W = K · ρ_tip · U_pk^8 · D² / c^5` with `U_pk = 2.5·U_mean` (peak/mean of a pulsed jet),
 `K = sim.noise_k · 10^{noise_gain_db/10}`, hemisphere
@@ -462,6 +487,21 @@ median ratio of block RMS (0.15 s blocks). It is added to the tonal signal `syn 
 the WAV write (noise off via `--no-noise` for tonal-only). The browser studio mirrors the
 same shape in `noiseShapePower` but does not mix the broadband layer into its WAV — it is
 readout only there.
+
+Pulse-synchronous modulation (Branch 2). The noise is no longer stationary: when
+`FrameData.flow_pulse` is available and `sim.noise_pulse_mod` is true (the default),
+`noise.flow_noise` multiplies the calibrated signal by `noise.pulse_modulation()` — the
+normalised rectified exhaust blowdown mass-flow waveform (mean 1, folded to one firing
+interval by `sweep._flow_pulse_from_cycle`), sampled at the firing phase
+`n_cyl·Φ/2π` with the same integrated cycle phase `synthesize` uses, raised to
+`sim.noise_pulse_exp` and divided by its RMS. Exponent 1 (default) gives amplitude ∝ ṁ
+(power ∝ ṁ², the literal "modulate by instantaneous mass flow"); exponent 2 gives
+amplitude ∝ ṁ² (power ∝ ṁ⁴, the Lighthill free-jet `U⁸ ~ ṁ⁴` scaling). `rms(mod) = 1`, and
+the realisation is rescaled to its pre-modulation RMS (the modulation and the noise
+envelope are weakly correlated over one firing period), so the calibrated broadband level
+is unchanged — but the noise is now loud during blowdown and quiet between pulses. This
+replaces the earlier "stationary shaped noise" caveat. `--no-noise` skips the whole layer
+as before; the modulation is set only in the preset, not by a CLI flag.
 
 `sim.noise_k` (= 0.0045 in every preset, code default 0.02) is a free constant with no
 measurement behind it, fitted so the broadband floor sits roughly 10–15 dB below the tonal
@@ -504,3 +544,52 @@ anchor's own 0.5 m / 45° mic (Δ −2.6 vs 93.0). `docs/validation.md` §4 give
 (An earlier default, `--spl-ref 123.5`, was withdrawn: it subtracted a fixed 8.5 dB so that
 the model's *WOT* 6000 rpm level matched the *no-load* anchor, which compares unlike
 conditions and pushed idle below its measured window. See `docs/validation.md` §4.)
+
+### 7a. Overrun afterfire pops (Branch 2)
+
+`exhaustsim/overrun.py` (`detect_overrun_windows`, `pop_impulse_responses`,
+`overrun_pops`), called by `sweep` unless `--no-overrun` (`sim.overrun_pops` must also be
+true). The module docstring gives the physical picture: with the throttle snapped shut at
+high rpm the cylinders still pump air and unburnt mixture into a hot exhaust, which
+re-ignites at the header face as discrete, randomly timed secondary-combustion impulses.
+The model treats them as stochastic pressure impulses in the *same* linear duct network.
+
+**Windows.** `d(load)/dt` is `np.gradient(load, t)` on the frame grid. A window opens on a
+frame with `rpm > overrun_min_rpm` (3500) and `d(load)/dt < overrun_thresh` (−1.5 /s), and
+continues while `rpm > 3500` and `load <= overrun_load_max` (0.15), capped at
+`overrun_max_dur` (1.5 s). The window's rpm and load are taken at its midpoint.
+
+**Pops.** Inside a window the arrivals are Poisson,
+`n_ev = max(1, Poisson(overrun_pop_rate · T))` at a uniform random time, `overrun_pop_rate`
+= 14 /s (`max(1, …)` means even a very short window gets one pop). Each pop's gain is
+`overrun_pop_gain_db` (12 dB) + `N(0, overrun_pop_spread_db)` (5 dB), minus a further
+10 dB with probability 0.30 ("soft burble"), clipped to −24 … +18 dB, and multiplied by the
+RMS of the tonal signal inside the window (falling back to the frame harmonic RMS when
+`tonal` is not passed) — so a pop is a distinct transient relative to what is playing, not
+a level offset.
+
+**Impulse response** (`pop_impulse_responses`, cached per window on
+`(round(rpm/25), round(load, 2))`). `bank_source` at the window rpm/load gives the flow and
+port temperature; the network is built once per mode (`sym`, `anti`) at that `OpPoint`
+with `cooling_length`. A unit header mass-flow source is injected equally at the primary
+source nodes, the far-field response is evaluated on the `rfft` grid (1024 points at `fs`,
+DC skipped because the duct matrix is singular at `f = 0`), weighted by a source shape
+`1/(1 + (f/overrun_pop_fmax)^4) · 1/(1 + (30/f)^2)` — a 4th-order roll-off above
+`min(overrun_pop_fmax, f_max)` and a DC block below 30 Hz — inverse-FFT'd, cut to 0.15 s
+with a raised-cosine taper on the last quarter and peak-normalised to 1 Pa. Bank choice is
+40 % `sym` (both banks in phase), 30 % `0.5(sym + anti)` (bank A), 30 % `0.5(sym − anti)`
+(bank B), matching the two-bank superposition of §6a.
+
+**Reporting.** `overrun_pops` returns `(signal, info)`; `sweep` puts `pops`, `windows`,
+`pop_spl_db` and `pop_peak_pa` into the JSON `overrun` block (the last two only when
+`pops > 0`; the whole block is absent with `--no-overrun`). The pop signal is added to the
+tonal render before the broadband layer, so it is in the WAV, but the printed `tonal_*` and
+`total_*` levels are computed before/without
+it (they are tonal and tonal + broadband); `overrun.pop_spl_db` and `overrun.pop_peak_pa`
+are the pop figures. The browser studio's `overrunPops` is a UI-layer burst approximation
+(mixed into the studio WAV, which never contains broadband noise) and is not the network
+impulse response — the Python renderer is authoritative.
+
+Caveat: this is a phenomenological stochastic model, not a reacting-flow/CFD simulation of
+afterfire. The trigger, rate, gain distribution, burble fraction and bank mix are
+assumptions; only the network response that shapes each pop is the model's own physics.

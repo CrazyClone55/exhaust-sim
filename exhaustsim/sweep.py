@@ -6,7 +6,7 @@ import os
 import numpy as np
 
 from . import physics as ph
-from .source import EngineParams, bank_source, bank_source_batch
+from .source import EngineParams, bank_source, bank_source_batch, cycle_jitter
 from .geometry import OpPoint, build_network, cooling_length
 from .network import compute_response
 from .batched import transfer_batch
@@ -127,6 +127,36 @@ class FrameData:
     f_cycle: np.ndarray      # rpm/120 per frame
     mdot_bank: np.ndarray    # kg/s mean flow per bank
     T_port: np.ndarray       # K gas temperature at the exhaust port
+    # instantaneous exhaust mass-flow waveform over one firing interval
+    # (720/n_cyl deg), normalised to mean 1, per frame; drives the
+    # pulse-synchronous modulation of the broadband noise (noise.pulse_modulation)
+    flow_pulse: np.ndarray = None
+    flow_reps: float = 0.0   # firing intervals per 720 deg cycle (= n_cyl)
+
+
+def _flow_pulse_from_cycle(mdot_cycle, n_cyl):
+    """Normalised instantaneous exhaust mass flow over one firing interval.
+
+    mdot_cycle : (B, N) single-cylinder exhaust-port mass flow on the 720 deg
+                 cycle grid (source.bank_source's 'mdot_cycle'); backflow
+                 samples are rectified to zero.
+    n_cyl      : cylinders sharing the exhaust (even firing: one blowdown per
+                 720/n_cyl deg, so summing the single-cylinder waveform over all
+                 cylinder positions is periodic with that interval).
+    Returns (B, Mp), Mp = N/n_cyl, each row normalised to mean 1.
+    """
+    m = np.atleast_2d(np.asarray(mdot_cycle, float))
+    B, N = m.shape
+    w = np.maximum(m, 0.0)
+    nc = max(int(n_cyl), 1)
+    step = max(N // nc, 1)
+    blk = w[:, : nc * step].reshape(B, nc, step)
+    p = blk.sum(axis=1)
+    mean = p.mean(axis=1, keepdims=True)
+    ok = mean[:, 0] > 1e-12
+    out = np.ones_like(p)
+    out[ok] = p[ok] / mean[ok]
+    return out
 
 
 def _frame_transfer_single(params, eng: EngineParams, rpm, load, n_max):
@@ -259,10 +289,13 @@ def _render_batched(params, eng: EngineParams, sched, f_max, verbose=True):
     src = bank_source_batch(eng, rpms, loads)
     A_list = transfer_batch(params, eng, rpms, loads, nmaxs, src, verbose=verbose)
     pos = {k: i for i, k in enumerate(keys)}
+    n_cyl = int(getattr(eng, "n_cyl", 6))
+    flow_tab = _flow_pulse_from_cycle(src["mdot_cycle"], n_cyl)
 
     A = np.zeros((n_fr, n_global + 1), complex)
     mdot_b = np.zeros(n_fr)
     T_port_b = np.zeros(n_fr)
+    flow_b = np.empty((n_fr, flow_tab.shape[1]))
     for i in range(n_fr):
         nm = int(n_max_fr[i])
         ks = sub_idx[i]
@@ -280,10 +313,12 @@ def _render_batched(params, eng: EngineParams, sched, f_max, verbose=True):
         j0 = pos[ks[0]]
         mdot_b[i] = src["mdot_bank"][j0]
         T_port_b[i] = src["T_port"][j0]
+        flow_b[i] = flow_tab[j0]
 
     return FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
                      n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
-                     mdot_bank=mdot_b, T_port=T_port_b)
+                     mdot_bank=mdot_b, T_port=T_port_b,
+                     flow_pulse=flow_b, flow_reps=float(n_cyl))
 
 
 def render(params, schedule, fs=48000, frame_dt=0.02, f_max=7000.0, verbose=True,
@@ -307,24 +342,36 @@ def render(params, schedule, fs=48000, frame_dt=0.02, f_max=7000.0, verbose=True
     mdot_b = np.zeros(n_fr)
     T_port_b = np.zeros(n_fr)
     cache = {}
+    n_cyl = int(getattr(eng, "n_cyl", 6))
+    flow_rows = []
     for i in range(n_fr):
         n_max = min(n_global, int(f_max / f_cycle_f[i]))
         A[i, : n_max + 1] = _frame_transfer(params, eng, rpm_f[i], load_f[i], n_max, cache)
         src = bank_source(eng, rpm_f[i], load_f[i])
         mdot_b[i] = src["mdot_bank"]
         T_port_b[i] = src["T_port"]
+        flow_rows.append(_flow_pulse_from_cycle(src["mdot_cycle"], n_cyl)[0])
         if verbose and (i % 25 == 0 or i == n_fr - 1):
             print(f"  frame {i + 1}/{n_fr}: {rpm_f[i]:.0f} rpm, load {load_f[i]:.2f}")
 
     fd = FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
                    n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
-                   mdot_bank=mdot_b, T_port=T_port_b)
+                   mdot_bank=mdot_b, T_port=T_port_b,
+                   flow_pulse=np.array(flow_rows), flow_reps=float(n_cyl))
     return fd
 
 
-def synthesize(fd: FrameData, fs=48000, f_max=7000.0, prune_db=-90.0, verbose=True):
+def synthesize(fd: FrameData, fs=48000, f_max=7000.0, prune_db=-90.0, verbose=True,
+               params=None):
     """Additive synthesis with interpolated complex amplitudes and continuous
-    (integrated) harmonic phase.  Returns float64 mono array."""
+    (integrated) harmonic phase.  Returns float64 mono array.
+
+    With ``params`` given and sim.cycle_jitter_amp / cycle_jitter_deg > 0 every
+    720 deg firing cycle gets its own Gaussian blowdown-pressure and EVO-timing
+    jitter (source.cycle_jitter; zero-mean, so the average level is unchanged);
+    without params (or with the knobs at 0) the render is the deterministic
+    steady-cycle model.
+    """
     duration = float(fd.t[-1])
     n_samp = int(round(duration * fs)) + 1
     ts = np.arange(n_samp) / fs
@@ -335,6 +382,12 @@ def synthesize(fd: FrameData, fs=48000, f_max=7000.0, prune_db=-90.0, verbose=Tr
     Phi = 2 * np.pi * np.cumsum(fcyc) * dt
     Phi -= Phi[0]
 
+    sim = (params or {}).get("sim", {}) if params is not None else {}
+    jit_amp = float(sim.get("cycle_jitter_amp", 0.0))
+    jit_deg = float(sim.get("cycle_jitter_deg", 0.0))
+    jit_seed = int(sim.get("cycle_jitter_seed", 7))
+    use_jit = (jit_amp > 0.0) or (jit_deg > 0.0)
+
     A = fd.A
     ref = np.max(np.abs(A))
     if ref <= 0:
@@ -342,6 +395,15 @@ def synthesize(fd: FrameData, fs=48000, f_max=7000.0, prune_db=-90.0, verbose=Tr
     thresh = ref * 10 ** (prune_db / 20.0)
     keep = np.where(np.max(np.abs(A), axis=0) > thresh)[0]
     keep = keep[keep > 0]
+
+    if use_jit:
+        ph_cyc = Phi / (2.0 * np.pi)
+        n_cyc = int(np.floor(ph_cyc[-1])) + 2
+        amp_dev, tim_deg = cycle_jitter(n_cyc, jit_amp, jit_deg, jit_seed)
+        cyc_idx = np.clip(np.floor(ph_cyc).astype(np.int64), 0, n_cyc - 1)
+        amp_s = 1.0 + amp_dev[cyc_idx]
+        # per-cycle EVO timing shift -> harmonic phase rotation exp(-j n dtheta 2pi/720)
+        z_k = np.exp(-1j * (2.0 * np.pi / 720.0) * tim_deg)
 
     out = np.zeros(n_samp)
     if verbose:
@@ -356,5 +418,7 @@ def synthesize(fd: FrameData, fs=48000, f_max=7000.0, prune_db=-90.0, verbose=Tr
             # harmonic enters/leaves band: mask where instantaneous freq too high
             mask = (n * fcyc) <= f_max
             env = env * mask
+        if use_jit:
+            env = env * amp_s * (z_k ** n)[cyc_idx]
         out += np.real(env * np.exp(1j * n * Phi))
     return out

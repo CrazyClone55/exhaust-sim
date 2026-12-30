@@ -372,7 +372,11 @@ mic at 0.5 m/45° pins the anchor to ±1 dB (type approval itself would then be 
    behind it, but its leverage on the reported total is small: halving or doubling
    `noise_k` moves the total dBA at 6000 WOT by −0.25 / +0.47 dB (99.2 / 99.9 against
    99.4 dBA, the ×1 value; §8.10). The tonal validation above is independent of it:
-   `spl_db`/`dba` are tonal-only.
+   `spl_db`/`dba` are tonal-only. The layer is no longer stationary: since Branch 2
+   the noise amplitude is multiplied by the blowdown mass-flow waveform
+   (`sim.noise_pulse_mod`, `noise.pulse_modulation`, unit mean square and rescaled),
+   which leaves the calibrated level here unchanged; the constant and the ±0.5 dB
+   total term still stand.
 5. **Only one hard datum exists for a stock car**, and it is a *declared* type-approval
    figure: German roadside practice allows +5 dB against the registration value, so a legal
    stock car may read up to ~98 dB(A) at 0.5 m/45°/5925 rpm. Treat 93 as the design point,
@@ -388,7 +392,12 @@ mic at 0.5 m/45° pins the anchor to ±1 dB (type approval itself would then be 
    calibration, so another preset inherits only the ±6 dB budget and its own geometry facts.
 9. **Geometry is 1-D plane wave.** No 3-D (non-planar) modes (the first transverse mode of a
    60 mm pipe is ~3.3 kHz), no ground reflection, no body shielding, no combustion
-   dispersion, no cycle-to-cycle variation.
+   dispersion. Cycle-to-cycle variation is represented only by the zero-mean Gaussian
+   jitter of `sim.cycle_jitter_amp` / `sim.cycle_jitter_deg` (blowdown pressure ±3 %,
+   EVO timing ±0.5° CA, `source.cycle_jitter`): a stochastic source-layer draw, not a
+   combustion or 3-D model, and it leaves the average levels above unchanged (measured
+   −0.036 dB at 3000 rpm / 0.5 load; −0.025 dB in a 2 s re-render here — zero-mean
+   residual, not a shift).
 10. **The 8000 rpm dBA acceptance window was a design target, and was restated as a
     consistency check.** `tests/recalibrate.py` used to require 95-105 dB SPL **and**
     85-95 dBA at 8000 rpm WOT; the model read 103.2 dB SPL / 97.8 dBA (2.8 dB over the
@@ -410,6 +419,18 @@ mic at 0.5 m/45° pins the anchor to ±1 dB (type approval itself would then be 
     2.8 dB sits inside the 3 dB mic-geometry / 4-tip term (the same model at the 1.345 m
     in-plane slant reads 94.9 dBA), and inside the ±6 dB budget, but the restatement rests
     on the window inconsistency and the order structure, not on the budget alone.
+11. **Overrun afterfire pops are phenomenological.** `exhaustsim/overrun.py` injects
+    stochastic pressure impulses at the header nodes of the same linear 1-D sym/anti network
+    (so each pop inherits the network resonances and radiates as a monopole), gated by
+    `d(load)/dt < −1.5 /s` above 3500 rpm, in a window while load ≤ 0.15 capped at 1.5 s,
+    with Poisson arrivals at 14 /s and lognormal strengths of 12 ± 5 dB relative to the local
+    tonal RMS (30 % soft burbles at −10 dB; 40 % both banks in phase, 30 % bank A, 30 %
+    bank B). It is not a reacting-flow or CFD simulation of afterfire, and the trigger, rate,
+    gain distribution and bank mix are assumptions with no measurement behind them. Pops are
+    in the WAV and reported separately in the sweep JSON (`overrun.pops`, `overrun.windows`,
+    `overrun.pop_spl_db`, `overrun.pop_peak_pa`); they are not part of the tonal or total
+    figures in this document. The browser studio's pop helper is a UI-layer burst
+    approximation — the Python renderer is authoritative.
 
 ### 8.10 Uncertainty budget, re-derived on the fixed model
 

@@ -604,3 +604,47 @@ def bank_source_batch(eng: EngineParams, rpm, load, pulse=None):
         "tdc_b_deg": tdc_b_deg, "cyl_amp_b": cyl_amp_b,
         "pulse": pulse, "udot_cycle": udot, "mdot_cycle": mdot_g,
     }
+
+
+# ---------------------------------------------------------------------------
+# Cycle-to-cycle stochasticity
+# ---------------------------------------------------------------------------
+def cycle_jitter(n_cycles: int, amp_half: float = 0.0, deg_half: float = 0.0,
+                 seed: int = 7):
+    """Per-cycle Gaussian jitter of the exhaust blowdown pulse.
+
+    Consecutive firing cycles of a real engine never repeat exactly: residual
+    gas fraction, mixture strength and scavenging vary from one 720 deg cycle to
+    the next.  Each cycle therefore gets
+
+    * a relative blowdown peak-pressure deviation (scales the whole pulse
+      source -> all harmonics of that cycle), and
+    * an exhaust-valve-opening timing deviation in crank degrees (phase-rotates
+      the cycle's harmonics by exp(-j n 2 pi dtheta / 720)).
+
+    Both are zero-mean Gaussians with sigma = half-width / 3 (the "+-3 sigma"
+    convention), clipped to +-half-width, drawn from a seeded generator so a
+    render is reproducible.
+
+    Parameters
+    ----------
+    n_cycles : number of consecutive 720 deg cycles to draw.
+    amp_half : half-width of the relative peak-pressure jitter (0.03 = +-3 %).
+    deg_half : half-width of the EVO timing jitter in crank degrees (0.5).
+    seed     : RNG seed.
+
+    Returns
+    -------
+    (amp_dev, timing_deg) : float ndarrays of shape (n_cycles,)
+    """
+    rng = np.random.default_rng(int(seed))
+    n = max(int(n_cycles), 1)
+    if amp_half > 0.0:
+        a = np.clip(rng.normal(0.0, amp_half / 3.0, n), -amp_half, amp_half)
+    else:
+        a = np.zeros(n)
+    if deg_half > 0.0:
+        d = np.clip(rng.normal(0.0, deg_half / 3.0, n), -deg_half, deg_half)
+    else:
+        d = np.zeros(n)
+    return a, d

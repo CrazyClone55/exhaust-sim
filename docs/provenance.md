@@ -135,6 +135,21 @@ internal path is 0.5-0.8 m per the photo and Dinan's 180°/360° turns [stk 15])
 | SPL calibration offset | `sim.spl_cal_db` | 0.0 | dB | **unused** by the code (no `spl_cal_db` read anywhere in `exhaustsim/`); the level scale is its own 20 µPa reference (CLI `--spl-ref` default 132.0 dB, no calibration offset) | n/a |
 | Broadband noise constant | `sim.noise_k` | 0.0045 | – | **assumed** empirical K in `W = K·ρ·U_pk^8·D²/c^5`; being recalibrated so the broadband floor sits ~10–15 dB under the tonal level at WOT. See `exhaustsim/noise.py` and `tests/test_noise.py` for the current value and target; no broadband level is quoted in these docs | assumed |
 | Broadband noise trim | `sim.noise_gain_db` | 0.0 | dB | **assumed** | assumed |
+| Pulse-synchronous noise modulation | `sim.noise_pulse_mod` | true | – | **assumed**; multiplies the calibrated broadband amplitude by the normalised blowdown mass-flow waveform (unit mean square, level unchanged); `noise.pulse_modulation`. Code default true | assumed |
+| Noise modulation exponent | `sim.noise_pulse_exp` | 1.0 | – | **assumed**; 1 = amplitude ∝ ṁ (power ∝ ṁ²), 2 = amplitude ∝ ṁ² (Lighthill `U⁸ ~ ṁ⁴`). Code default 1.0; no measurement of the modulation depth | assumed |
+| Cycle jitter, blowdown pressure | `sim.cycle_jitter_amp` | 0.03 | relative, ± | **assumed**; per-720° Gaussian half-width of the blowdown peak pressure (σ = half/3, clipped); zero-mean, average levels unchanged. Code default 0.0 (deterministic render) | assumed |
+| Cycle jitter, EVO timing | `sim.cycle_jitter_deg` | 0.5 | deg CA, ± | **assumed**; per-cycle Gaussian half-width of exhaust-valve-opening timing (σ = half/3, clipped); applied as `exp(−j n 2π dθ/720)`. Code default 0.0 | assumed |
+| Cycle jitter seed | `sim.cycle_jitter_seed` | 7 | – | RNG seed (`source.cycle_jitter`), reproducible renders | n/a |
+| Overrun pop model | `sim.overrun_pops` | true | – | **assumed**; enables `overrun.overrun_pops`; CLI `--no-overrun` skips the layer. No measured afterfire data exists | assumed |
+| Overrun trigger | `sim.overrun_thresh` | −1.5 | 1/s | **assumed**; `d(load)/dt` below this opens a window (above `overrun_min_rpm`, `np.gradient` on the frame grid) | assumed |
+| Overrun minimum rpm | `sim.overrun_min_rpm` | 3500 | rpm | **assumed**; window requires rpm above this | assumed |
+| Overrun load ceiling | `sim.overrun_load_max` | 0.15 | – | **assumed**; window stays open while `load <=` this | assumed |
+| Overrun window cap | `sim.overrun_max_dur` | 1.5 | s | **assumed** | assumed |
+| Overrun pop rate | `sim.overrun_pop_rate` | 14 | 1/s | **assumed**; Poisson rate inside a window, at least one pop per window | assumed |
+| Overrun pop gain | `sim.overrun_pop_gain_db` | 12 | dB | **assumed**; median pop peak relative to the RMS of the local tonal signal in the window; 30 % get −10 dB ("soft burble"), clipped −24…+18 dB | assumed |
+| Overrun pop gain spread | `sim.overrun_pop_spread_db` | 5 | dB | **assumed**; lognormal σ of the pop strength | assumed |
+| Overrun pop bandwidth | `sim.overrun_pop_fmax` | 6000 | Hz | **assumed**; 4th-order roll-off of the pop source spectrum (DC-blocked below 30 Hz); capped by the sweep `f_max` | assumed |
+| Overrun pop seed | `sim.overrun_seed` | 7 | – | RNG seed for the pop times, gains and bank choices | n/a |
 
 Keys that the code reads but the stock preset does not contain (defaults from
 `physics.py` / `geometry.py` / `sweep.py`): `sim.loss_scale` (1.0), `sim.junction_mdot_floor`

@@ -91,6 +91,10 @@ sweeping 1 segment(s), preset=BMW E46 M3 (S54B32) - US-spec stock, research-back
   "schedule": [ {"dur": 1.0, "rpm": 870.0, "load": 0.0} ]
 }
 ```
+(The `sweep` JSON also carries `solver` and, with `--noise`, `noise_rms_pa`; the default
+`--overrun` adds an `overrun` object — `pops`, `windows`, and `pop_spl_db`/`pop_peak_pa`
+when any pop was rendered — which is `{"pops": 0, "windows": []}` on this idle schedule.
+`--no-overrun` omits the object entirely.)
 
 A full dyno pull now takes seconds, not minutes. Measured on the development machine (CPU
 only, no GPU): a 5 s pull 1500→8000 rpm at 1.0 load (`--frame-dt 0.02`, `--fmax 7000`,
@@ -137,6 +141,7 @@ grid stays fast).
 | `--csv FILE` | none | per-frame rows: time, rpm, load, gear, SPL, dBA, dominant orders |
 | `--spl-ref` | 132.0 | dB SPL that maps to 0 dBFS (the model's own 20 µPa scale, no offset) |
 | `--noise` / `--no-noise` | on | add the broadband flow-noise model |
+| `--overrun` / `--no-overrun` | on | add the overrun afterfire pop model (rapid lift-off above 3500 rpm; see "Stochastic source" below) |
 | `--backend` | auto | batched solver backend: `auto` (torch+CUDA if available, else numpy), `numpy`, `torch`; env `EXHAUSTSIM_BACKEND` sets the same default. `EXHAUSTSIM_BATCH=0` forces the legacy per-frame loop |
 
 `python3 -m exhaustsim analyze [--rpm 6000] [--load 1.0] [--top 10] [--mic-dist M]
@@ -188,6 +193,34 @@ also share the same engine and gearbox blocks; only `exhaust` (and the `name` / 
 `loss_a` is fitted so the row matches `docs/recalibration.md`; those are model parameters,
 not measurements.
 
+### Stochastic source and overrun knobs (`sim` block)
+
+Every preset also carries the stochastic-source and afterfire knobs, with the same values
+in all eight files (code defaults in brackets — `noise_pulse_mod` and `overrun_pops` are on
+by default, while the jitter half-widths default to 0 in code, i.e. a deterministic
+steady-cycle render when `params` is omitted):
+
+| Knob | Preset value | Meaning |
+|---|---|---|
+| `noise_pulse_mod` | `true` [true] | modulate the broadband amplitude with the instantaneous blowdown mass flow |
+| `noise_pulse_exp` | `1.0` [1.0] | exponent on the normalised flow waveform: 1 = amplitude ∝ ṁ, 2 = amplitude ∝ ṁ² (Lighthill free-jet option) |
+| `cycle_jitter_amp` | `0.03` [0.0] | per-720° cycle Gaussian half-width of the blowdown peak pressure (±3 %, σ = half/3) |
+| `cycle_jitter_deg` | `0.5` [0.0] | per-cycle Gaussian half-width of exhaust-valve-opening timing shift, crank degrees |
+| `cycle_jitter_seed` | `7` | RNG seed, so the jitter is reproducible |
+| `overrun_pops` | `true` [true] | enable the overrun afterfire pop model (`--no-overrun` skips it from the CLI) |
+| `overrun_thresh` | `-1.5` [-1.5] | d(load)/dt trigger, 1/s |
+| `overrun_min_rpm` | `3500` [3500] | rpm above which the trigger can fire |
+| `overrun_load_max` | `0.15` [0.15] | a window stays open while load stays at or below this |
+| `overrun_max_dur` | `1.5` [1.5] | cap on one overrun window, s |
+| `overrun_pop_rate` | `14` [14] | Poisson pop rate inside a window, 1/s |
+| `overrun_pop_gain_db` | `12` [12] | median pop peak relative to the local tonal RMS, dB |
+| `overrun_pop_spread_db` | `5` [5] | lognormal σ of the pop strength, dB |
+| `overrun_pop_fmax` | `6000` [6000] | pop bandwidth ceiling, Hz (capped by the sweep `f_max`) |
+| `overrun_seed` | `7` [7] | RNG seed, so the pops are reproducible |
+
+The physics is in "Stochastic source: cycle jitter, pulse-modulated noise, overrun pops"
+below; provenance rows are in `docs/provenance.md` §3.
+
 ### Other engines
 
 | File | Engine | Geometry sources | 6000 rpm WOT (tonal / broadband / total, dBA) |
@@ -220,11 +253,16 @@ exhaustsim/
                 grouping; numpy or torch via an ops shim
   backend.py    backend selection: torch+CUDA if available else numpy, EXHAUSTSIM_BACKEND
   source.py     cylinder volume vs crank angle, blowdown ODE, Fourier bank source
-                (scalar and batched-over-operating-points variants)
+                (scalar and batched-over-operating-points variants), per-cycle
+                Gaussian cycle_jitter (blowdown pressure + EVO timing)
   geometry.py   preset -> acoustic network for the sym and anti modes, junction
                 losses, cooling profile, tail/mic geometry
   sweep.py      engine dict -> EngineParams, schedule -> FrameData, additive synthesis
-  noise.py      broadband jet noise: Lighthill scaling + Strouhal shaping
+                (with the per-cycle jitter applied when params is given)
+  noise.py      broadband jet noise: Lighthill scaling + Strouhal shaping,
+                pulse-synchronous amplitude modulation (pulse_modulation)
+  overrun.py    overrun afterfire pops: lift-off detection, Poisson events,
+                header-node impulses through the sym/anti network
   audio.py      WAV export with fixed SPL->dBFS map, SPL/dBA, order tables
   report.py     compare/orders/scan commands and CSV writers
   __main__.py   argparse CLI: sweep, analyze, presets, compare, orders, scan
@@ -271,6 +309,13 @@ picker, and buttons to run the sweep, play the result and save a WAV. Playback m
 
 All of it is UI code on top of the existing frame data: it does not touch the tonal core or
 the WAV, and the broadband layer stays readout-only, exactly like the rest of the studio.
+The studio mirrors the per-cycle jitter (`cycleJitter`, applied inside its `synthesizeFD`
+when `sim.cycle_jitter_*` is set) and the pulse-modulation waveform for its live noise
+panel, and it does mix `overrunPops` into the rendered WAV — but its broadband figure is a
+readout estimate that is not mixed into the WAV, and `overrunPops` is a UI-layer
+approximation (random decaying multi-mode bursts shaped by a bank gain, not `overrun.py`'s
+network impulse responses). For anything audible or quantitative the **Python renderer is
+authoritative**; the studio's broadband/overrun display is readout/demo-grade.
 
 Rebuild after editing `web/studio_template.html`:
 
@@ -365,6 +410,77 @@ also checks two modified presets against live Python: the knobs that are off by 
   level below 3 kHz is unchanged. Calibrated only to sit 10–15 dB below the tonal level at
   WOT; see `exhaustsim/noise.py`, `tests/test_noise.py` and
   `test_broadband_high_frequency_roll_off`.
+
+## Stochastic source: cycle jitter, pulse-modulated noise, overrun pops
+
+The firing source is no longer a perfectly repeated 720° cycle, and the broadband layer is
+no longer stationary. Three additions — the cycle jitter is switched on in every preset
+(off by default in code), pulse-modulated broadband and overrun pops are on by default:
+
+- **Per-cycle Gaussian jitter** (`source.cycle_jitter`, applied in `sweep.synthesize` when
+  `params` is passed). Each 720° firing cycle gets its own draw of (a) a relative blowdown
+  peak-pressure deviation — ±3 % half-width, Gaussian with σ = half/3, clipped to ±half —
+  and (b) an exhaust-valve-opening timing deviation — ±0.5° CA, same law — from
+  `np.random.default_rng(sim.cycle_jitter_seed)`.
+  The pressure deviation is a per-cycle amplitude scaling of **every harmonic** of that
+  cycle; the timing deviation phase-rotates harmonic n by
+  `exp(−j n 2π dθ/720)`. Both draws are zero-mean, so average SPL and spectral levels are
+  unchanged (measured **−0.036 dB at 3000 rpm / 0.5 load**; a 2 s re-render of the stock
+  preset here reads −0.025 dB — a zero-mean residual of that size, not a level shift),
+  while consecutive cycles now
+  have non-zero spectral variance (a small sideband/skirt on the orders instead of an
+  infinite periodic line). With `params` omitted or both half-widths 0 the render is the
+  deterministic steady-cycle model — the `analyze` command, which is frame-level and does
+  not synthesize audio, is unaffected.
+- **Pulse-synchronous broadband noise** (`noise.pulse_modulation` inside
+  `noise.flow_noise`). The calibrated noise amplitude is multiplied by the instantaneous
+  rectified exhaust blowdown mass-flow waveform, normalised to mean 1, sampled at the
+  firing phase `n_cyl·Φ/2π` with the same integrated cycle phase `synthesize` uses, then
+  raised to `sim.noise_pulse_exp` and divided by its RMS: exponent 1 (default) gives
+  amplitude ∝ ṁ (power ∝ ṁ²), exponent 2 gives amplitude ∝ ṁ² (the Lighthill free-jet
+  `U⁸ ~ ṁ⁴` scaling). The modulation has unit mean square and the realisation is rescaled
+  to its pre-modulation RMS, so the calibrated broadband level is unchanged; what changed
+  is that the noise is now loud during blowdown and quiet between pulses instead of
+  stationary (this replaces the earlier "stationary shaped noise" caveat).
+- **Overrun afterfire pops** (`exhaustsim/overrun.py`, called from the `sweep` subcommand
+  unless `--no-overrun`). On a snapped-shut throttle the cylinders keep pumping unburnt
+  mixture into a hot exhaust, which re-ignites in the header: discrete, randomly timed
+  secondary-combustion impulses. The model derives them from the schedule, not from
+  canned samples:
+  - *Trigger*: `d(load)/dt < -1.5 /s` (frame-grid gradient) at `rpm > 3500`. A window
+    opens on that frame and stays open while `load <= 0.15` and `rpm > 3500`, capped at
+    `1.5 s`.
+  - *Events*: a Poisson process at `14 /s` inside the window, uniform arrival times.
+  - *Impulse*: an impulse injected equally at the header (primary-source) nodes of the
+    **same 1-D sym/anti network** the firing pulses use, so each pop inherits the
+    rpm/flow/temperature-dependent exhaust resonances and radiates from the tailpipes as a
+    monopole. The combustion spike is a flat (white) header-flow impulse spectrum,
+    band-limited with a 4th-order roll-off above 6 kHz (`overrun_pop_fmax`, itself capped
+    at the sweep `f_max`) and DC-blocked below 30 Hz (a `1/(1+(30/f)²)` high-pass),
+    inverse-FFT'd to a 0.15 s response with a raised-cosine taper on its last quarter and
+    peak-normalised to 1 Pa. The response is evaluated once per window at the
+    window-midpoint rpm/load (cached per 25 rpm × 0.01 load bucket).
+  - *Strength*: lognormal, `12 dB ± 5 dB` relative to the RMS of the local tonal signal
+    inside the window (falling back to the frame harmonic RMS when no tonal signal is
+    passed), with a 30 % chance of a soft burble (`−10 dB`), clipped to −24…+18 dB.
+  - *Bank mix*: 40 % both banks in phase (`ir["sym"]`), 30 % bank A only
+    (`0.5(sym+anti)`), 30 % bank B only (`0.5(sym−anti)`) — the single-bank pops excite
+    the H-pipe out-of-phase channel as well as the symmetric one.
+  - *Reporting*: the `sweep` JSON carries `info["overrun"]` = `pops`, `windows` (start/end
+    seconds), plus `pop_spl_db` (SPL of the pop signal alone) and `pop_peak_pa` when at
+    least one pop was rendered; `--no-overrun` leaves the whole `overrun` key out, and a
+    schedule with no lift-off gives `{"pops": 0, "windows": []}`. Pops are mixed into the
+    WAV but are **not** part of the printed `tonal_*` / `total_*` levels (those are the
+    pre-pop tonal and tonal+broadband sums), so read the pop contribution from
+    `overrun.pop_spl_db` / `pop_peak_pa`.
+
+Honest caveats: the pops are **phenomenological stochastic impulses through the linear
+network**, not a reacting-flow or CFD simulation of afterfire — the rate, strength spread,
+burble fraction and trigger thresholds are assumptions, not fits to a measurement. The
+cycle jitter is zero-mean and does not shift average levels; it adds variability, it does
+not add a physical dispersion mechanism. And the browser studio's broadband and overrun
+display is readout/demo-grade (its own layer, see "Web studio"): the **Python renderer is
+authoritative** for anything audible or numeric.
 
 ## Known limitations and unvalidated items
 
@@ -463,9 +579,27 @@ also checks two modified presets against live Python: the knobs that are off by 
   (0.85 in the stock preset, 0.0 code default) is a wall-temperature floor — the gas cools
   toward the pipe wall, not toward ambient — not a level-fixing knob; at 6000 rpm WOT it
   gives `T_wall` 1029 K and 1051 K at the tailpipe.
+- **Overrun afterfire pops are phenomenological.** `exhaustsim/overrun.py` injects stochastic
+  pressure impulses at the header nodes of the linear 1-D network; it is not a
+  reacting-flow/CFD model of afterfire. The `d(load)/dt < -1.5 /s` trigger above 3500 rpm,
+  the 1.5 s window cap, the 14 /s Poisson rate, the `12 ± 5 dB` strength relative to the
+  local tonal RMS, the 30 % soft-burbles-at-−10 dB and the 40/30/30 bank mix are all
+  assumed values with no measurement behind them; only the network response a pop excites
+  is the same physics as the rest of the model.
+- **Cycle jitter and pulse-modulated broadband change texture, not averages.** The
+  per-720° Gaussian jitter (±3 % blowdown peak pressure, ±0.5° CA EVO timing, σ = half/3) is
+  zero-mean and leaves the average SPL / spectral levels unchanged (measured −0.036 dB at
+  3000 rpm / 0.5 load); it adds cycle-to-cycle spectral variance, and it is a source-layer
+  draw, not a combustion-dispersion or 3-D model. The pulse-synchronous modulation is
+  unit-mean-square and rescaled, so `sim.noise_k` (the calibrated broadband level) is still
+  the same 0.0045. Neither adds a systematic level shift, so the ±6 dB calibration
+  uncertainty in `docs/validation.md` §8.10 is unchanged.
 - **The web studio is the same 1-D model**, so none of the above is improved there. Its
   JS core is a transliteration; numerical agreement with Python is enforced by
-  `tests/test_js_parity.py`, not by physics review.
+  `tests/test_js_parity.py`, not by physics review. Its broadband panel and its
+  `overrunPops` helper are readout/demo-grade — the studio WAV does not include broadband
+  noise, and `overrunPops` (which is mixed into the WAV) uses random decaying-burst
+  stand-ins instead of `overrun.py`'s network impulse responses.
 - **Tests.** `python3 -m pytest -q` → 114 passed; `tests/test_js_parity.py` → PARITY OK
   (0.066 dB tonal / 0.121 dB total); `tests/check_presets.py` → OK; `tests/recalibrate.py` → 10 PASS / 0 FAIL;
   `tests/check_audio.py` → 55/55; `tests/validate_spectrum.py` → 7 PASS / 3 WARN / 6 FAIL
