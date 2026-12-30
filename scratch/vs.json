@@ -1,0 +1,169 @@
+{
+ "octave": {
+  "r": 0.9028135969778358,
+  "rms": 37.902777822564225,
+  "rms_lo": 0.966264284068641,
+  "tilt_m": -8.464999999999991,
+  "tilt_g": -21.799999999999986,
+  "tilt_m_hi": -8.710000000000004,
+  "tilt_g_hi": -50.40000000000003
+ },
+ "orders_100": {
+  "frac": 0.2725162639496909,
+  "r_common": 0.6479070316378963,
+  "rms_common": 10.35560606191081,
+  "r_all": 0.44402498195934464,
+  "comb_meas": -14.069999999999993,
+  "comb_model": -16.93473096407
+ },
+ "orders_75": {
+  "frac": 0.5420117115622249,
+  "r_common": 0.5895207488008929,
+  "rms_common": 12.982276021821923,
+  "r_all": 0.4389819435664331,
+  "comb_meas": 2.8499999999999943,
+  "comb_model": -1.0938335786157154
+ },
+ "n3_sweep": [
+  {
+   "rpm": 4000,
+   "n3": 108.17479212918137,
+   "n6": 99.60051246352437,
+   "n9": 92.21804185014139,
+   "n12": 80.64757543912195
+  },
+  {
+   "rpm": 4500,
+   "n3": 108.39556430908968,
+   "n6": 100.14376797034342,
+   "n9": 90.03078859663204,
+   "n12": 79.67220496496249
+  },
+  {
+   "rpm": 5000,
+   "n3": 106.73651379849301,
+   "n6": 102.0633185442638,
+   "n9": 86.41542557490047,
+   "n12": 74.12083134293242
+  },
+  {
+   "rpm": 5500,
+   "n3": 104.43827810745046,
+   "n6": 104.02680525517495,
+   "n9": 83.91681264738932,
+   "n12": 66.22011625831428
+  },
+  {
+   "rpm": 6000,
+   "n3": 102.85587959366097,
+   "n6": 104.77423314950995,
+   "n9": 84.25006365015314,
+   "n12": 59.48240314533136
+  },
+  {
+   "rpm": 6500,
+   "n3": 101.9370267146868,
+   "n6": 104.91597079879737,
+   "n9": 84.49878956864927,
+   "n12": 58.96457162025656
+  },
+  {
+   "rpm": 7000,
+   "n3": 101.67577070063086,
+   "n6": 104.68485904298706,
+   "n9": 83.9556129721325,
+   "n12": 59.93726219862631
+  },
+  {
+   "rpm": 7500,
+   "n3": 101.38794274890046,
+   "n6": 103.57478585747839,
+   "n9": 82.67424981558095,
+   "n12": 59.95480041031617
+  },
+  {
+   "rpm": 8000,
+   "n3": 99.82138942198975,
+   "n6": 101.44595319595525,
+   "n9": 80.52865779590152,
+   "n12": 59.20379980127969
+  }
+ ],
+ "checks": [
+  {
+   "status": "PASS",
+   "name": "LF/mid octave shape 63-250 Hz",
+   "detail": "rms diff 0.97 dB (bands 63/125/250, rel to 125 Hz)"
+  },
+  {
+   "status": "FAIL",
+   "name": "tilt 250-1000 Hz",
+   "detail": "measured -8.5 dB/oct, model -21.8 dB/oct (diff -13.3; model too steep)"
+  },
+  {
+   "status": "FAIL",
+   "name": "tilt 500-2000 Hz",
+   "detail": "measured -8.7 dB/oct, model -50.4 dB/oct (diff -41.7)"
+  },
+  {
+   "status": "FAIL",
+   "name": "100 %: half-order population",
+   "detail": "model zeroes 16/24 measured lines carrying 27.3 % of the measured order energy"
+  },
+  {
+   "status": "FAIL",
+   "name": "100 %: order-level shape on the 1.5x-order grid",
+   "detail": "rms diff 10.36 dB, r = +0.648"
+  },
+  {
+   "status": "PASS",
+   "name": "100 %: order-comb decay 3x->12x rev",
+   "detail": "measured -14.1 dB, model -16.9 dB"
+  },
+  {
+   "status": "FAIL",
+   "name": "100 %: 1.5x-order series, per-line rms rel. to firing",
+   "detail": "rms 13.2 dB over k=[3, 9, 15, 21] (mean measured -19.0, model -18.2)"
+  },
+  {
+   "status": "FAIL",
+   "name": "75 %: half-order population",
+   "detail": "model zeroes 14/20 measured lines carrying 54.2 % of the measured order energy"
+  },
+  {
+   "status": "FAIL",
+   "name": "75 %: order-level shape on the 1.5x-order grid",
+   "detail": "rms diff 12.98 dB, r = +0.590"
+  },
+  {
+   "status": "PASS",
+   "name": "75 %: order-comb decay 3x->9x rev",
+   "detail": "measured +2.8 dB, model -1.1 dB"
+  },
+  {
+   "status": "FAIL",
+   "name": "75 %: 1.5x-order series, per-line rms rel. to firing",
+   "detail": "rms 18.8 dB over k=[3, 9, 15] (mean measured -10.7, model -17.9)"
+  },
+  {
+   "status": "FAIL",
+   "name": "n3 below firing by >= 10 dB over WOT",
+   "detail": "max(n3-n6) = +8.57 dB at 4000 rpm (measured anchor -22.3 dB)"
+  },
+  {
+   "status": "FAIL",
+   "name": "second harmonic not more than 25 dB below firing at 6000 rpm",
+   "detail": "n12 - n6 = -45.3 dB at 6000 rpm"
+  },
+  {
+   "status": "PASS",
+   "name": "n3 dominance is NOT a source-weighting artefact",
+   "detail": "|U3|/|U6| = +0.68 dB (source weights put n3 0.7 dB ABOVE firing, they do not create the peak); the other +7.89 dB is the anti-symmetric network resonance at ~100 Hz"
+  },
+  {
+   "status": "PASS",
+   "name": "n3 dominance is NOT an H-pipe gas-crossover effect",
+   "detail": "hpipe.flow_frac 0 -> 1 moves n3-n6 by +0.05 dB; disabling the H pipe altogether moves it by +1.12 dB (the pipe's *geometry* matters, its flow_frac does not)"
+  }
+ ]
+}

@@ -1,0 +1,198 @@
+{
+  "generated_by": "tests/render_all.py",
+  "preset": {
+    "path": "data/e46m3_stock.json",
+    "name": "BMW E46 M3 (S54B32) - US-spec stock, research-backed",
+    "sha256": "fed6739a59547283837566f75d9e1703d19b78172ec71533abd172adf12ae38e",
+    "sim_noise_k": 0.0045,
+    "sim_noise_gain_db": 0.0
+  },
+  "spl_ref_db": 132.0,
+  "fs": 48000,
+  "frame_dt": 0.02,
+  "renders": [
+    {
+      "name": "idle",
+      "path": "out/idle.wav",
+      "note": "870 rpm, load 0, 2.0 s",
+      "schedule": [
+        {
+          "dur": 2.0,
+          "rpm": 870.0,
+          "load": 0.0
+        }
+      ],
+      "duration_s": 2.000020833333333,
+      "tonal_spl_db": 78.09782906732927,
+      "tonal_dba": 62.014858493171694,
+      "noise_spl_db": -75.35644718612997,
+      "noise_dba": -77.72162673727973,
+      "noise_rms_pa": 3.4135607508428985e-09,
+      "spl_db": 78.09782906732927,
+      "dba": 62.014858493171694,
+      "total_spl_db": 78.09782906732927,
+      "total_dba": 62.014858493171744,
+      "peak_dbfs": -46.08839744013228,
+      "clipped": false,
+      "spl_ref_db": 132.0,
+      "sim_noise_k": 0.0045,
+      "sample_rate": 48000,
+      "channels": 1,
+      "file_size_bytes": 192046,
+      "sha256": "bda7f61aea4108316f1bb68957251734826c619a37ce0b1b2b67b954496018ae"
+    },
+    {
+      "name": "dyno_pull",
+      "path": "out/dyno_pull.wav",
+      "note": "dyno pull 1500 -> 8000 rpm, WOT, ~8 s, 3rd gear",
+      "schedule": [
+        {
+          "dur": 8.0,
+          "rpm": [
+            1500.0,
+            8000.0
+          ],
+          "load": 1.0,
+          "gear": 3
+        }
+      ],
+      "duration_s": 8.000020833333334,
+      "tonal_spl_db": 104.12460797276611,
+      "tonal_dba": 96.54055697856812,
+      "noise_spl_db": 91.66519558615663,
+      "noise_dba": 90.88223110330269,
+      "noise_rms_pa": 0.7661076075658853,
+      "spl_db": 104.12460797276611,
+      "dba": 96.54055697856812,
+      "total_spl_db": 104.36438042991502,
+      "total_dba": 97.58456986820877,
+      "peak_dbfs": -17.179634239417506,
+      "clipped": false,
+      "spl_ref_db": 132.0,
+      "sim_noise_k": 0.0045,
+      "sample_rate": 48000,
+      "channels": 1,
+      "file_size_bytes": 768046,
+      "sha256": "8fd3b4847501ecf67a8512085054513a5a10c2f893a8d477cfaf56aaa9ed1d31"
+    },
+    {
+      "name": "gears_2_3",
+      "path": "out/gears_2_3.wav",
+      "note": "full-throttle pulls in 2nd then 3rd (0.5 s lead-in, 3.5 s per gear, 0.3 s shift)",
+      "schedule": [
+        {
+          "dur": 0.5,
+          "rpm": 1500.0,
+          "load": 0.0,
+          "gear": 2
+        },
+        {
+          "dur": 3.5,
+          "rpm": [
+            1500.0,
+            8000.0
+          ],
+          "load": 1.0,
+          "gear": 2
+        },
+        {
+          "dur": 0.3,
+          "rpm": [
+            8000.0,
+            5280.632411067194
+          ],
+          "load": 0.0,
+          "gear": 3
+        },
+        {
+          "dur": 3.5,
+          "rpm": [
+            5280.632411067194,
+            8000.0
+          ],
+          "load": 1.0,
+          "gear": 3
+        }
+      ],
+      "duration_s": 7.800020833333333,
+      "tonal_spl_db": 104.44316622948058,
+      "tonal_dba": 97.70952535948655,
+      "noise_spl_db": 93.34304320820813,
+      "noise_dba": 92.55778506576839,
+      "noise_rms_pa": 0.92935610474683,
+      "spl_db": 104.44316622948058,
+      "dba": 97.70952535948655,
+      "total_spl_db": 104.76783278696709,
+      "total_dba": 98.86686070259654,
+      "peak_dbfs": -17.16985535514872,
+      "clipped": false,
+      "spl_ref_db": 132.0,
+      "sim_noise_k": 0.0045,
+      "sample_rate": 48000,
+      "channels": 1,
+      "file_size_bytes": 748846,
+      "sha256": "952039df4ad8268b61ff816f1b692528e215c2a6b09677ec81575e93d7aedf0d"
+    },
+    {
+      "name": "wot_rpm_steps",
+      "path": "out/wot_rpm_steps.wav",
+      "note": "6 x 1.0 s WOT steps at 2000/3000/4000/6000/7000/8000 rpm",
+      "schedule": [
+        {
+          "dur": 1.0,
+          "rpm": 2000.0,
+          "load": 1.0,
+          "gear": 3
+        },
+        {
+          "dur": 1.0,
+          "rpm": 3000.0,
+          "load": 1.0,
+          "gear": 3
+        },
+        {
+          "dur": 1.0,
+          "rpm": 4000.0,
+          "load": 1.0,
+          "gear": 3
+        },
+        {
+          "dur": 1.0,
+          "rpm": 6000.0,
+          "load": 1.0,
+          "gear": 3
+        },
+        {
+          "dur": 1.0,
+          "rpm": 7000.0,
+          "load": 1.0,
+          "gear": 3
+        },
+        {
+          "dur": 1.0,
+          "rpm": 8000.0,
+          "load": 1.0,
+          "gear": 3
+        }
+      ],
+      "duration_s": 6.000020833333333,
+      "tonal_spl_db": 104.17427559065389,
+      "tonal_dba": 96.91898603612465,
+      "noise_spl_db": 92.62206434060258,
+      "noise_dba": 91.82403654193457,
+      "noise_rms_pa": 0.8553290307734825,
+      "spl_db": 104.17427559065389,
+      "dba": 96.91898603612465,
+      "total_spl_db": 104.46790463964989,
+      "total_dba": 98.08967334727294,
+      "peak_dbfs": -17.665832319337866,
+      "clipped": false,
+      "spl_ref_db": 132.0,
+      "sim_noise_k": 0.0045,
+      "sample_rate": 48000,
+      "channels": 1,
+      "file_size_bytes": 576046,
+      "sha256": "de5552df1c4ff50639a9627f25833015f75a1f641ebd368fa9431c4a236ac384"
+    }
+  ]
+}

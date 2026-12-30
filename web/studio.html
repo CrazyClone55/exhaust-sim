@@ -1,0 +1,1125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Exhaust Sim Studio</title>
+<style>
+:root{--bg:#0d1014;--panel:#141920;--line:#242c37;--fg:#e6e9ee;--dim:#93a0b0;--acc:#f0a13a;--acc2:#4aa3ff;--good:#5fd08a}
+*{box-sizing:border-box}
+html,body{height:100%;overflow:hidden}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.45 ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{padding:9px 16px;border-bottom:1px solid var(--line);display:flex;gap:14px;align-items:baseline}
+header h1{font-size:15px;margin:0;font-weight:650;letter-spacing:.01em}
+header .sub{color:var(--dim);font-size:12px}
+.wrap{display:grid;grid-template-columns:370px 1fr;height:calc(100vh - 42px)}
+.side{border-right:1px solid var(--line);padding:10px 12px 40px;overflow:auto}
+.main{padding:14px 16px;overflow:auto}
+fieldset{border:1px solid var(--line);border-radius:8px;margin:0 0 10px;padding:6px 10px 10px;background:var(--panel)}
+legend{color:var(--acc);font-size:11px;letter-spacing:.09em;text-transform:uppercase;padding:0 5px}
+label.row{display:grid;grid-template-columns:1fr 112px;gap:8px;align-items:center;margin:3px 0;font-size:12px;color:#cfd6e0}
+label.row input[type=number],label.row select{width:100%;background:#0b0e12;border:1px solid var(--line);color:var(--fg);border-radius:5px;padding:3px 5px;font:12px ui-monospace,SFMono-Regular,Menlo,monospace;text-align:right}
+label.row.inline{grid-template-columns:1fr 60px}
+button{background:var(--acc);color:#12161c;border:0;border-radius:6px;padding:8px 14px;font-weight:650;font-size:13px;cursor:pointer}
+button.sec{background:#232d3b;color:var(--fg);font-weight:500}
+button:disabled{opacity:.45;cursor:default}
+.row2{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+canvas{width:100%;display:block;background:#0a0d11;border:1px solid var(--line);border-radius:8px}
+.big{font:650 30px/1 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:-.01em}
+.k{color:var(--dim);font-size:11px;letter-spacing:.06em;text-transform:uppercase}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:90px;padding:2px 9px;margin:2px 3px 0 0;color:var(--dim);cursor:pointer;font-size:11px;user-select:none}
+.chip.on{border-color:var(--acc);color:var(--acc)}
+table{border-collapse:collapse;font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
+td{padding:1px 10px 1px 0}
+.bar{height:6px;background:#1c2531;border-radius:4px;overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--acc);width:0%}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.card{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--panel)}
+.err{color:#ff7b7b;white-space:pre-wrap;font:12px ui-monospace,monospace}
+</style>
+</head>
+<body>
+<header>
+  <h1>Exhaust Sim Studio</h1>
+  <span class="sub" id="presetName"></span>
+  <span class="sub" style="margin-left:auto" id="statusLine">idle</span>
+</header>
+<div class="wrap">
+  <div class="side" id="controls"></div>
+  <div class="main">
+    <div class="row2" style="margin-bottom:10px">
+      <button id="runBtn">Run sweep</button>
+      <button class="sec" id="playBtn" disabled>▶ Play</button>
+      <button class="sec" id="stopBtn" disabled>■ Stop</button>
+      <button class="sec" id="wavBtn" disabled>⬇ WAV</button>
+      <span class="k" id="runInfo"></span>
+    </div>
+    <div class="bar" style="margin-bottom:12px"><i id="progress"></i></div>
+    <div class="grid2" style="margin-bottom:12px">
+      <div class="card"><div class="k">Peak level @ mic (tonal + broadband)</div><div class="big" id="splBig">—</div><div class="k" id="splSub">total dBA</div></div>
+      <div class="card"><div class="k">Operating point</div><div class="big" id="rpmBig" style="font-size:22px">—</div><div class="k" id="rpmSub"></div></div>
+    </div>
+    <div class="card" style="margin-bottom:12px">
+      <div class="k" style="margin-bottom:6px">Order spectrum at loudest frame</div>
+      <canvas id="spec" height="300"></canvas>
+    </div>
+    <div class="card" style="margin-bottom:12px">
+      <div class="k" style="margin-bottom:6px">Level vs time (SPL / dBA) and rpm</div>
+      <canvas id="trace" height="190"></canvas>
+    </div>
+    <div class="card"><div class="k" style="margin-bottom:6px">Top orders at loudest frame</div><div id="orders"></div></div>
+    <div class="err" id="err"></div>
+  </div>
+</div>
+<script>
+"use strict";
+const PRESET0 = {"name": "BMW E46 M3 (S54B32) - US-spec stock, research-backed", "provenance": "research/e46m3_exhaust_stock.md + research/s54b32_engine.md (values tagged [spec]/[measured]/[estimate])", "engine": {"cylinders": 6, "bore_mm": 87.0, "stroke_mm": 91.0, "rod_ratio": 1.527, "cr": 11.5, "firing_order": [1, 5, 3, 6, 2, 4], "bank_a": [1, 2, 3], "idle_rpm": 870, "redline_rpm": 8000, "ev": {"lift_mm": 12.0, "diam_mm": 30.5, "port_mm": 38.0, "n_valves": 2, "dur_1mm": 260.0, "dur_seat": 263.0, "lift_power": 1.5, "cd": 0.62, "vanos_center_btdc": [[870, 83.0], [3000, 83.0], [4500, 108.0], [7000, 128.0], [8000, 128.0]]}, "ve_peak": 1.15, "ve_curve": [[1000, 0.8], [2000, 0.95], [3000, 1.05], [4000, 1.13], [4900, 1.15], [6000, 1.12], [7000, 1.08], [7900, 1.03], [8000, 1.0]], "torque_nm": [[1000, 230], [2000, 300], [3000, 335], [4000, 355], [4900, 365], [6000, 358], [7000, 340], [7900, 315], [8000, 300]], "T_evo_wot_K": 1173.0, "T_evo_part_K": 650.0, "p_back_bar": 0.076, "T_intake_K": 298.0, "fuel_ratio": 1.08, "idle_load_floor": 0.22, "dphi": 0.25}, "exhaust": {"header": {"primary_L": 316.0, "primary_d": 37.0, "collector_L": 120.0, "collector_d": 56.0}, "cat": {"enabled": true, "L": 260.0, "body_d": 120.0, "n_sec": 2, "loss_a": 1.5, "loss_p": 0.5}, "section1": {"L": 350.0, "d": 54.0}, "hpipe": {"enabled": true, "L": 77.0, "d": 57.0, "main_od": 60.0, "loss_a": 1.5, "loss_p": 1.2, "flow_frac": 0.0, "note": "c/c 77 mm between the bank pipes (9/16 in gap between 63.5 mm tubes); sharp T-junction stub: 0.5*(L-main_od) + d/3; damping kills the ~4 kHz stub quarter-wave"}, "mid_front": {"L": 550.0, "d": 57.0}, "resonator": {"enabled": true, "L": 230.0, "body_d": 57.0, "loss_a": 4.0, "loss_p": 1.1, "note": "recalibrated: shell is a 100 mm can around a 57 mm perforated straight-through core; bore set to pipe diameter so the 1-D expansion does not create a 300-450 Hz tilt (see docs/recalibration.md)"}, "mid_rear": {"L": 700.0, "d": 57.0}, "muffler": {"enabled": true, "L": 1200.0, "width": 200.0, "height": 175.0, "inlet_d": 57.0, "outlet_d": 60.0, "wall": 1.0, "stages": [{"type": "absorber", "frac": 0.5, "loss_a": 4.8, "loss_p": 1.2}, {"type": "absorber", "frac": 0.5, "loss_a": 4.8, "loss_p": 1.2}], "note": "recalibrated on the passive network: the 40 L can is modelled as one packed absorbing path (chamber expansion stages created a 400 Hz transmission zero = -34 dB at 8000 rpm n6). loss_a=5.0 gives the broadband dissipation of the perforated-tube pack"}, "tailpipe": {"L": 160.0, "d": 60.0, "n_per_side": 2, "y_tip": 0.68, "z_tip": 0.35, "y_pitch": 0.14}}, "sim": {"mic": {"dist": 1.0, "offset": 0.9, "height": 0.35}, "T_amb_K": 293.15, "L_cool_m": 4.0, "L_cool_mdot_ref": 0.22, "L_cool_flow_gain": 0.9, "T_wall_frac": 0.85, "spl_cal_db": 0.0, "noise_k": 0.0045, "noise_gain_db": 0.0}, "gearbox": {"ratios": [4.23, 2.53, 1.67, 1.23, 1.0, 0.83], "final_drive": 3.62, "note": "Getrag 420G 6MT, E46 M3 (bmwmregistry.com FAQ E46 M3)"}};
+
+/* =====================================================================
+   PHYSICS  (port of exhaustsim/{physics,source,network,geometry,sweep}.py)
+   ===================================================================== */
+/* CORE-START */
+const R_AIR=287.05, P_ATM=101325.0, T_AMB=293.15, GAMMA=1.35, PRANDTL=0.71, MM=1e-3, P_REF=2e-5;
+const CP=GAMMA*R_AIR/(GAMMA-1), CV=R_AIR/(GAMMA-1);
+const cSound=T=>Math.sqrt(GAMMA*R_AIR*T);
+const density=(p,T)=>p/(R_AIR*T);
+function alphaVT(f,T,d,p){
+  const a=0.5*d, c=cSound(T), mu=1.458e-6*Math.pow(T,1.5)/(T+110.4), nu=mu/density(p,T);
+  return (1/(a*c))*Math.sqrt(Math.PI*f*nu)*(1+(GAMMA-1)/Math.sqrt(PRANDTL));
+}
+/* packing/perforate attenuation: f^loss_p below the knee, Delany-Bazley f^0.4 above */
+const LOSS_KNEE_HZ=400.0, LOSS_P_HI=0.4;
+function packAlpha(f,loss_a,loss_p){
+  return f<=LOSS_KNEE_HZ ? loss_a*Math.pow(f/1000,loss_p)
+                         : loss_a*Math.pow(LOSS_KNEE_HZ/1000,loss_p)*Math.pow(f/LOSS_KNEE_HZ,LOSS_P_HI);
+}
+function radiationNorm(f,d,c){
+  let ka=2*Math.PI*f/c*(d/2); ka=Math.max(ka,1e-9);
+  return [0.25*ka*ka/(1+0.25*ka*ka), 0.6133*ka/(1+0.75*ka*ka)];
+}
+/* complex helpers (2-element arrays) */
+const cmul=(a,b)=>[a[0]*b[0]-a[1]*b[1],a[0]*b[1]+a[1]*b[0]];
+const cdiv=(a,b)=>{const d=b[0]*b[0]+b[1]*b[1];return [(a[0]*b[0]+a[1]*b[1])/d,(a[1]*b[0]-a[0]*b[1])/d];};
+const cadd=(a,b)=>[a[0]+b[0],a[1]+b[1]];
+const csub=(a,b)=>[a[0]-b[0],a[1]-b[1]];
+const csc=(a,s)=>[a[0]*s,a[1]*s];
+const cexp=a=>{const e=Math.exp(a[0]);return [e*Math.cos(a[1]),e*Math.sin(a[1])];};
+
+/* ---------------- engine ---------------- */
+function engineFromDict(d){
+  const ev=d.ev||{};
+  return {
+    n_cyl:d.cylinders??6, bore:(d.bore_mm??87)*1e-3, stroke:(d.stroke_mm??91)*1e-3,
+    rod_ratio:d.rod_ratio??1.57, cr:d.cr??11.5,
+    firing_order:d.firing_order||[1,5,3,6,2,4], bank_a:d.bank_a||[1,2,3],
+    idle_rpm:d.idle_rpm??850, redline_rpm:d.redline_rpm??8000,
+    ev_lift:(ev.lift_mm??9.5)*1e-3, ev_diam:(ev.diam_mm??33)*1e-3, ev_port_d:(ev.port_mm??38)*1e-3,
+    evo_btdc:ev.evo_btdc??42, evc_atdc:ev.evc_atdc??18, cd:ev.cd??0.62, lift_power:ev.lift_power??0.9,
+    n_ev:ev.n_valves??2, dur_seat:ev.dur_seat??0, vanos_center:ev.vanos_center_btdc||[],
+    flank_v:ev.flank_v??0.22, flank_ramp_deg:ev.flank_ramp_deg??48.0,
+    T_evo_wot:d.T_evo_wot_K??1150, T_evo_part:d.T_evo_part_K??650, p_back_bar:d.p_back_bar??0.08,
+    T_intake:d.T_intake_K??298, fuel_ratio:d.fuel_ratio??1.06, idle_load_floor:d.idle_load_floor??0.22,
+    source_flow:d.source_flow??"clip", T_part_rpm_gain:d.T_part_rpm_gain??0.0,
+    ve_curve:d.ve_curve||[[1000,0.85],[4000,1.0],[8000,0.95]], ve_peak:d.ve_peak??1.0, dphi:d.dphi??0.25,
+    firing_dispersion_deg:d.firing_dispersion_deg??0, firing_dispersion_amp:d.firing_dispersion_amp??0
+  };
+}
+/* deterministic zero-mean unit-peak per-cylinder offset pattern (mirror of
+   exhaustsim.source.dispersion_offsets) */
+function dispersionOffsets(n,alpha){
+  const x=new Float64Array(n); let mean=0;
+  for(let k=0;k<n;k++){ const f=(k+1)*alpha; x[k]=(f-Math.floor(f))*2-1; mean+=x[k]; }
+  mean/=n; let m=0;
+  for(let k=0;k<n;k++){ x[k]-=mean; m=Math.max(m,Math.abs(x[k])); }
+  if(m>0){ for(let k=0;k<n;k++) x[k]/=m; }
+  return x;
+}
+/* Normalised exhaust-valve lift law (mirror of exhaustsim.source.cam_lift_fn):
+   flank_v>0 gives a finite-velocity cam (sin^2 take-up, constant-velocity
+   flank, harmonic nose / flat-top), flank_v<=0 the legacy sin(pi u)^p lobe. */
+function camLiftFn(e,dur){
+  const p=e.lift_power, vmm=e.flank_v??0.22;
+  if(!(vmm>0)) return u=>Math.pow(Math.sin(Math.PI*Math.min(Math.max(u,0),1)),p);
+  const v=vmm*1e-3, L=Math.max(e.ev_lift,1e-9), half=0.5*dur;
+  const r0=Math.min(Math.max(e.flank_ramp_deg??48.0,1e-6),0.6*half);
+  const c=1-2/Math.PI, vv=Math.max(v,L/half*1.0001);
+  const w=(half-L/vv)/c-r0, l_take=vv*r0*(2/Math.PI);
+  if(w<=0||w>=half-r0){
+    return u=>{ const t=Math.min(Math.max(Math.min(u,1-u)*dur,0),half);
+      const lf=(t<r0)?vv*r0*(2/Math.PI)*(1-Math.cos(0.5*Math.PI*t/r0)):l_take+vv*(t-r0);
+      return Math.min(Math.max(lf/L,0),1); };
+  }
+  const t_n=half-w, l_n=l_take+vv*(t_n-r0), k_nose=vv*2*w/Math.PI;
+  return u=>{ const t=Math.min(Math.max(Math.min(u,1-u)*dur,0),half); let lf;
+    if(t<r0) lf=vv*r0*(2/Math.PI)*(1-Math.cos(0.5*Math.PI*t/r0));
+    else if(t<=t_n) lf=l_take+vv*(t-r0);
+    else lf=l_n+k_nose*Math.sin(0.5*Math.PI*(t-t_n)/w);
+    return Math.min(Math.max(lf/L,0),1); };
+}
+function interp1(xs,ys,x){
+  if(x<=xs[0]) return ys[0];
+  if(x>=xs[xs.length-1]) return ys[ys.length-1];
+  for(let i=1;i<xs.length;i++) if(x<=xs[i]) return ys[i-1]+(ys[i]-ys[i-1])*(x-xs[i-1])/(xs[i]-xs[i-1]);
+  return ys[ys.length-1];
+}
+const veAt=(e,rpm)=>interp1(e.ve_curve.map(p=>p[0]),e.ve_curve.map(p=>p[1]),rpm);
+function cylVol(e,thetaDeg){
+  const ap=Math.PI*e.bore*e.bore/4, vd=ap*e.stroke, vc=vd/(e.cr-1);
+  const r=e.stroke/2, l=e.rod_ratio*e.stroke;
+  const th=((thetaDeg%360)+360)%360*Math.PI/180;
+  const s=r*Math.cos(th)+Math.sqrt(l*l-Math.pow(r*Math.sin(th),2));
+  return vc+ap*((r+l)-s);
+}
+function dvDtheta(e,thetaDeg){const eps=1e-3;return (cylVol(e,thetaDeg+eps)-cylVol(e,thetaDeg-eps))/(2*eps*Math.PI/180);}
+function orificeMdot(pUp,TUp,pDn,area,cd,gamma){
+  pUp=Math.max(pUp,1.0); const r=Math.min(Math.max(pDn/pUp,1e-6),1.0);
+  const rcrit=Math.pow(2/(gamma+1),gamma/(gamma-1));
+  const psiCh=Math.sqrt(gamma)*Math.pow(2/(gamma+1),(gamma+1)/(2*(gamma-1)));
+  const psiUn=Math.sqrt(2*gamma/(gamma-1)*(Math.pow(r,2/gamma)-Math.pow(r,(gamma+1)/gamma)));
+  return cd*area*pUp/Math.sqrt(R_AIR*TUp)*(r<=rcrit?psiCh:psiUn);
+}
+function exhaustPulse(e,rpm,load){
+  const gamma=GAMMA; rpm=Math.max(rpm,100); const omega=rpm*2*Math.PI/60;
+  const ve=veAt(e,rpm), ve_n=ve/Math.max(e.ve_peak,1e-6);
+  const p_port=P_ATM+e.p_back_bar*1e5*load;
+  const f_load=e.idle_load_floor+(1-e.idle_load_floor)*Math.pow(Math.min(Math.max(load,0),1),0.85);
+  const vd=Math.PI*e.bore*e.bore/4*e.stroke;
+  const m0=f_load*ve*density(P_ATM,e.T_intake)*vd*e.fuel_ratio;
+  // Part-load EGT floor rises with (ve_n * T_part_rpm_gain) towards WOT (high rpm
+  // keeps the gas hot at zero load); default gain 0 reproduces the old model.
+  const T_part=e.T_evo_part+e.T_part_rpm_gain*ve_n*(e.T_evo_wot-e.T_evo_part);
+  const T_evo=T_part+load*ve_n*(e.T_evo_wot-T_part), T_port=T_evo;
+  let phi_o, phi_c, dur;
+  if(e.vanos_center.length && e.dur_seat>0){
+    const rc=interp1(e.vanos_center.map(q=>q[0]),e.vanos_center.map(q=>q[1]),rpm);
+    const c0=e.vanos_center[0][1];
+    // Dual-VANOS: rpm schedule applies even on a trailing throttle (overrun).
+    const rpm_blend=0.85*Math.min(Math.max((rpm-1200)/3300,0),1);
+    const f_v=Math.min(Math.max(load*1.25,rpm_blend),1.0);
+    const cc=c0+(rc-c0)*f_v;
+    phi_o=360-cc-0.5*e.dur_seat; phi_c=360-cc+0.5*e.dur_seat; dur=e.dur_seat;
+  } else { phi_o=180-e.evo_btdc; phi_c=360+e.evc_atdc; dur=phi_c-phi_o; }
+  const n=Math.ceil(dur/e.dphi)+1, dphi=dur/(n-1), dth=dphi*Math.PI/180;
+  const phi=new Float64Array(n), m=new Float64Array(n), T=new Float64Array(n), mdot=new Float64Array(n);
+  const mdot_out=new Float64Array(n), mdot_in=new Float64Array(n);
+  for(let k=0;k<n;k++) phi[k]=phi_o+dphi*k;
+  m[0]=m0; T[0]=T_evo;
+  const port_area=Math.PI*e.ev_port_d*e.ev_port_d/4;
+  const liftFn=camLiftFn(e,dur);
+  const deriv=(ph,mk,Tk,out)=>{
+    const V=cylVol(e,ph), dVdth=dvDtheta(e,ph), p=mk*R_AIR*Tk/V;
+    const u=(ph-phi_o)/dur;
+    const lift=e.ev_lift*liftFn(u);
+    const area=Math.min(e.n_ev*Math.PI*e.ev_diam*lift,port_area)*e.cd;
+    let md_o=0,md_i=0;
+    if(p>p_port) md_o=orificeMdot(p,Tk,p_port,area,1.0,gamma);
+    else md_i=orificeMdot(p_port,T_port,p,area,1.0,gamma);
+    const dVdt=dVdth*omega;
+    const dUdt=-p*dVdt+md_i*CP*T_port-md_o*CP*Tk;
+    const dmdt=md_i-md_o;
+    out[0]=dmdt; out[1]=(dUdt-CV*Tk*dmdt)/(mk*CV); out[2]=md_o; out[3]=md_i;
+  };
+  const o1=[0,0,0,0],o2=[0,0,0,0];
+  for(let k=0;k<n-1;k++){
+    deriv(phi[k],m[k],T[k],o1);
+    const mm=Math.max(m[k]+0.5*dth/omega*o1[0],1e-9), Tm=Math.max(T[k]+0.5*dth/omega*o1[1],100.0);
+    deriv(phi[k]+0.5*dphi,mm,Tm,o2);
+    m[k+1]=m[k]+dth/omega*o2[0]; T[k+1]=T[k]+dth/omega*o2[1];
+    mdot[k]=mdot[k+1]=o2[2]-o2[3];
+    mdot_out[k]=mdot_out[k+1]=o2[2];
+    mdot_in[k]=mdot_in[k+1]=o2[3];
+  }
+  const dt=dphi*Math.PI/180/omega;
+  let mass=0; for(let k=0;k<n;k++) mass+=mdot[k]*dt;
+  const rho_port=density(p_port,T_port);
+  // Acoustic source flow: "clip" rectifies the net pulse, "out" keeps only the
+  // outward component, "net" keeps the bipolar net flow.
+  const mode=e.source_flow??"clip";
+  const m_ac=(mode==="net")?mdot:(mode==="out")?mdot_out:mdot.map(v=>Math.max(v,0));
+  const udot=new Float64Array(n); for(let k=0;k<n;k++) udot[k]=m_ac[k]/rho_port;
+  return {phi,mdot,mdot_out,mdot_in,udot,mass_cycle:mass,T_port,p_port,rho_port,ve};
+}
+function bankSource(e,rpm,load,nmax){
+  const pulse=exhaustPulse(e,rpm,load);
+  const dphi=e.dphi, N=Math.round(720/dphi);
+  const udot=new Float64Array(N);
+  for(let k=0;k<pulse.phi.length;k++){
+    const ang=((pulse.phi[k]%720)+720)%720;
+    udot[Math.round(ang/dphi)%N]+=pulse.udot[k];
+  }
+  const tdc=[]; const order=e.firing_order;
+  const dtdc=e.firing_dispersion_deg||0, damp=e.firing_dispersion_amp||0;
+  const pat_t=dtdc?dispersionOffsets(e.n_cyl,0.6180339887498949):null;
+  const pat_a=damp?dispersionOffsets(e.n_cyl,0.7548776662466927):null;
+  const amp=[];
+  for(const cyl of e.bank_a){
+    const pos=order.indexOf(cyl);
+    tdc.push(pos*720/e.n_cyl + (dtdc?dtdc*pat_t[pos]:0));
+    amp.push(damp?1+damp*pat_a[pos]:1);
+  }
+  // the other bank: own firing-order positions (mirror of source.bank_source).
+  // With dtdc=damp=0 it sits 120 deg crank from bank A, so SB=exp(-j n pi/3) SA.
+  const tdcB=[], ampB=[];
+  for(const cyl of order){
+    if(e.bank_a.indexOf(cyl)>=0) continue;
+    const pos=order.indexOf(cyl);
+    tdcB.push(pos*720/e.n_cyl + (dtdc?dtdc*pat_t[pos]:0));
+    ampB.push(damp?1+damp*pat_a[pos]:1);
+  }
+  const nM=Math.min(nmax,Math.floor(N/2)-1);
+  const Ur=new Float64Array(nM+1), Ui=new Float64Array(nM+1);
+  const twoPiN=2*Math.PI/N;
+  for(let n=1;n<=nM;n++){
+    const th=-twoPiN*n, cth=Math.cos(th), sth=Math.sin(th);
+    let wr=1, wi=0, sr=0, si=0;
+    for(let k=0;k<N;k++){
+      const x=udot[k];
+      if(x!==0){ sr+=x*wr; si+=x*wi; }
+      const nr=wr*cth-wi*sth; wi=wr*sth+wi*cth; wr=nr;
+    }
+    Ur[n]=2*sr/N; Ui[n]=2*si/N;
+  }
+  const mdot_bank=pulse.mass_cycle*e.bank_a.length*(rpm/120);
+  return {Ur,Ui,tdc,amp,tdcB,ampB,nM,mdot_bank,T_port:pulse.T_port,ve:pulse.ve,mass_cycle:pulse.mass_cycle};
+}
+
+/* ---------------- network ---------------- */
+const areaOf=d=>Math.PI*d*d/4;
+function resAc(mdot,da,db,expand){
+  const Sa=areaOf(da), Sb=areaOf(db), small=Math.min(Sa,Sb), big=Math.max(Sa,Sb), r=small/big;
+  const K=expand?Math.pow(1-r,2):0.5*(1-r);
+  return K*Math.max(mdot,0)/(small*small);
+}
+function buildNetwork(params,op,mode){
+  const ex=params.exhaust, sim=params.sim||{};
+  const names=[], index=new Map(), edges=[];
+  const node=n=>{ if(!index.has(n)){index.set(n,names.length);names.push(n);} return index.get(n); };
+  const add=e=>{ node(e.a); node(e.b); edges.push(e); };
+  const grounded=[];
+  const Tw=op.T_amb+(op.wall_frac||0)*(op.T_port-op.T_amb);
+  const T=x=>Tw+(op.T_port-Tw)*Math.exp(-Math.max(x,0)/Math.max(op.L_cool,0.1));
+  const mdot=Math.max(op.mdot_bank,0);
+  // global damping multiplier and a flow-independent junction-loss floor
+  const ls=sim.loss_scale??1.0;
+  const net_mdot=mdot+(sim.junction_mdot_floor??0.0);
+  const mk=(o)=>Object.assign({T_in:600,T_out:500,mdot:0,loss_a:0,loss_p:1.5,end_corr:0,nseg:4,label:"",R_ac:0},o);
+  let st;
+
+  const hd=ex.header, d_p=hd.primary_d*MM, L_p=hd.primary_L*MM, d_c=hd.collector_d*MM;
+  const n_prim=(params.engine&&params.engine.bank_a)?params.engine.bank_a.length:3;
+  node("col"); const srcNodes=[];
+  for(let i=0;i<n_prim;i++){
+    const sn="src"+i; srcNodes.push(node(sn));
+    add(mk({a:sn,b:"pc"+i,length:L_p,diam:d_p,T_in:T(0),T_out:T(L_p),mdot:mdot/n_prim,nseg:6,label:"primary"+i}));
+    const R=resAc(net_mdot,d_p,d_c,true);
+    if(R>1e-6) add(mk({a:"pc"+i,b:"col",length:0,diam:d_p,R_ac:R}));
+    else add(mk({a:"pc"+i,b:"col",length:1e-6,diam:d_p}));
+  }
+  const L_col=hd.collector_L*MM;
+  add(mk({a:"col",b:"cat_in",length:L_col,diam:d_c,T_in:T(L_p),T_out:T(L_p+L_col),mdot:mdot,nseg:4,label:"collector"}));
+  st={node:"cat_in",d:d_c,x:L_p+L_col};
+
+  const addChain=(label,L_mm,d_mm,loss_a=0,loss_p=1.5,nseg=4,junc=true)=>{
+    loss_a=loss_a*ls;
+    const d=d_mm*MM; let ec=0;
+    if(junc && Math.abs(d-st.d)>1e-4){
+      const S1=areaOf(st.d), S2=areaOf(d), small=Math.min(S1,S2);
+      const R=resAc(net_mdot,st.d,d,S2>S1);
+      if(R>1e-6){
+        const jn="j_"+label;
+        add(mk({a:st.node,b:jn,length:0,diam:Math.sqrt(4*small/Math.PI),R_ac:R}));
+        st.node=jn;
+      }
+      ec=0.6*Math.sqrt(small/Math.PI);
+    }
+    const nx="n_"+label, L=L_mm*MM, x0=st.x, x1=st.x+L;
+    if(L>1e-9){
+      add(mk({a:st.node,b:nx,length:L,diam:d,T_in:T(x0),T_out:T(x1),mdot:mdot,loss_a:loss_a,loss_p:loss_p,nseg:nseg,end_corr:ec,label:label}));
+      st.node=nx; st.d=d; st.x=x1;
+    } else {
+      node(nx); add(mk({a:st.node,b:nx,length:1e-6,diam:d,T_in:T(x0),T_out:T(x0),mdot:mdot,nseg:1,label:label})); st.node=nx;
+    }
+    return nx;
+  };
+
+  const cat=ex.cat||{};
+  if(cat.enabled!==false && (cat.L||0)>0) addChain("cat",cat.L,cat.body_d,cat.loss_a??1.0,cat.loss_p??0.5,3);
+  const s1=ex.section1||{};
+  if((s1.L||0)>0) addChain("s1",s1.L,s1.d,s1.loss_a??0.05,1.5,4);
+  const hp=ex.hpipe||{};
+  if(hp.enabled!==false && (hp.L||0)>0){
+    const d_h=hp.d*MM, L_h=hp.L*MM;
+    // L_h is the centre-to-centre spacing of the two bank pipes; the cross tube
+    // is the clear gap L_h - main_od.  Sharp T junction: side-branch end
+    // correction delta = D/3 (coefficient 2/3 of the branch radius), so
+    // L_stub = 0.5*(L_h - main_od) + (2/3)*(d_h/2).  See geometry.py.
+    const mainOd=(hp.main_od ?? (hp.d+3))*MM;
+    const L_stub=0.5*Math.max(L_h-mainOd,0)+(hp.end_corr_r ?? 2/3)*0.5*d_h;
+    node("h_center");
+    const hFlow=(hp.flow_frac??0)*mdot, hLoss=(hp.loss_a??1.5)*ls, hLP=hp.loss_p??1.2;
+    if(mode==="sym") add(mk({a:st.node,b:"h_center",length:L_stub,diam:d_h,T_in:T(st.x),T_out:T(st.x+L_stub),mdot:hFlow,loss_a:hLoss,loss_p:hLP,nseg:3,label:"h_stub"}));
+    else { add(mk({a:st.node,b:"h_center",length:L_stub,diam:d_h,T_in:T(st.x),T_out:T(st.x+L_stub),mdot:hFlow,loss_a:hLoss,loss_p:hLP,nseg:3,label:"h_pipe"})); grounded.push("h_center"); }
+  }
+  const mf=ex.mid_front||{};
+  if((mf.L||0)>0) addChain("mf",mf.L,mf.d,mf.loss_a??0.05,1.5,4);
+  const rs=ex.resonator||{};
+  if(rs.enabled!==false && (rs.L||0)>0) addChain("res",rs.L,rs.body_d,rs.loss_a??1.0,rs.loss_p??1.1,4);
+  const mr=ex.mid_rear||{};
+  if((mr.L||0)>0) addChain("mr",mr.L,mr.d,mr.loss_a??0.05,1.5,4);
+  const mu=ex.muffler||{};
+  if(mu.enabled!==false && (mu.L||0)>0){
+    const d_muf=(()=>{const w=mu.width*MM,h=mu.height*MM;return Math.sqrt(4*w*h/Math.PI)/Math.sqrt(2);})();
+    const stages=mu.stages||[{type:"chamber",frac:1}];
+    let fs=0; for(const s of stages) fs+=s.frac??1;
+    stages.forEach((stg,k)=>{
+      const Ls=(stg.frac??1)/(fs||1)*mu.L;
+      if((stg.type||"chamber")==="chamber"){
+        const n_in=st.node, x_in=st.x;
+        addChain("mu"+k,Ls,stg.d_eq??d_muf/MM,stg.loss_a??0.15,stg.loss_p??1.2,6);
+        // opt-in perforated core tube: a lossy direct path parallel to the chamber
+        if(stg.core){
+          const d_core=stg.core_d??mu.inlet_d??57;
+          add(mk({a:n_in,b:st.node,length:Ls*MM,diam:d_core*MM,T_in:T(x_in),T_out:T(st.x),
+                  mdot:mdot,loss_a:stg.core_loss_a??6.0,loss_p:stg.loss_p??1.2,nseg:4,label:"core"+k}));
+        }
+      }
+      else addChain("mu"+k,Ls,stg.d??mu.inlet_d??57,stg.loss_a??3.0,stg.loss_p??1.2,4);
+    });
+  }
+  const tp=ex.tailpipe||{}, mic=sim.mic||{};
+  const d_mic=mic.dist??1.0, y_mic=mic.offset??0, z_mic=mic.height??0.35;
+  const n_tips=tp.n_per_side??1, y_tips=tp.y_tip??0.35, z_tip=tp.z_tip??z_mic, pitch=tp.y_pitch??0.12;
+  const d_tip=(tp.tip_d??tp.d??60)*MM, L_tp=(tp.L??160)*MM;
+  const tails=[];
+  for(let i=0;i<n_tips;i++){
+    const tn="tail"+i, x0=st.x, x1=st.x+L_tp;
+    add(mk({a:st.node,b:tn,length:L_tp,diam:d_tip,T_in:T(x0),T_out:T(x1),mdot:mdot/Math.max(n_tips,1),nseg:3,label:"tail"+i}));
+    st.x=x1;
+    const yi=y_tips+(i-(n_tips-1)/2)*pitch;
+    const ra=Math.sqrt(d_mic*d_mic+Math.pow(yi-y_mic,2)+Math.pow(z_tip-z_mic,2));
+    const rb=Math.sqrt(d_mic*d_mic+Math.pow(-yi-y_mic,2)+Math.pow(z_tip-z_mic,2));
+    const nd=index.get(tn);
+    tails.push({node:nd,diam:d_tip,r:ra,side:1,rad:true,y:yi});
+    tails.push({node:nd,diam:d_tip,r:rb,side:-1,rad:false,y:yi});
+  }
+  return {names,index,edges,srcNodes,tails,grounded,meta:{x_total:st.x}};
+}
+
+/* 2x2 transfer matrix of one sub-segment */
+function segMatrix(Tk,d,mdot,f,L,loss_a,loss_p){
+  const S=Math.PI*d*d/4, c=cSound(Tk), rho=density(P_ATM,Tk), u=mdot/(rho*S), Z0=rho*c/S, w=2*Math.PI*f;
+  let alpha=alphaVT(f,Tk,d,P_ATM); if(loss_a) alpha+=packAlpha(f,loss_a,loss_p);
+  const a=cexp([-alpha*L,-w/(c+u)*L]);
+  const b=cexp([+alpha*L,+w/(c-u)*L]);
+  const ia=cdiv([1,0],a), ib=cdiv([1,0],b);
+  const A=csc(cadd(ia,ib),0.5);
+  const B=csc(csub(ia,ib),0.5*Z0);
+  return [A,B,csc(B,1/(Z0*Z0)),A];
+}
+function edgeTransfer(e,f){
+  const nseg=Math.max(1,e.nseg|0), Ltot=e.length+e.end_corr, Ls=Ltot/nseg;
+  let t=[ [1,0],[0,0],[0,0],[1,0] ];
+  for(let k=0;k<nseg;k++){
+    const frac=(k+0.5)/nseg, Tk=e.T_in+(e.T_out-e.T_in)*frac;
+    const m=segMatrix(Tk,e.diam,e.mdot,f,Ls,e.loss_a,e.loss_p);
+    const n00=cadd(cmul(t[0],m[0]),cmul(t[1],m[2]));
+    const n01=cadd(cmul(t[0],m[1]),cmul(t[1],m[3]));
+    const n10=cadd(cmul(t[2],m[0]),cmul(t[3],m[2]));
+    const n11=cadd(cmul(t[2],m[1]),cmul(t[3],m[3]));
+    t=[n00,n01,n10,n11];
+  }
+  return t;
+}
+function edgeAdmittance(e,f){
+  if(e.R_ac>0 && e.length<=1e-6){
+    const g=1/e.R_ac;
+    return {y00:[g,0],y01:[-g,0],y10:[-g,0],y11:[g,0]};
+  }
+  const T=edgeTransfer(e,f);
+  const t11=T[0],t12=T[1],t21=T[2],t22=T[3];
+  const one=cdiv([1,0],t12);
+  /* currents LEAVING the nodes: U_a towards +x, -U_b at node b, so row 1 is
+     negated relative to the raw transfer-matrix admittance. */
+  return {y00:cdiv(t22,t12),
+          y01:cdiv(csub(cmul(t21,t12),cmul(t22,t11)),t12),
+          y10:[-one[0],-one[1]],
+          y11:cdiv(t11,t12)};
+}
+/* complex linear solve: A (n*n re/im) X = B (n*nrhs re/im), in place */
+function solveComplex(Ar,Ai,n,nrhs,Br,Bi){
+  for(let k=0;k<n;k++){
+    let p=k, mv=Ar[k*n+k]*Ar[k*n+k]+Ai[k*n+k]*Ai[k*n+k];
+    for(let i=k+1;i<n;i++){ const v=Ar[i*n+k]*Ar[i*n+k]+Ai[i*n+k]*Ai[i*n+k]; if(v>mv){mv=v;p=i;} }
+    if(p!==k){
+      for(let j=0;j<n;j++){ let t=Ar[k*n+j];Ar[k*n+j]=Ar[p*n+j];Ar[p*n+j]=t; t=Ai[k*n+j];Ai[k*n+j]=Ai[p*n+j];Ai[p*n+j]=t; }
+      for(let r=0;r<nrhs;r++){ let t=Br[k*nrhs+r];Br[k*nrhs+r]=Br[p*nrhs+r];Br[p*nrhs+r]=t; t=Bi[k*nrhs+r];Bi[k*nrhs+r]=Bi[p*nrhs+r];Bi[p*nrhs+r]=t; }
+    }
+    const dr=Ar[k*n+k], di=Ai[k*n+k], d2=dr*dr+di*di;
+    for(let i=k+1;i<n;i++){
+      const ar=Ar[i*n+k], ai=Ai[i*n+k];
+      if(ar===0&&ai===0) continue;
+      const mr=(ar*dr+ai*di)/d2, mi=(ai*dr-ar*di)/d2;
+      for(let j=k;j<n;j++){
+        const kr=Ar[k*n+j], ki=Ai[k*n+j];
+        Ar[i*n+j]-=mr*kr-mi*ki; Ai[i*n+j]-=mr*ki+mi*kr;
+      }
+      for(let r=0;r<nrhs;r++){
+        const br=Br[k*nrhs+r], bi=Bi[k*nrhs+r];
+        Br[i*nrhs+r]-=mr*br-mi*bi; Bi[i*nrhs+r]-=mr*bi+mi*br;
+      }
+    }
+  }
+  for(let k=n-1;k>=0;k--){
+    const ar=Ar[k*n+k], ai=Ai[k*n+k], d2=ar*ar+ai*ai;
+    for(let r=0;r<nrhs;r++){
+      let sr=Br[k*nrhs+r], si=Bi[k*nrhs+r];
+      for(let j=k+1;j<n;j++){
+        const xr=Br[j*nrhs+r], xi=Bi[j*nrhs+r], mr=Ar[k*n+j], mi=Ai[k*n+j];
+        sr-=mr*xr-mi*xi; si-=mr*xi+mi*xr;
+      }
+      Br[k*nrhs+r]=(sr*ar+si*ai)/d2; Bi[k*nrhs+r]=(si*ar-sr*ai)/d2;
+    }
+  }
+}
+function computeG(net, freqs, phasorFn, T_amb, mode){
+  const nn=net.names.length, nf=freqs.length;
+  const Gr=new Float64Array(nf), Gi=new Float64Array(nf);
+  const c_amb=cSound(T_amb), rho_amb=density(P_ATM,T_amb);
+  const nS=net.srcNodes.length;
+  const Ar=new Float64Array(nn*nn), Ai=new Float64Array(nn*nn);
+  const Br=new Float64Array(nn*nS), Bi=new Float64Array(nn*nS);
+  const targ=[];
+  for(let fi=0;fi<nf;fi++){
+    const f=freqs[fi], w=2*Math.PI*f;
+    Ar.fill(0); Ai.fill(0);
+    for(const e of net.edges){
+      const Y=edgeAdmittance(e,f);
+      const ia=net.index.get(e.a), ib=net.index.get(e.b);
+      Ar[ia*nn+ia]+=Y.y00[0]; Ai[ia*nn+ia]+=Y.y00[1];
+      Ar[ia*nn+ib]+=Y.y01[0]; Ai[ia*nn+ib]+=Y.y01[1];
+      Ar[ib*nn+ia]+=Y.y10[0]; Ai[ib*nn+ia]+=Y.y10[1];
+      Ar[ib*nn+ib]+=Y.y11[0]; Ai[ib*nn+ib]+=Y.y11[1];
+    }
+    if(net.grounded.length){
+      let ds=0; for(let i=0;i<nn;i++) ds+=Math.abs(Ar[i*nn+i]);
+      ds=ds/nn+1e-12;
+      for(const g of net.grounded){ const gi=net.index.get(g); Ar[gi*nn+gi]+=1000*ds; }
+    }
+    const k_amb=w/c_amb;
+    targ.length=0;
+    for(const t of net.tails){
+      const S=Math.PI*t.diam*t.diam/4;
+      const rn=radiationNorm(f,t.diam,c_amb);
+      const Yrad=cdiv([S/(rho_amb*c_amb),0],[rn[0],rn[1]]);
+      if(t.rad){ const nd=t.node; Ar[nd*nn+nd]+=Yrad[0]; Ai[nd*nn+nd]+=Yrad[1]; }
+      let fac=cmul([0,w*rho_amb/(4*Math.PI)],Yrad);
+      fac=cmul(fac,cexp([0,-k_amb*t.r]));
+      fac=csc(fac,1/t.r);
+      targ.push({node:t.node,side:t.side,fac});
+    }
+    Br.fill(0); Bi.fill(0);
+    for(let s=0;s<nS;s++) Br[net.srcNodes[s]*nS+s]=1;
+    solveComplex(Ar,Ai,nn,nS,Br,Bi);
+    const ph=phasorFn(fi);
+    let sr=0, si=0;
+    for(const t of targ){
+      let hr=0, hi=0;
+      for(let s=0;s<nS;s++){
+        const pr=Br[t.node*nS+s], pi=Bi[t.node*nS+s];
+        hr+=pr*ph[s][0]-pi*ph[s][1]; hi+=pr*ph[s][1]+pi*ph[s][0];
+      }
+      const vr=hr*t.fac[0]-hi*t.fac[1], vi=hr*t.fac[1]+hi*t.fac[0];
+      const sg=(mode==="sym")?1:t.side;
+      sr+=sg*vr; si+=sg*vi;
+    }
+    Gr[fi]=sr; Gi[fi]=si;
+  }
+  return {Gr,Gi};
+}
+
+/* one operating point: complex harmonic amplitudes at mic [Pa peak] per frame */
+function frameTransferSingle(params,eng,rpm,load,nmax){
+  const src=bankSource(eng,rpm,load,nmax);
+  const fcyc=rpm/120, sim=params.sim||{};
+  const T_amb=sim.T_amb_K??T_AMB;
+  const L0=sim.L_cool_m??4.0, ref=sim.L_cool_mdot_ref??0.22, gg=sim.L_cool_flow_gain??0.9;
+  const ratio=Math.max(src.mdot_bank,0.01)/Math.max(ref,1e-6);
+  const L_cool=L0*Math.min(Math.max(1+gg*(ratio-1),0.25),2.5);
+  const wf=sim.T_wall_frac??0.0;
+  const Tw=T_amb+wf*(src.T_port-T_amb);
+  const op={rpm,load,mdot_bank:src.mdot_bank,T_port:src.T_port,T_amb,L_cool,wall_frac:wf,
+            T:x=>Tw+(src.T_port-Tw)*Math.exp(-Math.max(x,0)/Math.max(L_cool,0.1))};
+  const nM=src.nM;
+  const freqs=new Float64Array(nM); for(let i=0;i<nM;i++) freqs[i]=(i+1)*fcyc;
+  const phasorFn=(fi)=>{
+    const n=fi+1, arr=[];
+    for(let i=0;i<src.tdc.length;i++) arr.push([1,0]);
+    return arr;
+  };
+  const nS=src.tdc.length;
+  const Gs={},Ga={};
+  for(const mode of ["sym","anti"]){
+    const net=buildNetwork(params,op,mode);
+    const g=computeG(net,freqs,phasorFn,T_amb,mode);
+    if(mode==="sym") {Gs.r=g.Gr;Gs.i=g.Gi;} else {Ga.r=g.Gr;Ga.i=g.Gi;}
+  }
+  const outR=new Float64Array(nmax+1), outI=new Float64Array(nmax+1);
+  for(let n=1;n<=nmax;n++){
+    if(n>nM) break;
+    // two-bank phasor sums (mirror of sweep._frame_transfer_single): bank B is
+    // 120 deg crank from bank A only when the banks are perfect mirror images,
+    // so the residual (SA+SB)/2 can radiate the 1.5x family through the
+    // symmetric channel instead of being assumed away.
+    const tdcB=src.tdcB||src.tdc.map(t=>t+720/(2*src.tdc.length));
+    const ampB=src.ampB||src.amp;
+    let sar=0,sai=0,sbr=0,sbi=0;
+    for(let i=0;i<nS;i++){
+      const ang=-2*Math.PI*n*src.tdc[i]/720, a=src.amp?src.amp[i]:1;
+      sar+=a*Math.cos(ang); sai+=a*Math.sin(ang);
+    }
+    for(let i=0;i<tdcB.length;i++){
+      const ang=-2*Math.PI*n*tdcB[i]/720, a=ampB?ampB[i]:1;
+      sbr+=a*Math.cos(ang); sbi+=a*Math.sin(ang);
+    }
+    const wsr=0.5*(sar+sbr), wsi=0.5*(sai+sbi), war=0.5*(sar-sbr), wai=0.5*(sai-sbi);
+    // computeG sums over the nS collocated bank sources -> per-source response
+    const gsr=Gs.r[n-1]/nS, gsi=Gs.i[n-1]/nS, gar=Ga.r[n-1]/nS, gai=Ga.i[n-1]/nS;
+    const tr=wsr*gsr-wsi*gsi+war*gar-wai*gai;
+    const ti=wsr*gsi+wsi*gsr+war*gai+wai*gar;
+    const ur=src.Ur[n], ui=src.Ui[n];
+    outR[n]=ur*tr-ui*ti; outI[n]=ur*ti+ui*tr;
+  }
+  return {Ur:outR,Ui:outI,mdot_bank:src.mdot_bank,T_port:src.T_port};
+}
+/* frame transfer with optional cycle-to-cycle dispersion: power-average the
+   response over rpm*(1 +- sim.dispersion) and keep the base phase */
+function frameTransfer(params,eng,rpm,load,nmax,cache){
+  const key=rpm.toFixed(1)+"|"+load.toFixed(3);
+  const hit=cache.get(key);
+  if(hit && hit.length>=nmax+1) return {Ur:hit.Ur.slice(0,nmax+1),Ui:hit.Ui.slice(0,nmax+1),mdot_bank:hit.mdot_bank,T_port:hit.T_port};
+  const disp=params.sim&&params.sim.dispersion?params.sim.dispersion:0.0;
+  const A0=frameTransferSingle(params,eng,rpm,load,nmax);
+  let res=A0;
+  if(disp>0.0){
+    const acc=new Float64Array(nmax+1);
+    for(let n=1;n<=nmax;n++) acc[n]=(A0.Ur[n]*A0.Ur[n]+A0.Ui[n]*A0.Ui[n]);
+    let n_s=1;
+    for(const o of [-disp,+disp]){
+      const A=frameTransferSingle(params,eng,rpm*(1.0+o),load,nmax);
+      for(let n=1;n<=nmax;n++) acc[n]+=A.Ur[n]*A.Ur[n]+A.Ui[n]*A.Ui[n];
+      n_s++;
+    }
+    const outR=new Float64Array(nmax+1), outI=new Float64Array(nmax+1);
+    for(let n=1;n<=nmax;n++){
+      const mag=Math.sqrt(acc[n]/n_s), a0=Math.hypot(A0.Ur[n],A0.Ui[n]);
+      if(a0>0.0){ outR[n]=mag*A0.Ur[n]/a0; outI[n]=mag*A0.Ui[n]/a0; }
+      else { outR[n]=mag; outI[n]=0.0; }
+    }
+    res={Ur:outR,Ui:outI,mdot_bank:A0.mdot_bank,T_port:A0.T_port};
+  }
+  cache.set(key,res);
+  return res;
+}
+
+/* ---------------- schedule + synthesis ---------------- */
+function makeSchedule(segs,frameDt){
+  const t=[],rpm=[],load=[],gear=[]; let t0=0, gLast=1;
+  for(const seg of segs){
+    const dur=seg.dur??1, n=Math.max(1,Math.round(dur/frameDt));
+    const r=seg.rpm??1000, r0=Array.isArray(r)?r[0]:r, r1=Array.isArray(r)?r[1]:r;
+    const l=seg.load??1, l0=Array.isArray(l)?l[0]:l, l1=Array.isArray(l)?l[1]:l;
+    const gv=seg.gear??gLast; gLast=gv;
+    for(let i=0;i<n;i++){ const u=i/n; t.push(t0+u*dur); rpm.push(r0+(r1-r0)*u); load.push(l0+(l1-l0)*u); gear.push(gv); }
+    t0+=dur;
+  }
+  t.push(t0); rpm.push(rpm[rpm.length-1]); load.push(load[load.length-1]); gear.push(gear[gear.length-1]);
+  return {t:Float64Array.from(t),rpm:Float64Array.from(rpm),load:Float64Array.from(load),gear:Float64Array.from(gear)};
+}
+function aWeightDb(f){
+  const f2=f*f, num=Math.pow(12194,2)*f2*f2;
+  const den=(f2+20.6*20.6)*Math.sqrt((f2+107.7*107.7)*(f2+737.9*737.9))*(f2+12194*12194);
+  return 20*Math.log10(Math.max(num/den,1e-12))+2.0;
+}
+function renderFrames(params,segs,frameDt,fMax,onProgress){
+  const eng=engineFromDict(params.engine);
+  const sched=makeSchedule(segs,frameDt);
+  const nfr=sched.t.length, fcyc=new Float64Array(nfr);
+  let fmin=1e9;
+  for(let i=0;i<nfr;i++){ fcyc[i]=Math.max(sched.rpm[i],100)/120; if(fcyc[i]<fmin) fmin=fcyc[i]; }
+  const nGlobal=Math.ceil(fMax/fmin)+1;
+  const frameA=[], cache=new Map();
+  let mdot=new Float64Array(nfr), Tport=new Float64Array(nfr);
+  for(let i=0;i<nfr;i++){
+    const nmax=Math.min(nGlobal,Math.floor(fMax/fcyc[i]));
+    const r=frameTransfer(params,eng,sched.rpm[i],sched.load[i],nmax,cache);
+    frameA.push(r); mdot[i]=r.mdot_bank; Tport[i]=r.T_port;
+    if(onProgress && (i%4===0)) onProgress(i/nfr);
+  }
+  return {t:sched.t,rpm:sched.rpm,load:sched.load,gear:sched.gear,fcyc,frameA,mdot,Tport,nGlobal};
+}
+function synthesizeFD(fd,fs,fMax,pruneDb,onProgress){
+  const nSamp=Math.round(fd.t[fd.t.length-1]*fs)+1;
+  const out=new Float32Array(nSamp);
+  const fcyc=new Float32Array(nSamp), Phi=new Float64Array(nSamp);
+  // interpolate fcyc over samples
+  let j=0;
+  for(let i=0;i<nSamp;i++){
+    const tt=i/fs;
+    while(j<fd.t.length-2 && fd.t[j+1]<tt) j++;
+    const t0=fd.t[j], t1=fd.t[j+1], u=(tt-t0)/Math.max(t1-t0,1e-9);
+    fcyc[i]=fd.fcyc[j]+(fd.fcyc[j+1]-fd.fcyc[j])*Math.min(Math.max(u,0),1);
+  }
+  let acc=0; for(let i=0;i<nSamp;i++){ acc+=fcyc[i]; Phi[i]=2*Math.PI*acc/fs; }
+  // reference amplitude for pruning
+  let ref=0;
+  for(const fr of fd.frameA) for(let n=1;n<fr.Ur.length;n++){ const m=Math.hypot(fr.Ur[n],fr.Ui[n]); if(m>ref) ref=m; }
+  if(ref<=0) return out;
+  const thresh=ref*Math.pow(10,pruneDb/20);
+  const nMaxAll=fd.nGlobal;
+  const discarded=[];
+  for(let n=1;n<=nMaxAll;n++){
+    let mx=0;
+    for(let i=0;i<fd.frameA.length;i++){ const fr=fd.frameA[i]; if(n<fr.Ur.length){ const m=Math.hypot(fr.Ur[n],fr.Ui[n]); if(m>mx) mx=m; } }
+    if(mx<=thresh) continue;
+    let fMaxN=0; for(let i=0;i<fd.frameA.length;i++){ if(n<fd.frameA[i].Ur.length) fMaxN=i; }
+    // build interpolated envelopes at samples
+    const re=new Float32Array(nSamp), im=new Float32Array(nSamp);
+    let jj=0;
+    for(let i=0;i<nSamp;i++){
+      const tt=i/fs;
+      while(jj<fd.t.length-2 && fd.t[jj+1]<tt) jj++;
+      const t0=fd.t[jj], t1=fd.t[jj+1], u=Math.min(Math.max((tt-t0)/Math.max(t1-t0,1e-9),0),1);
+      const a0=fd.frameA[jj], a1=fd.frameA[jj+1];
+      const r0=n<a0.Ur.length?a0.Ur[n]:0, r1=n<a1.Ur.length?a1.Ur[n]:0;
+      const i0=n<a0.Ui.length?a0.Ui[n]:0, i1=n<a1.Ui.length?a1.Ui[n]:0;
+      let envR=r0+(r1-r0)*u, envI=i0+(i1-i0)*u;
+      if(n*fcyc[i]>fMax) { envR=0; envI=0; }
+      re[i]=envR; im[i]=envI;
+    }
+    for(let i=0;i<nSamp;i++){
+      const er=re[i], ei=im[i];
+      if(er===0&&ei===0) continue;
+      const ph=n*Phi[i];
+      out[i]+=er*Math.cos(ph)-ei*Math.sin(ph);
+    }
+    if(onProgress) onProgress(n/nMaxAll);
+  }
+  return out;
+}
+/* levels from frames (no audio needed) */
+function frameLevels(fd){
+  const out=[];
+  for(let i=0;i<fd.t.length;i++){
+    const fr=fd.frameA[i]; let pw=0, pwa=0;
+    for(let n=1;n<fr.Ur.length;n++){
+      const a2=(fr.Ur[n]*fr.Ur[n]+fr.Ui[n]*fr.Ui[n])/2;
+      pw+=a2; pwa+=a2*Math.pow(10,aWeightDb(n*fd.fcyc[i])/10);
+    }
+    out.push({t:fd.t[i],rpm:fd.rpm[i],load:fd.load[i],
+      spl:10*Math.log10(Math.max(pw,1e-30)/P_REF/P_REF),
+      dba:10*Math.log10(Math.max(pwa,1e-30)/P_REF/P_REF)});
+  }
+  return out;
+}
+function orderList(fd,iFrame,top=12){
+  const fr=fd.frameA[iFrame], fc=fd.fcyc[iFrame], rows=[];
+  for(let n=1;n<fr.Ur.length;n++){
+    const mag=Math.hypot(fr.Ur[n],fr.Ui[n]);
+    rows.push({n,f:n*fc,db:20*Math.log10(Math.max(mag,1e-15)/P_REF)});
+  }
+  rows.sort((a,b)=>b.db-a.db);
+  return {rows:rows.slice(0,top), all:rows};
+}
+function encodeWav(samples,fs,scale){
+  const n=samples.length, buf=new ArrayBuffer(44+n*2), dv=new DataView(buf);
+  const wr=(o,s)=>{for(let i=0;i<s.length;i++) dv.setUint8(o+i,s.charCodeAt(i));};
+  wr(0,"RIFF"); dv.setUint32(4,36+n*2,true); wr(8,"WAVEfmt "); dv.setUint32(16,16,true);
+  dv.setUint16(20,1,true); dv.setUint16(22,1,true); dv.setUint32(24,fs,true);
+  dv.setUint32(28,fs*2,true); dv.setUint16(32,2,true); dv.setUint16(34,16,true);
+  wr(36,"data"); dv.setUint32(40,n*2,true);
+  let peak=0; for(let i=0;i<n;i++){ const v=Math.abs(samples[i]*scale); if(v>peak) peak=v; }
+  const g=peak>0.999?0.999/peak:1;
+  for(let i=0;i<n;i++){ let v=samples[i]*scale*g; v=Math.max(-1,Math.min(1,v)); dv.setInt16(44+i*2,v*32767,true); }
+  return new Blob([buf],{type:"audio/wav"});
+}
+
+/* expose for tests */
+if(typeof window!=="undefined") window.Exh={engineFromDict,exhaustPulse,bankSource,buildNetwork,computeG,frameTransfer,frameTransferSingle,
+  makeSchedule,renderFrames,synthesizeFD,frameLevels,orderList,encodeWav,aWeightDb,frameLevels};
+
+/* CORE-END */
+/* =====================================================================
+   UI
+   ===================================================================== */
+let P=JSON.parse(JSON.stringify(PRESET0));
+const $=id=>document.getElementById(id);
+const getP=(path)=>{try{return path.split(".").reduce((o,k)=>(o==null?undefined:o[k]),P);}catch(e){return undefined;}};
+const setP=(path,v)=>{const ks=path.split("."); const last=ks.pop(); let o=P; for(const k of ks){ if(o[k]==null||typeof o[k]!=="object") o[k]={}; o=o[k]; } o[last]=v;};
+
+const FIELDS=[
+ {g:"Engine",f:[
+  ["engine.bore_mm","Bore (mm)",1,0],["engine.stroke_mm","Stroke (mm)",1,0],
+  ["engine.rod_ratio","Rod / stroke",0.01,2],["engine.cr","Compression ratio",0.1,1],
+  ["engine.redline_rpm","Redline (rpm)",50,0],["engine.idle_rpm","Idle (rpm)",10,0],
+  ["engine.ev.lift_mm","Exhaust lift (mm)",0.1,1],["engine.ev.diam_mm","Exhaust valve (mm)",0.1,1],
+  ["engine.ev.port_mm","Port dia (mm)",0.5,1],["engine.ev.n_valves","Valves / cyl",1,0],
+  ["engine.ev.dur_seat","Cam duration @seat (deg)",1,0],["engine.ev.lift_power","Lift exponent",0.05,2],
+  ["engine.ev.cd","Discharge coeff",0.01,2],["engine.ve_peak","VE peak",0.01,2],
+  ["engine.ev.flank_v","Lift flank velocity (mm/deg)",0.01,3],
+  ["engine.ev.flank_ramp_deg","Lift take-up ramp (deg)",1,1],
+  ["engine.firing_dispersion_deg","Firing dispersion ± (deg)",1,1],
+  ["engine.firing_dispersion_amp","Amplitude dispersion ± (rel)",0.01,2],
+  ["engine.T_evo_wot_K","EGT at EVO, WOT (K)",5,0],["engine.T_evo_part_K","EGT part load (K)",5,0],
+  ["engine.p_back_bar","Backpressure (bar)",0.005,3]
+ ]},
+ {g:"Exhaust geometry",f:[
+  ["exhaust.header.primary_d","Primary ID (mm)",0.5,1],["exhaust.header.primary_L","Primary length (mm)",1,0],
+  ["exhaust.header.collector_d","Collector ID (mm)",0.5,1],["exhaust.header.collector_L","Collector length (mm)",1,0],
+  ["exhaust.cat.L","Cat length (mm)",1,0],["exhaust.cat.body_d","Cat body ID (mm)",1,0],["exhaust.cat.loss_a","Cat loss (Np/m @1k)",0.1,2],
+  ["exhaust.section1.L","Section 1 length (mm)",1,0],["exhaust.section1.d","Section 1 ID (mm)",0.5,1],
+  ["exhaust.hpipe.L","H-pipe c/c spacing (mm)",1,0],["exhaust.hpipe.d","H-pipe ID (mm)",0.5,1],
+  ["exhaust.hpipe.main_od","Main pipe OD (mm)",0.5,1],
+  ["exhaust.mid_front.L","Mid front length (mm)",1,0],["exhaust.mid_front.d","Mid front ID (mm)",0.5,1],
+  ["exhaust.resonator.L","Resonator length (mm)",1,0],["exhaust.resonator.body_d","Resonator ID (mm)",1,0],
+  ["exhaust.resonator.loss_a","Resonator loss",0.1,2],
+  ["exhaust.mid_rear.L","Mid rear length (mm)",1,0],["exhaust.mid_rear.d","Mid rear ID (mm)",0.5,1],
+  ["exhaust.muffler.L","Muffler length (mm)",5,0],["exhaust.muffler.width","Muffler width (mm)",5,0],
+  ["exhaust.muffler.height","Muffler height (mm)",5,0],
+  ["exhaust.muffler.stages.0.loss_a","Muffler chamber loss",0.05,2],
+  ["exhaust.muffler.stages.1.loss_a","Muffler absorber loss",0.1,2],
+  ["exhaust.muffler.stages.1.frac","Muffler absorber share",0.01,2],
+  ["exhaust.tailpipe.L","Tailpipe length (mm)",1,0],["exhaust.tailpipe.d","Tailpipe ID (mm)",0.5,1],
+  ["exhaust.tailpipe.n_per_side","Tips per side",1,0],
+  ["sim.mic.dist","Mic distance (m)",0.05,2],["sim.mic.offset","Mic lateral offset (m)",0.05,2],
+  ["sim.mic.height","Mic height (m)",0.05,2]
+ ]}
+];
+
+function buildControls(){
+  const c=$("controls"); c.innerHTML="";
+  // schedule first
+  const fs=document.createElement("fieldset");
+  fs.innerHTML=`<legend>Sweep</legend>
+   <label class="row"><span>Mode</span><select id="schMode">
+     <option value="idle">Idle</option><option value="dyno" selected>Dyno pull</option>
+     <option value="gears">Gear pulls</option></select></label>
+   <label class="row"><span>RPM from</span><input type="number" id="rpmLo" value="1500" step="100"></label>
+   <label class="row"><span>RPM to</span><input type="number" id="rpmHi" value="8000" step="100"></label>
+   <label class="row"><span>Seconds / segment</span><input type="number" id="segDur" value="3.0" step="0.5"></label>
+   <label class="row"><span>Load 0..1</span><input type="number" id="segLoad" value="1.0" step="0.05"></label>
+   <label class="row"><span>Gear (dyno)</span><input type="number" id="segGear" value="3" step="1"></label>
+   <div id="gearChips" style="margin:4px 0"></div>
+   <label class="row"><span>Frame step (s)</span><input type="number" id="frameDt" value="0.05" step="0.01" min="0.01"></label>
+   <label class="row"><span>Max harmonic (Hz)</span><input type="number" id="fMax" value="5000" step="500"></label>
+   <label class="row"><span>Sample rate</span><select id="fsSel"><option value="24000">24 kHz</option><option value="48000" selected>48 kHz</option></select></label>`;
+  c.appendChild(fs);
+  const ratios=(P.gearbox&&P.gearbox.ratios)||[4.23,2.53,1.67,1.23,1,0.83];
+  const gc=fs.querySelector("#gearChips");
+  ratios.forEach((r,i)=>{
+    const ch=document.createElement("span"); ch.className="chip"+(i===2?" on":"");
+    ch.textContent=(i+1); ch.dataset.g=i+1;
+    ch.onclick=()=>ch.classList.toggle("on");
+    gc.appendChild(ch);
+  });
+  for(const grp of FIELDS){
+    const f=document.createElement("fieldset");
+    f.innerHTML=`<legend>${grp.g}</legend>`;
+    for(const [path,label,step,dec] of grp.f){
+      const lab=document.createElement("label"); lab.className="row";
+      const sp=document.createElement("span"); sp.textContent=label;
+      const inp=document.createElement("input"); inp.type="number"; inp.step=step;
+      const cur=getP(path);
+      inp.value=Number.isFinite(+cur)?(+cur).toFixed(dec):"";
+      inp.dataset.path=path; inp.dataset.dec=dec;
+      lab.appendChild(sp); lab.appendChild(inp); f.appendChild(lab);
+    }
+    c.appendChild(f);
+  }
+  // preset JSON box: paste (or pick a file) any preset, works over file://
+  const pf=document.createElement("fieldset");
+  pf.innerHTML=`<legend>Preset JSON</legend>
+    <textarea id="presetBox" spellcheck="false" style="width:100%;height:120px;background:#0b0e12;color:#cfd6e0;border:1px solid var(--line);border-radius:5px;padding:5px;font:11px ui-monospace,SFMono-Regular,Menlo,monospace;resize:vertical"></textarea>
+    <div class="row2" style="margin-top:6px">
+      <button class="sec" id="applyPreset" style="padding:4px 9px;font-size:12px">Apply JSON</button>
+      <button class="sec" id="resetPreset" style="padding:4px 9px;font-size:12px">Stock</button>
+      <input type="file" id="presetFile" accept=".json,application/json" style="font-size:11px;color:var(--dim);max-width:150px">
+      <span class="k" id="presetMsg"></span>
+    </div>`;
+  c.appendChild(pf);
+  const box=pf.querySelector("#presetBox");
+  box.value=JSON.stringify(P,null,1);
+  pf.querySelector("#applyPreset").onclick=()=>{
+    try{
+      const q=JSON.parse(box.value);
+      if(!q||!q.engine||!q.exhaust) throw new Error("needs engine + exhaust");
+      P=q; buildControls();
+    }catch(e){ pf.querySelector("#presetMsg").textContent="bad JSON: "+e.message; }
+  };
+  pf.querySelector("#resetPreset").onclick=()=>{ P=JSON.parse(JSON.stringify(PRESET0)); buildControls(); };
+  pf.querySelector("#presetFile").onchange=(ev)=>{
+    const file=ev.target.files&&ev.target.files[0]; if(!file) return;
+    const rd=new FileReader();
+    rd.onload=()=>{ box.value=String(rd.result); pf.querySelector("#applyPreset").click(); };
+    rd.readAsText(file);
+  };
+  $("presetName").textContent=(P.name||"preset")+" — params editable, click Run sweep";
+}
+function readControls(){
+  document.querySelectorAll("input[data-path]").forEach(inp=>{
+    const v=parseFloat(inp.value);
+    if(isFinite(v)) setP(inp.dataset.path, v);
+  });
+  return {
+    mode:$("schMode").value, rpmLo:parseFloat($("rpmLo").value), rpmHi:parseFloat($("rpmHi").value),
+    dur:parseFloat($("segDur").value), load:parseFloat($("segLoad").value), gear:parseInt($("segGear").value),
+    gears:[...document.querySelectorAll("#gearChips .chip.on")].map(e=>parseInt(e.dataset.g)),
+    frameDt:parseFloat($("frameDt").value), fMax:parseFloat($("fMax").value), fs:parseInt($("fsSel").value)
+  };
+}
+function buildScheduleFromUI(u){
+  const ratios=(P.gearbox&&P.gearbox.ratios)||[4.23,2.53,1.67,1.23,1,0.83];
+  if(u.mode==="idle") return [{dur:Math.max(u.dur,2),rpm:P.engine.idle_rpm,load:0,gear:1}];
+  if(u.mode==="dyno") return [{dur:u.dur,rpm:[u.rpmLo,u.rpmHi],load:u.load,gear:u.gear}];
+  // gears
+  let gears=u.gears.length?u.gears:[2,3];
+  const segs=[{dur:0.5,rpm:u.rpmLo,load:0,gear:gears[0]}];
+  let rpm=u.rpmLo;
+  for(let k=0;k<gears.length;k++){
+    segs.push({dur:u.dur,rpm:[rpm,u.rpmHi],load:u.load,gear:gears[k]});
+    if(k+1<gears.length){
+      const nxt=u.rpmHi*ratios[gears[k+1]-1]/ratios[gears[k]-1];
+      segs.push({dur:0.3,rpm:[u.rpmHi,nxt],load:0,gear:gears[k+1]});
+      rpm=nxt;
+    }
+  }
+  return segs;
+}
+
+/* BB-START: broadband flow-noise estimate for the readout.  Mirrors
+   exhaustsim/noise.py (flow_state) plus exhaustsim/audio.py's power sum and
+   1/3-octave A-weighting.  Lives in the UI only: the tonal core above is
+   untouched.  tests/test_js_parity.py slices this block out to cross-check the
+   total levels against Python. */
+const NOISE_BANDS=[25,31.5,40,50,63,80,100,125,160,200,250,315,400,500,630,800,
+  1000,1250,1600,2000,2500,3150,4000,5000,6300,8000,10000,12500,16000,20000];
+
+/* power (incoherent) sum of two dB levels; -Infinity (a silent part) is neutral */
+function combineSpl(aDb,bDb){
+  const m=Math.max(aDb,bDb);
+  if(m===-Infinity) return -Infinity;
+  return m+10*Math.log10(Math.pow(10,(aDb-m)/10)+Math.pow(10,(bDb-m)/10));
+}
+
+/* noise power shape: amplitude q/(1+q^2)^0.75 with q=f/f_pk, zero below 25 Hz;
+   f_pk clamped to [40,6000] Hz like noise.flow_noise's shaping filter */
+function noiseShapePower(f,fPk){
+  const fp=Math.min(Math.max(fPk,40),6000);
+  const q=f/Math.max(fp,1.0), s=q/Math.pow(1+q*q,0.75);
+  return f<25?0:s*s;
+}
+
+/* A-weighting offset [dB] of the broadband spectrum (dB SPL -> dBA): noise
+   power split over 1/3-octave bands, weighted by A-weighting at band centre.
+   Same as audio.noise_aweight_offset(); depends only on f_pk. */
+function noiseAWeightOffset(fPk){
+  const k=Math.pow(2,1/6); let acc=0, accA=0;
+  for(const fc of NOISE_BANDS){
+    const lo=fc/k, hi=fc*k; let w=0;
+    for(let j=0;j<5;j++) w+=noiseShapePower(lo*Math.pow(hi/lo,j/4),fPk);
+    w/=5;
+    if(w<=0) continue;
+    const p2=w*(hi-lo); acc+=p2; accA+=p2*Math.pow(10,aWeightDb(fc)/10);
+  }
+  return acc>0?10*Math.log10(accA/acc):0;
+}
+function noiseDba(noiseSplDb,fPk){ return noiseSplDb+noiseAWeightOffset(fPk); }
+
+function broadbandLevels(P,fd){
+  const ex=P.exhaust||{}, sim=P.sim||{}, tp=ex.tailpipe||{};
+  const d_tip=(tp.d??60)*1e-3, n_tips=(tp.n_per_side??1)*2;
+  const A_tot=n_tips*Math.PI*d_tip*d_tip/4;
+  let x=0; const hd=ex.header||{};
+  x+=((hd.primary_L??0)+(hd.collector_L??0))*1e-3;
+  for(const k of ["cat","section1","mid_front","resonator","mid_rear"]){
+    const c=ex[k]||{};
+    if((c.L??0)>0 && ((k==="cat"||k==="resonator")?c.enabled!==false:true)) x+=(c.L)*1e-3;
+  }
+  const mu=ex.muffler||{};
+  if(mu.enabled!==false) x+=(mu.L??0)*1e-3;
+  x+=(tp.L??0)*1e-3;
+  const T_amb=sim.T_amb_K??T_AMB;
+  const L0=sim.L_cool_m??4.0, ref=sim.L_cool_mdot_ref??0.22, gain=sim.L_cool_flow_gain??0.9;
+  const K=(sim.noise_k??0.0045)*Math.pow(10,(sim.noise_gain_db??0)/10);
+  const r_mic=Math.max((sim.mic||{}).dist??1.0,0.3);
+  const rho_amb=P_ATM/(R_AIR*T_amb), c_amb=Math.sqrt(GAMMA*R_AIR*T_amb);
+  const out=[];
+  for(let i=0;i<fd.t.length;i++){
+    const ratio=Math.max(fd.mdot[i],0.01)/Math.max(ref,1e-6);
+    const L_cool=L0*Math.min(Math.max(1+gain*(ratio-1),0.25),2.5);
+    const Tw_n=T_amb+(sim.T_wall_frac??0.0)*(fd.Tport[i]-T_amb);
+    const T_tip=Tw_n+(fd.Tport[i]-Tw_n)*Math.exp(-x/Math.max(L_cool,0.1));
+    const rho=P_ATM/(R_AIR*T_tip), c=Math.sqrt(GAMMA*R_AIR*T_tip);
+    const U_pk=2.5*(2*fd.mdot[i]/(rho*A_tot));
+    const W=K*rho*Math.pow(U_pk,8)*d_tip*d_tip/Math.pow(c,5);
+    const p_rms=Math.sqrt(Math.max(rho_amb*c_amb*W/(2*Math.PI*r_mic*r_mic),0));
+    const spl=20*Math.log10(Math.max(p_rms,1e-12)/P_REF);
+    const fpk=0.2*U_pk/d_tip;                 // Strouhal peak, noise.STROUHAL
+    out.push({spl:spl, dba:noiseDba(spl,fpk), fpk:fpk});
+  }
+  return out;
+}
+/* BB-END */
+
+/* drawing */
+function drawSpectrum(rows,fc,fMax){
+  const cv=$("spec"), dpr=window.devicePixelRatio||1;
+  const W=cv.clientWidth, H=cv.height/dpr||300;
+  cv.width=W*dpr; cv.height=H*dpr; cv.style.height=H+"px";
+  const ctx=cv.getContext("2d"); ctx.scale(dpr,dpr);
+  ctx.clearRect(0,0,W,H);
+  const padL=44,padR=10,padT=10,padB=26;
+  const x0=padL,x1=W-padR,y0=H-padB,y1=padT;
+  const fLo=20, fHi=Math.max(fMax,fc*12);
+  const fx=f=>x0+(Math.log10(f)-Math.log10(fLo))/(Math.log10(fHi)-Math.log10(fLo))*(x1-x0);
+  let maxDb=-200; for(const r of rows) if(r.db>maxDb) maxDb=r.db;
+  const top=Math.ceil(maxDb/10)*10, bot=top-80;
+  const fy=db=>y0+(db-bot)/(top-bot)*(y1-y0);
+  ctx.strokeStyle="#1e2632"; ctx.fillStyle="#6d7b8d"; ctx.font="10px ui-monospace,monospace";
+  for(let db=bot;db<=top;db+=10){
+    ctx.beginPath(); ctx.moveTo(x0,fy(db)); ctx.lineTo(x1,fy(db)); ctx.stroke();
+    ctx.fillText(db+" dB",4,fy(db)+3);
+  }
+  for(const f of [31.5,63,125,250,500,1000,2000,4000,8000]){
+    if(f>fHi) continue; const x=fx(f);
+    ctx.beginPath(); ctx.moveTo(x,y0); ctx.lineTo(x,y1); ctx.strokeStyle="#141b24"; ctx.stroke();
+    ctx.fillStyle="#6d7b8d"; ctx.fillText(f<1000?f:f/1000+"k",x-8,y0+14);
+  }
+  const grad=ctx.createLinearGradient(0,y1,0,y0); grad.addColorStop(0,"#f0a13a"); grad.addColorStop(1,"#ff6a3d");
+  ctx.fillStyle=grad;
+  const bw=Math.max(1.5,Math.min(4,0.6*(x1-x0)/Math.max(rows.length,1)));
+  for(const r of rows){
+    if(r.f<fLo||r.f>fHi||r.db<bot) continue;
+    const x=fx(r.f); ctx.fillRect(x-bw/2,fy(r.db),bw,y0-fy(r.db));
+  }
+  ctx.fillStyle="#93a0b0"; ctx.fillText("order lines, f = n × rpm/120 Hz (rpm "+Math.round(fc*120)+")",x0,y1-2);
+}
+function drawTrace(levels,rpm){
+  const cv=$("trace"), dpr=window.devicePixelRatio||1;
+  const W=cv.clientWidth, H=cv.height/dpr||190;
+  cv.width=W*dpr; cv.height=H*dpr; cv.style.height=H+"px";
+  const ctx=cv.getContext("2d"); ctx.scale(dpr,dpr); ctx.clearRect(0,0,W,H);
+  const padL=42,padR=12,padT=10,padB=22;
+  const x0=padL,x1=W-padR,y0=H-padB,y1=padT;
+  const tMax=levels[levels.length-1].t||1;
+  let maxDb=-200,minDb=200; for(const l of levels){ maxDb=Math.max(maxDb,l.spl,l.tot); minDb=Math.min(minDb,l.spl); }
+  const top=Math.ceil(maxDb/10)*10, bot=Math.floor((minDb-5)/10)*10;
+  const fx=t=>x0+t/tMax*(x1-x0), fy=db=>y0+(db-bot)/(top-bot)*(y1-y0);
+  ctx.strokeStyle="#1e2632"; ctx.fillStyle="#6d7b8d"; ctx.font="10px ui-monospace,monospace";
+  for(let db=bot;db<=top;db+=10){ ctx.beginPath(); ctx.moveTo(x0,fy(db)); ctx.lineTo(x1,fy(db)); ctx.stroke(); ctx.fillText(db,6,fy(db)+3); }
+  const line=(key,color)=>{ ctx.beginPath(); levels.forEach((l,i)=>{ const x=fx(l.t),y=fy(l[key]); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.strokeStyle=color; ctx.lineWidth=1.5; ctx.stroke(); };
+  line("spl","#4aa3ff"); line("dba","#f0a13a"); line("bb","#b06cff"); line("tot","#5fe08a");
+  // rpm axis
+  let rmax=0; for(const r of rpm) if(r>rmax) rmax=r;
+  ctx.beginPath(); levels.forEach((l,i)=>{ const x=fx(l.t), y=y0-(l.rpm/(rmax*1.1))*(y0-y1); i?ctx.lineTo(x,y):ctx.moveTo(x,y); });
+  ctx.strokeStyle="#3c5a3c"; ctx.setLineDash([3,3]); ctx.lineWidth=1; ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle="#4aa3ff"; ctx.fillText("SPL",x0,12);
+  ctx.fillStyle="#f0a13a"; ctx.fillText("dBA",x0+26,12);
+  ctx.fillStyle="#b06cff"; ctx.fillText("bb(est)",x0+56,12);
+  ctx.fillStyle="#5fe08a"; ctx.fillText("total",x0+104,12);
+  ctx.fillStyle="#5f8a5f"; ctx.fillText("rpm max "+Math.round(rmax),x0+140,12);
+}
+function renderOrders(res){
+  const el=$("orders");
+  let h="<table>";
+  res.rows.forEach((r,i)=>{
+    h+=`<tr><td>${String(i+1).padStart(2)}</td><td>order ${String(r.n).padStart(3)}</td><td>${r.f.toFixed(0).padStart(6)} Hz</td><td>${r.db.toFixed(1).padStart(6)} dB</td></tr>`;
+  });
+  el.innerHTML=h+"</table>";
+}
+
+/* app state */
+let lastSamples=null, lastFs=48000, audioCtx=null, srcNode=null, lastFd=null;
+async function run(){
+  const errEl=$("err"); errEl.textContent="";
+  $("runBtn").disabled=true;
+  try{
+    const u=readControls();
+    const segs=buildScheduleFromUI(u);
+    const t0=performance.now();
+    $("statusLine").textContent="solving…";
+    const prog=$("progress");
+    const fd=await new Promise((resolve,reject)=>{
+      setTimeout(()=>{
+        try{
+          resolve(window.Exh.renderFrames(P,segs,u.frameDt,u.fMax,p=>{prog.style.width=(p*70).toFixed(0)+"%";}));
+        }catch(e){reject(e);}
+      },10);
+    });
+    lastFd=fd;
+    const levels=window.Exh.frameLevels(fd);
+    const bb=broadbandLevels(P,fd);
+    for(let i=0;i<levels.length;i++){
+      levels[i].bb=bb[i].spl; levels[i].bbdba=bb[i].dba;
+      levels[i].tot=combineSpl(levels[i].spl,levels[i].bb);
+      levels[i].totdba=combineSpl(levels[i].dba,levels[i].bbdba);
+    }
+    // headline = loudest frame by total (tonal + broadband) dBA
+    let iPeak=0; for(let i=0;i<levels.length;i++) if(levels[i].totdba>levels[iPeak].totdba) iPeak=i;
+    const ol=window.Exh.orderList(fd,iPeak,12);
+    drawSpectrum(ol.all,fd.fcyc[iPeak],u.fMax);
+    drawTrace(levels,fd.rpm);
+    renderOrders(ol);
+    const lp=levels[iPeak];
+    $("splBig").textContent=lp.totdba.toFixed(1)+" dBA";
+    $("splSub").textContent="total (tonal + broadband, est) @ mic, "+lp.rpm.toFixed(0)+" rpm, load "+lp.load.toFixed(2)
+      +" · tonal "+lp.dba.toFixed(1)+" dBA / "+lp.spl.toFixed(1)+" dB SPL"
+      +" · broadband "+lp.bbdba.toFixed(1)+" dBA / "+lp.bb.toFixed(1)+" dB SPL"
+      +" · total "+lp.tot.toFixed(1)+" dB SPL";
+    $("rpmBig").textContent=Math.round(levels[iPeak].rpm)+" rpm";
+    $("rpmSub").textContent="peak frame "+(iPeak+1)+" / "+levels.length+"  frames, "+(u.frameDt*1000)+" ms steps";
+    prog.style.width="75%";
+    $("statusLine").textContent="synthesizing audio…";
+    const samples=await new Promise((resolve)=>setTimeout(()=>{
+      const s=window.Exh.synthesizeFD(fd,u.fs,u.fMax,-70,p=>{prog.style.width=(75+p*25).toFixed(0)+"%";});
+      resolve(s);
+    },10));
+    lastSamples=samples; lastFs=u.fs;
+    let pw=0; for(let i=0;i<samples.length;i++) pw+=samples[i]*samples[i];
+    const splTot=10*Math.log10(Math.max(pw/samples.length,1e-30)/P_REF/P_REF);
+    $("runInfo").textContent=`${(samples.length/u.fs).toFixed(1)} s @ ${u.fs} Hz · ${((performance.now()-t0)/1000).toFixed(1)} s compute · ${splTot.toFixed(1)} dB SPL tonal (file; broadband noise is not mixed into the WAV)`;
+    $("progress").style.width="100%";
+    $("statusLine").textContent="done";
+    $("playBtn").disabled=false; $("wavBtn").disabled=false;
+    $("runBtn").disabled=false;
+  }catch(e){
+    $("err").textContent=String(e&&e.stack||e);
+    $("statusLine").textContent="error"; $("runBtn").disabled=false;
+  }
+}
+function play(){
+  if(!lastSamples) return;
+  audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
+  if(srcNode){ try{srcNode.stop();}catch(e){} }
+  const buf=audioCtx.createBuffer(1,lastSamples.length,lastFs);
+  const ch=buf.getChannelData(0);
+  // 0 dBFS <-> 132 dB SPL (model scale; anchor is a no-load test, see docs/validation.md)
+  const scale=1/(P_REF*Math.pow(10,132.0/20));
+  let peak=0; for(let i=0;i<lastSamples.length;i++){ const v=lastSamples[i]*scale; if(Math.abs(v)>peak) peak=Math.abs(v); }
+  const g=peak>0.98?0.98/peak:1;
+  for(let i=0;i<lastSamples.length;i++) ch[i]=lastSamples[i]*scale*g;
+  srcNode=audioCtx.createBufferSource(); srcNode.buffer=buf; srcNode.connect(audioCtx.destination); srcNode.start();
+  $("stopBtn").disabled=false;
+}
+$("runBtn").onclick=run;
+$("playBtn").onclick=play;
+$("stopBtn").onclick=()=>{ if(srcNode){try{srcNode.stop();}catch(e){} } };
+$("wavBtn").onclick=()=>{
+  if(!lastSamples) return;
+  const blob=window.Exh.encodeWav(lastSamples,lastFs,1/(P_REF*Math.pow(10,132.0/20)));
+  const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="exhaust_sweep.wav"; a.click();
+};
+buildControls();
+window.addEventListener("resize",()=>{ if(lastFd){ /* redraw cheaply not stored; skip */ } });
+</script>
+</body>
+</html>

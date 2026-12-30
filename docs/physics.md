@@ -1,0 +1,495 @@
+# Physics and numerical method
+
+This document describes what `exhaustsim/` actually computes. Every symbol below is
+defined in the source file named in the section heading; line references are to the
+current tree. The browser studio (`web/studio_template.html`, between `/* CORE-START */`
+and `/* CORE-END */`) is a line-by-line port of the same equations, checked by
+`tests/test_js_parity.py`.
+
+## 1. Conventions
+
+From `exhaustsim/physics.py` (module docstring, lines 1–10):
+
+- SI units throughout: m, kg, s, Pa, K, Hz, rpm.
+- Phasors are **peak** amplitudes with `e^{+j ω t}` time dependence.
+- 1-D plane-wave acoustics in ducts. Mean flow enters through the convected
+  wavenumbers `k+ = ω/(c+u)` and `k- = ω/(c-u)`. The characteristic impedance keeps
+  the zero-flow form `Z0 = ρc/S`; the `(1 ± M)` factors are dropped, which is stated in
+  the source as adequate for `M < 0.4`.
+- Preset lengths and diameters are millimetres and are converted once with `MM = 1e-3`
+  (`geometry.py:30`). Preset diameters are inner diameters.
+
+Gas constants (`physics.py:16-20`):
+
+| Name | Value | Use |
+|---|---|---|
+| `R_AIR` | 287.05 | specific gas constant, J/(kg·K) |
+| `P_ATM` | 101325.0 | ambient pressure, Pa |
+| `T_AMB` | 293.15 | ambient temperature, K |
+| `GAMMA` | 1.35 | ratio of specific heats for hot exhaust gas (source note: "~1.33–1.36") |
+| `PR` | 0.71 | Prandtl number |
+
+Derived: `cp = γ R/(γ-1)`, `cv = R/(γ-1)`, `c = sqrt(γ R T)`,
+`ρ = p/(R T)`, Sutherland viscosity `μ = 1.458e-6 · T^1.5/(T + 110.4)`.
+
+Kirchhoff viscothermal attenuation (`alpha_viscothermal`, `physics.py:45-55`):
+
+```
+α_vt(f,T,d) = 1/(a c) · sqrt(π f ν) · (1 + (γ-1)/sqrt(Pr)),   a = d/2,  ν = μ/ρ
+```
+
+This is the only loss term that survives when packing losses and flow losses are zero,
+which is why ducts are not lossless even at zero load.
+
+## 2. Duct element
+
+`network.py:68-109`. A uniform duct is split into `nseg` sub-segments. Each segment uses
+the mean of its two end temperatures; the temperature along the chain is
+
+```
+T_wall = T_amb + T_wall_frac · (T_port - T_amb)
+T(x)   = T_wall + (T_port - T_wall) · exp(-x / L_cool)      (geometry.py:43-44, OpPoint.T)
+```
+
+with `L_cool = L_cool_m · clip(1 + gain·(ṁ_bank/ṁ_ref - 1), 0.25, 2.5)` and
+`ṁ_ref = 0.22 kg/s`, `gain = 0.9`, `L_cool_m = 4.0` m (`geometry.py:47-55`). Higher flow
+means slower cooling. Each segment has its own `c`, `ρ`, `u = ṁ/(ρS)`.
+
+`T_wall_frac` (stock preset 0.85, code default 0.0, read only for the preset — the code
+default reproduces the plain ambient asymptote) is a wall-temperature floor, not a
+correction for any level anomaly. It is justified physically: a ducted gas loses heat to
+the pipe wall, and at WOT the wall is still hot, so the cooldown asymptote is the wall
+temperature rather than 20 °C. At 6000 rpm WOT the preset gives `T_port ≈ 1159 K`,
+`T_wall ≈ 1029 K`, `L_cool ≈ 2.2 m`, so the gas reaches the tailpipe at ≈ 1051 K — the
+profile is close to isothermal once the pipe is hot. That tail value is hot compared with a
+typical measured tailpipe EGT (700–900 K), i.e. the model's tail gas temperature is
+itself an assumption; there is no thermocouple datum in `research/` to fit it to. The rpm
+curve is insensitive to `frac` over 0.5–1.0 (corr(rpm, dBA) ≈ 0.94 at both ends).
+
+Per sub-segment of length `L`, with `α = α_vt + packing_attenuation(f, loss_a, loss_p)`:
+
+```
+k+ = ω/(c+u) - jα ,   k- = ω/(c-u) - jα
+a  = exp(-j k+ L)  ,  b  = exp(+j k- L)
+A  = ½(a⁻¹ + b⁻¹) ,   B = ½ Z0 (a⁻¹ - b⁻¹)
+[p_a; U_a] = [[A, B],[B/Z0², A]] [p_b; U_b]
+```
+
+`nseg` defaults: primaries 6, collector 4, catalyst 3, section 1 / mid pipes / resonator
+4, H stub or H pipe 3, muffler chamber 6 (absorber 4, core tube 4), tailpipes 3. Two
+spatial orders per segment is the grid used for the temperature profile; the sub-segments
+are multiplied into one 2×2 matrix per edge (`edge_transfer_matrix`).
+
+Packing loss coefficients come from the preset (`loss_a` is the power-law scale in Np/m
+referenced to 1 kHz, `loss_p` its low-frequency exponent), scaled globally by
+`sim.loss_scale` (default 1.0). The law is **two-slope** (`physics.packing_attenuation`):
+
+```
+α_pack(f) = loss_a·(f/1000)^{loss_p}                  f ≤ 400 Hz   (LOSS_KNEE_HZ)
+          = loss_a·(0.4)^{loss_p}·(f/400)^{0.4}       f >  400 Hz   (LOSS_P_HI)
+```
+
+The knee is the top of the calibrated range (the stock can's 1.1 Np/m @ 300 Hz and
+1.6 Np/m @ 400 Hz, docs/recalibration.md); above it the perforate/cavity coupling no
+longer dominates and the dissipation follows the packing's Delany-Bazley fibrous-absorber
+scaling α ∝ f^0.4. The single-power extrapolation gave 50 dB one-way at 1 kHz and 115 dB
+at 2 kHz in the 1.2 m can and produced the −21.1 / −50.9 dB/oct octave tilts that failed
+`validate_spectrum.py`; with the knee the stock can runs 2.30 Np/m at 1 kHz and 3.04 at
+2 kHz and the tilts are −10.1 / −13.5 dB/oct (PASS). See `docs/spectral_validation.md`
+§2a and `tests/test_loss_law.py`. The JS mirror uses the same two constants (`packAlpha`
+in `web/studio_template.html`). No preset value (`loss_a`, `loss_p`) changed.
+`sim.loss_scale` and `sim.junction_mdot_floor` are read but absent from the bundled
+presets; `tests/loss_scan.py` sweeps them.
+
+## 3. Network formulation
+
+`network.py:112-197`. The network is a graph: nodes are junctions, sources, stub ends and
+tailpipe exits; edges are the duct elements above. For each frequency the nodal matrix is
+assembled from edge admittances:
+
+```
+[p_a,U_a] = T [p_b,U_b]  ⇒  [U_a; U_b] = Y [p_a; p_b]      U positive leaving each node
+Y = [[  t22/t12,  (t21·t12 - t22·t11)/t12 ],
+     [ -1/t12,     +t11/t12               ]]
+```
+
+with `U` positive leaving the node. Row 1 of the edge admittance is negated for the nodal
+assembly: the transfer matrix gives `[U_a; U_b]` with both velocities positive toward `+x`,
+i.e. `U_b` points *into* node b, while the assembled system needs the current *leaving*
+each node. Because `det T = 1` for a reciprocal segment, the sign flip is also what makes
+the block symmetric (`y01 = y10 = -1/t12`); without it the off-diagonal terms have opposite
+signs and the network is non-reciprocal and non-passive (a lossless 45→120 mm expansion
+chamber then shows **+9.8 dB** of spurious gain at 300 Hz — `|p/U|` 7.23e5 instead of
+2.33e5, and no transmission zero — `docs/audit_numerics.md` §1, `tests/audit_network.py`). This was the cause of the long-standing "load-0 louder than WOT"
+defect, not any loss or source parameter. A pure junction resistance is a zero-length edge whose
+admittance is the 2×2 matrix of `g = 1/R_ac`. The global matrix `Y(f)` (nf × nn × nn) is
+assembled by adding each edge's 2×2 block at its node indices, then solved monolithically:
+
+```
+Y p = B ,   B[:, s, i] = 1 at source node s (prescribed volume velocity, m³/s peak)
+```
+
+`np.linalg.solve` is called once per frequency on the whole node set
+(`compute_response` line 192). There is no condensation of passive sub-networks; the
+browser port does the same full solve in `solveComplex`.
+
+Boundary conditions:
+
+- **Open tailpipe end**: the radiation admittance `Yrad = (S/(ρc)) / (R + jX)` is added to
+  the diagonal of the tail node (`rad=True` tails, lines 178-184). `R`, `X` are the
+  normalised unflanged-end impedance of `physics.radiation_impedance_norm`:
+  `ka = 2πf/c · d/2`, `R = 0.25 ka²/(1 + 0.25 ka²)`, `X = 0.6133 ka/(1 + 0.75 ka²)`.
+  A flanged-end variant (`radiation_flanged_norm`, Bessel `J1` and Struve function) exists
+  in `physics.py` but is not called by the network.
+- **Pressure node**: `mode="anti"` grounds the centre of the H-pipe (`p = 0`). This is
+  imposed by adding `1000 · dscale` to the diagonal, where `dscale` is the mean real
+  diagonal of `Y(f)` — a penalty, not a row deletion. The same trick is used for the
+  antisymmetric solve of the browser code.
+- **Symmetry**: one bank is modelled. The crossing pipe joins the two banks, so its
+  symmetry (centre) plane is `L_h/2` from either junction in *both* modes: in `mode="sym"`
+  that plane is closed (`U = 0`, in-phase banks, no cross flow) and in `mode="anti"` it is a
+  pressure node (`p = 0`, banks in antiphase), so both half-models carry a stub of length
+  `L_h/2`. (Until the fix recorded in `docs/resonance_100hz_analysis.md` the anti-symmetric
+  branch used the full `L_h`, i.e. a crossing pipe twice as long as the preset says; that
+  halved the stub's shunt admittance and lifted the bank-to-bank mode at ~100 Hz by ~3 dB,
+  which is what made the n=3 half-order line dominate at 4000-4500 rpm.) The rear silencer is the symmetric half of the real can: cross-section
+  `½·width·height`, equivalent diameter
+  `d_eq = sqrt(4wh/π)/√2` (`geometry.py:201-202`).
+
+Far field: for each tail entry the radiated pressure per unit source is
+
+```
+p_far = p_node · (j ω ρ_amb / 4π) · Yrad · exp(-j k_amb r) / r        (lines 185-196)
+```
+
+i.e. the tail-node pressure scaled by the volume velocity that the radiation admittance
+draws from that node, spread as a monopole over distance `r`. `r` is the 3-D distance from
+the tip (at `y_tip ± pitch/2`, `z_tip`) to the microphone (at `offset`, `height`, `dist`
+behind the tip plane), so `r` differs per tip and per side. Both banks radiate: the same
+tip node appears twice in `tails` (radiating side `rad=True` and mirror side `rad=False`
+at its own distance `r_b`), with `side = ±1` used to flip sign for the antisymmetric
+mode. `H(f, src, tail)` therefore has units Pa per m³/s peak at the observer.
+
+The stock preset places the microphone at `dist = 1.0 m` behind the tip plane,
+`offset = 0.9 m` laterally and `height = 0.35 m`. That is the ISO 5130 static-test
+arrangement (0.5 m from the outlet, 45°±5° to the vehicle axis, microphone ≥ 0.2 m above
+ground; `docs/validation.md` §3), scaled to a 1 m axial stand-off: the in-plane slant
+distance is 1.345 m at 42° from the pipe axis, and the near-side tips sit at 1.011 and
+1.041 m path length because the mic is laterally outside the tip centre (`y_tip` 0.68 m,
+`y_pitch` 0.14 m). The four tip path lengths are therefore 1.011 / 1.041 m on the near side
+and 1.811 / 1.929 m on the mirror side, so the loudest tips sit at 1.01–1.04 m rather than at
+1 m exactly; the free-field term is `4πr²` (no ground reflection, no body shielding), and
+`docs/validation.md` quotes 1 m with that ±0.04 m spread understood.
+
+## 4. Junctions and flow losses
+
+`geometry.py:66-72, 126-135`. Every diameter change inserts two things:
+
+1. A lumped series resistance at a zero-length edge node, from the Borda-Carnot
+   linearisation `Δp = K·ρ·u·U`:
+   ```
+   K = (1 - r)²      for a sudden expansion,   r = S_small/S_big
+   K = 0.5(1 - r)    for a sudden contraction
+   R_ac = K · ṁ / S_small²     [Pa·s/m³]
+   ```
+   The mean flow used is `ṁ_bank + junction_mdot_floor`; per-primary flow is `ṁ_bank/3`.
+2. An end correction `ec = 0.6 · sqrt(S_small/π) = 0.6 r_small` (i.e. `0.3 d_small`)
+   added to the length of the downstream edge (`geometry.py:147`); the JS port matches
+   (`ec = 0.6*Math.sqrt(small/Math.PI)`, `studio_template.html:275`), and
+   `tests/test_audit.py::test_end_correction_matches_docstring` now pins the factor. The
+   earlier code carried an extra `0.5` (`0.3 r_small`), which was a factor-of-two slip
+   rather than a different end-correction theory. On the reported 1 m levels the change
+   moves nothing by more than 0.3 dB: 6000 rpm WOT 107.2 → 107.0 dB SPL, 98.5 → 98.3 dBA;
+   4500 rpm WOT 109.4 → 109.1, 94.4 → 94.2; 8000 rpm WOT 104.0 → 103.7, 97.7 → 97.4;
+   idle 77.4 → 77.3, 61.4 → 61.3. *Those absolute values were measured on the
+   pre-pulse-law revision and have not been re-run; on the current tree the same points
+   read 106.8 / 99.0 (6000 WOT), 107.3 / 94.2 (4500 WOT), 103.2 / 97.8 (8000 WOT) and
+   78.6 / 62.2 (idle), and the ±0.3 dB sensitivity is unchanged.*
+
+Three primaries merge into the collector node with no area-change resistance between
+primaries and collector, only the `R_ac` from `d_primary` to `d_collector` on each leg
+(lines 103-113).
+
+The horizontal balance pipe is not a T-junction with a flow split: `flow_frac` (0.0 in all
+presets) only scales the mean flow carried by the H edge. The acoustic coupling is
+entirely through the two-mode decomposition described above.
+
+## 5. Source model
+
+`source.py`. One cylinder's exhaust event is integrated in crank angle; the bank source is
+its Fourier series.
+
+Cylinder volume (`cylinder_volume`, lines 69-80), θ = 0 at firing TDC:
+
+```
+V(θ) = V_c + A_p·x(θ),   V_c = V_d/(CR-1),   V_d = A_p·stroke
+x = (r + l) - [r cos θ + sqrt(l² - r² sin²θ)],   r = stroke/2,  l = rod_ratio·stroke
+```
+
+Blowdown ODE (`exhaust_pulse`, lines 100-218), RK2 at `dphi = 0.25°` (preset value):
+
+- Port pressure `p_port = P_ATM + p_back_bar·1e5·load` (backpressure scaled by load).
+- Trapped charge `m0 = f_load · VE(rpm) · ρ(P_ATM, T_intake) · V_d · fuel_ratio`, with
+  `f_load = idle_load_floor + (1 - idle_load_floor)·load^0.85`. `VE(rpm)` is linear
+  interpolation of `engine.ve_curve`; `ve_peak` normalises it for the temperature blend.
+- Port gas temperature `T_port = T_part + load·(VE/VE_peak)·(T_wot - T_part)`; `T_part`
+  may itself rise with rpm through `T_part_rpm_gain` (0 in the stock preset).
+- Valve open area `A = cd · min(n_ev·π·d_valve·lift, A_port)`,
+  `lift = L_max·sin(πu)^{lift_power}` with `u = (θ-θ_evo)/Δθ`; the flow is clamped by the
+  38 mm port area once the two 30.5 mm valves open past the port throat. `cd` is folded
+  into the area and `orifice_mdot` is called with `cd = 1`.
+- `orifice_mdot` is the standard compressible nozzle with choked branch at
+  `r_crit = (2/(γ+1))^{γ/(γ-1)}`.
+- Energy: `dU/dt = -p dV/dt + ṁ_in cp T_port - ṁ_out cp T`, `dm/dt = ṁ_in - ṁ_out`,
+  `dT/dt = (dU/dt - cv T dm/dt)/(m cv)`. Ideal gas `p = m R T / V`.
+
+Valve timing (`source.py:128-145`) has two paths:
+
+- If `dur_seat > 0` **and** `vanos_center_btdc` is present (the stock preset), the event
+  is centred on the interpolated VANOS angle: `θ_o = 360 - centre - dur/2`,
+  `θ_c = 360 - centre + dur/2`, `centre` interpolated from the rpm table and blended
+  towards the idle position by `f_v = clip(max(1.25·load, 0.85·clip((rpm-1200)/3300)), 0, 1)`
+  so the cam stays advanced at high rpm on a trailing throttle.
+- Otherwise fixed `evo_btdc`/`evc_atdc` (42°/18° defaults) are used.
+
+Note that `engine.dur_1mm` is not read; `dur_seat` is the modelled duration and is set to
+263° in the stock preset.
+
+Volume-velocity source (`exhaust_pulse` lines 202-212): `ṁ_ac` is the positive part of net
+port flow for `source_flow="clip"` (default and stock preset), the outward component for
+`"out"`, or the bipolar net flow for `"net"`. `U(θ) = ṁ_ac/ρ_port`.
+
+Fourier coefficients of one cylinder over the 720° cycle (`bank_source`, lines 221-260):
+the pulse is placed on a uniform 720° grid at `dphi`, transformed with `np.fft.rfft` and
+scaled to peak amplitude `U_n = 2/N · Σ u_k e^{-j2πnk/N}`, DC dropped. Order `n`
+corresponds to `f_n = n·rpm/120`, so `n=1` is the 30 Hz half-order at 3600 rpm; on an
+inline-six the 60 Hz firing frequency at 3600 rpm is order 3. Bank cylinder firing angles
+are `pos·720/n_cyl` from the firing order (even firing assumed), and the bank mean flow is
+`ṁ_bank = mass_per_cycle · n_cyl_bank · rpm/120`.
+
+Bank combination (`sweep._frame_transfer_single`, lines 126-159): for each order `n` the
+single-cylinder spectrum is multiplied by the bank phasor
+`exp(-j2πn·θ_tdc/720)` per cylinder and summed on the input side (`einsum("fit,fi->ft", H,
+phasor)`), then the two banks (120° apart) are combined as
+
+```
+S_A = Σ_j∈A a_j exp(-j2πn·θ_j/720)      S_B = Σ_j∈B a_j exp(-j2πn·θ_j/720)
+p_n = U_n · [ ½(S_A+S_B)·G_sym + ½(S_A−S_B)·G_anti ]
+```
+
+(2026-12-30; previously `w_sym = ½(1+e)`, `w_anti = ½(1−e)` with `e = exp(-j n π/3)`,
+which is the same thing only while the two banks are mirror images — see §6a and
+`docs/spectral_validation.md` §3d).
+
+where `G_sym` and `G_anti` are the summed far-field transfer functions for the two network
+modes, with the sign of the antisymmetric contributions flipped for the mirror-side tails.
+The symmetric weight selects orders where the banks are in phase (multiples of 3 on the inline-six),
+the antisymmetric weight the rest.
+
+**Half-order cancellation.**  For equal per-cylinder phasing, the three cylinders in
+one bank sit at 0°, 240°, 480° of the 720° cycle, so the in-bank sum factorises as
+
+```
+S_A(n) = (1 + e^{-j2πn/3} + e^{-j4πn/3}) / 3 = 1 if n % 3 == 0, else 0
+S_B(n) = e^{-j2πn/3} S_A(n)
+```
+
+`S_A(n)` is zero at source for every `n % 3 != 0`; multiplying by any bank-A/bank-B
+network transfer `H_A`, `H_B` (paths, temperatures, flow splits, H-pipe, tip spacing,
+microphone geometry) leaves it zero.  Only a per-cylinder difference within a bank
+(`firing_dispersion_deg` / `_amp`, or unequal primary lengths) can make `S_A` nonzero;
+the bank-level (anti-symmetric) mode is confined to `n % 6 == 3`.  The current stock
+preset has both dispersion knobs at 0 and equal primaries, so those lines are exact
+zeros; see `docs/spectral_validation.md` §3c for the candidate scores.
+
+### 5a. Intra-bank imbalance physics and the half-order population (2026-12-30)
+
+The `n % 3 != 0` lines can only be fed by a per-cylinder difference **inside**
+one bank.  Two physical mechanisms were checked against the S1 SwRI reference:
+
+1. **Primary-path timing dispersion.**  A cylinder whose gas path is longer by
+   `L_i` arrives with delay `tau_i = L_i / c`, which in crank degrees is
+   `Delta_theta_i = 6 * rpm * tau_i` (rpm in rev/min: 360 deg/rev * rpm/60).
+   The SwRI deck (slide 11–13) measures cylinder 6's path 2.15 m longer than
+   cylinder 1: at 636 m/s, `tau = 3.38 ms` and `Delta_theta = 13.85 deg` at
+   683 rpm; its apparent firing angles deviate by -11.1 … +11.1 deg (RMS
+   8.6 deg).  This is a real, sourced mechanism for the *reference diesel*.
+   The E46 M3 stock exhaust has six equal-length 316 mm primaries
+   (`docs/provenance.md`); a 6.5–10 deg scatter would need a ~1–3 m primary
+   mismatch (6–9x the primary), so it is unsupported for this car.  The
+   `firing_dispersion_deg` knob implements it deterministically; it is 0 by
+   default.
+2. **Trapped-mass / volumetric-efficiency amplitude imbalance (residual gas,
+   air distribution, injector/valve differences).**  For three equal-phase
+   cylinders with amplitude mean `M` and variance `V`, the bank DFT puts
+   `M²` on `n%3=0` and `V` on each of the two half-order phases, so
+   `f_ho = 2V/(M²+2V)`.  The measured 27.3 %/54.2 % populations therefore need
+   per-cylinder amplitude CV **43.3 %/76.6 %** — far outside real engine
+   imbalance (IMEP CoV 2–5 % at idle, <1 % at WOT).  The model's
+   `firing_dispersion_amp` (half-width of a deterministic Weyl pattern,
+   `cyl_amp = 1 + d_amp * pat`) gives 0.10 / 0.11 % at 0.05 and 7.2 / 8.4 % at
+   0.5; reaching 54 % needs `amp ≈ 2`, i.e. negative pulse area on some
+   cylinders, which is unphysical.  Cycle-to-cycle variation (which does grow
+   at part load as residual fraction rises) is incoherent between cycles and
+   fills a broadband skirt, not phase-coherent half-order lines; it is also
+   excluded by the deterministic, no-RNG requirement.
+3. **Load dependence.**  The model already computes `f_load`, trapped mass
+   `m0` and `T_port` as functions of `load` (lines 231–251), but none of them
+   varies between cylinders.  A residual-gas-scaled amplitude CV of 1 % WOT to
+   5 % at 75 % load would move `f_ho` from ~0.005 % to ~0.12 %, not 27→54 %.
+   The fixed-path delay scales only as `1/c ~ 1/sqrt(T)`: the model's port
+   temperature falls from 1173 K (WOT) to 1042 K at 0.75 load, a 6 %
+   increase in crank-angle delay, versus the 54 % increase a single-knob fit
+   would need.  Hence no load-dependent imbalance with a physical magnitude
+   can fit both SwRI loads; the remaining gap is documented in
+   `docs/spectral_validation.md` §3d and is not fitted.
+
+`_frame_transfer` (lines 162-192) optionally averages the power over
+`rpm·(1 ± sim.dispersion)` to smooth narrow network notches; `dispersion` is absent from
+the presets, so the default 0.0 selects the single-point response. Results are memoised
+per `(rpm, load)` rounded to 0.1 rpm / 0.001 load.
+
+## 6. Chain assembly order
+
+`geometry.build_network` builds one path per bank, in this order (each step appends edges
+to the same `st` state so junction losses and `x` positions accumulate):
+
+```
+3 × primary (L=316, d=37, nseg=6) → collector node
+collector (L=120, d=56, nseg=4)
+cat (L=260, d=120, nseg=3)                    [if cat.enabled]
+section1 (L=350, d=54, nseg=4)
+H branch at this node (stub or full, d=57, nseg=3)
+mid_front (L=550, d=57, nseg=4)
+resonator (L=230, d=57, nseg=4)               [if resonator.enabled]
+mid_rear (L=700, d=57, nseg=4)
+muffler stages (stock: absorber 0.5 → absorber 0.5 of L=1200,
+                d = inlet_d = 57 mm, nseg 4)
+tailpipes (2 × L=160, d=60, nseg=3) → tails, radiation admittance
+```
+
+Muffler stages (`geometry.py:197-227`): a `"chamber"` stage is an expansion duct at `d_eq`
+(default `d_eq = sqrt(4·w·h/π)/√2 = 0.149 m` for the 200 × 175 mm half-can; optionally with a
+parallel `"core"` tube of `core_d` representing the perforated straight through pipe, used
+in `e46m3_sport.json` with `core_loss_a = 5.0`); an `"absorber"` stage is a duct at the
+bore diameter (`stage.d`, default `muffler.inlet_d`) with packing loss. Stage lengths are
+`frac/Σfrac · L`.
+
+The stock preset has **no chamber stage left**: `stages` is two `absorber` halves
+(`frac` 0.5 + 0.5, `loss_a` 4.8 Np/m at 1 kHz, `loss_p` 1.2), so the 40 L rear can is
+represented as a straight 57 mm duct 1200 mm long with distributed absorption and no area
+expansion at all. The earlier chamber/absorber/chamber chain put a transmission zero at
+~400 Hz that coincided with the 8000 rpm firing order; the expansion volume of the real can
+is therefore *not* in the model — only its dissipation is (see `docs/recalibration.md`).
+The centre resonator is likewise at its 57 mm perforated-core bore rather than the 100 mm
+shell (`body_d` 57 mm), for the same reason.
+
+### 6a. Two-bank superposition at the microphone
+
+The two banks are not identical transducers: the network is solved twice, once with the
+symmetric (monopole, both banks in phase) source pattern and once with the
+antisymmetric (dipole) pattern, giving `H_sym(n)` and `H_anti(n)` at the microphone.
+Because the source nodes of one bank are collocated at the collector, the response to a
+*unit* cylinder source of that bank is the mean over the three source columns
+(`H.mean(axis=1)`), call it `h(n)`; the symmetric/antisymmetric responses are then
+`G_sym = Σ_T h·1` and `G_anti = Σ_T h·side` summed over all tailpipes (each tip carries
+`side = ±1` for its bank).
+
+Each bank has its own firing positions and its own per-cylinder timing/amplitude
+dispersion, so each bank has its own phasor sum
+
+```
+S_A(n) = Σ_{j ∈ A} a_j exp(−2πi n θ_j / 720)
+S_B(n) = Σ_{j ∈ B} a_j exp(−2πi n θ_j / 720)
+```
+
+and the radiated response is
+
+```
+G(n) = ½ (S_A + S_B) G_sym(n)  +  ½ (S_A − S_B) G_anti(n)
+```
+
+For perfectly mirrored banks `S_B = e^{−2πin/3} S_A` and this reduces to
+`S_A·[½(1+e) G_sym + ½(1−e) G_anti]`, i.e. the classic interleave: firing orders (n % 6 == 0)
+radiate through the symmetric channel only, the `n % 6 == 3` lines through the
+antisymmetric channel only (`½(1+e) = 0` there).  The two-bank form is kept because the
+*residue* `½(S_A + S_B)` is what a real cylinder-to-cylinder asymmetry radiates, and at
+low frequency that monopole residue is 20–50 dB above the shunt-damped antisymmetric
+channel (H-pipe stub, `Z ∝ 1/ω`; `docs/spectral_validation.md` §3d).  A single-bank
+implementation with `w_sym = ½(1+e)` computes exactly zero on those orders whatever the
+source does, which is the defect fixed on 2026-12-30.
+
+The per-bank sums are also what the half-order family needs: `n % 3 != 0` lines only
+exist if the three phasors *within* a bank do not cancel (`S_A ≠ 0` for those n), and an
+in-bank asymmetry contributes to both `S_A + S_B` and `S_A − S_B`.
+
+## 7. Synthesis, level and calibration chain
+
+Order-domain output. `sweep.render` evaluates `_frame_transfer` at every schedule frame
+and stores `A[frame, n]` = complex peak Pa at the microphone for order `n`
+(`FrameData`). `analyze`, `orders`, `compare` and `scan` (`report.py`) read `A` directly:
+`p_rms = sqrt(Σ|A_n|²/2)`, `L = 20 log10(p_rms/20 µPa)`, and the A-weighted level is the
+energy sum with `10^{A(f_n)/10}`. A-weighting coefficients are the IEC 12194 curve
+(20.6, 107.7, 737.9, 12194 Hz) normalised to 0 dB at 1 kHz, implemented twice with the
+same numbers (`physics.a_weight` returns a linear gain, `audio.a_weight` returns dB with
+the +2.00 dB normalisation constant).
+
+Time-domain rendering. `sweep.synthesize` adds the harmonics:
+
+```
+Φ(t) = 2π ∫ f_cycle(t) dt          (cumulative sum of the interpolated rpm/120)
+x(t) = Σ_n Re{ A_n(t) · exp(+j n Φ(t)) }
+```
+
+Complex `A_n` are linearly interpolated in time between frames; harmonics 90 dB below the
+strongest are dropped; a harmonic is masked where `n·f_cycle(t) > f_max`. Continuous phase
+keeps engine orders phase-continuous through rpm ramps and shifts.
+
+Broadband noise (`noise.py`, `--noise` on by default): Lighthill-type power
+`W = K · ρ_tip · U_pk^8 · D² / c^5` with `U_pk = 2.5·U_mean` (peak/mean of a pulsed jet),
+`K = sim.noise_k · 10^{noise_gain_db/10}`, hemisphere
+radiation `p_rms = sqrt(ρ_amb c_amb W/(2π r²))`, and a Strouhal spectrum
+`f_peak = 0.2 U_pk/D` shaped as `q/(1+q²)^{0.75}` with `q = f/f_peak`, rendered by
+overlap-add of 2048-sample Hann frames (`hop 1024`, seed 7) and then gain-matched to the
+frame envelope `p_rms(t)` by the median ratio of block RMS (0.15 s blocks). It is added to
+the tonal signal `syn + nz` before the WAV write (noise off via `--no-noise` for tonal-only).
+
+`sim.noise_k` is a free constant with no measurement behind it; it is being recalibrated so
+that the broadband floor sits roughly 10–15 dB below the tonal level at WOT instead of
+dominating the WAV peak. Its current value and the target envelope are in
+`exhaustsim/noise.py` and `tests/test_noise.py`; no broadband level is quoted in this
+documentation set. `sweep` and `analyze` report the tonal, broadband and total figures
+separately (`tonal_*`, `noise_*`, `total_*`), and `spl_db`/`dba` remain the tonal-only
+values.
+
+Calibration chain for the exported file (`audio.write_wav`):
+
+```
+gain = 1 / (P_REF · 10^{spl_ref_db/20})        // Pa per full scale
+y    = x · gain                                // 0 dBFS = sine of rms spl_ref_db
+if peak(|y|) > 0.999: rescale to 0.999 and report clipped=True
+write 16-bit PCM WAV, mono
+```
+
+so a full-scale sine in the file corresponds to `spl_ref_db` dB SPL. The CLI default is
+`--spl-ref 132.0` — the model's own 20 µPa scale, so that the sample values map a signal
+whose dB SPL equals the printed `spl_db`; the library default in `audio.py` is 120.0, and
+the browser studio hard-codes the same 132.0 dB mapping
+(`studio_template.html`: `1/(P_REF·10^{132.0/20})`). The
+mapping is fixed, not peak-normalised, so absolute level survives the export: two renders
+with the same `--spl-ref` are directly comparable in dB, and the printed `tonal_spl_db`,
+`tonal_dba`, `spl_db`, `dba`, `peak_dbfs` fields are all on that same 20 µPa reference. If
+clipping occurs the file is rescaled and the JSON reports `"clipped": true`; the reported
+`spl_db`/`dba` are computed on the unscaled signal. `sim.spl_cal_db` is not read anywhere.
+
+`--spl-ref` only scales the exported samples; it does not change `spl_db`/`dba`/`tonal_*`,
+which stay on the raw 20 µPa reference. There is **no calibration constant**: the model's
+absolute scale is the 20 µPa acoustic reference itself, and its level is checked against the
+one hard datum — the EU static-test sound level, 93 dB(A) at 0.5 m / 45° with the engine at
+5925 rpm and **no load** (→ 87.0 dB(A) at 1 m free field, 90.0 half-space). At that
+condition the model reads 88.6 dBA at the preset mic (Δ −1.4 vs 90.0) and 90.4 dBA at the
+anchor's own 0.5 m / 45° mic (Δ −2.6 vs 93.0). `docs/validation.md` §4 gives the arithmetic.
+
+(An earlier default, `--spl-ref 123.5`, was withdrawn: it subtracted a fixed 8.5 dB so that
+the model's *WOT* 6000 rpm level matched the *no-load* anchor, which compares unlike
+conditions and pushed idle below its measured window. See `docs/validation.md` §4.)

@@ -1,0 +1,281 @@
+"""Schedules (rpm/load vs time) and time-domain rendering of a sweep."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+import numpy as np
+
+from . import physics as ph
+from .source import EngineParams, bank_source
+from .geometry import OpPoint, build_network, cooling_length
+from .network import compute_response
+
+
+# ----------------------------------------------------------------------------
+# Engine params from the JSON preset
+# ----------------------------------------------------------------------------
+def engine_from_dict(d: dict) -> EngineParams:
+    ev = d.get("ev", {})
+    kw = dict(
+        n_cyl=d.get("cylinders", 6),
+        bore=d.get("bore_mm", 87.0) * 1e-3,
+        stroke=d.get("stroke_mm", 91.0) * 1e-3,
+        rod_ratio=d.get("rod_ratio", 1.57),
+        cr=d.get("cr", 11.5),
+        firing_order=tuple(d.get("firing_order", [1, 5, 3, 6, 2, 4])),
+        bank_a=tuple(d.get("bank_a", [1, 2, 3])),
+        idle_rpm=d.get("idle_rpm", 850),
+        redline_rpm=d.get("redline_rpm", 8000),
+        ev_lift=ev.get("lift_mm", 9.5) * 1e-3,
+        ev_diam=ev.get("diam_mm", 33.0) * 1e-3,
+        ev_port_d=ev.get("port_mm", 38.0) * 1e-3,
+        evo_btdc=ev.get("evo_btdc", 42.0),
+        evc_atdc=ev.get("evc_atdc", 18.0),
+        cd=ev.get("cd", 0.62),
+        lift_power=ev.get("lift_power", 0.9),
+        n_ev=ev.get("n_valves", 2),
+        flank_v=ev.get("flank_v", 0.22),
+        flank_ramp_deg=ev.get("flank_ramp_deg", 48.0),
+        dur_seat=ev.get("dur_seat", 0.0),
+        vanos_center=[tuple(x) for x in ev.get("vanos_center_btdc", [])],
+        T_intake=d.get("T_intake_K", 298.0),
+        fuel_ratio=d.get("fuel_ratio", 1.06),
+        idle_load_floor=d.get("idle_load_floor", 0.22),
+        T_evo_wot=d.get("T_evo_wot_K", 1150.0),
+        T_evo_part=d.get("T_evo_part_K", 650.0),
+        T_part_rpm_gain=d.get("T_part_rpm_gain", 0.0),
+        source_flow=d.get("source_flow", "clip"),
+        p_back_bar=d.get("p_back_bar", 0.08),
+        ve_curve=[tuple(x) for x in d.get("ve_curve", [[1000, 0.85], [4000, 1.0], [8000, 0.95]])],
+        ve_peak=d.get("ve_peak", 1.0),
+        firing_dispersion_deg=d.get("firing_dispersion_deg", 0.0),
+        firing_dispersion_amp=d.get("firing_dispersion_amp", 0.0),
+        dphi=d.get("dphi", 0.25),
+    )
+    return EngineParams(**kw)
+
+
+# ----------------------------------------------------------------------------
+# Schedules
+# ----------------------------------------------------------------------------
+def make_schedule(segments, frame_dt=0.02):
+    """segments: list of {"dur": s, "rpm": (r0,r1) | r, "load": (l0,l1) | l,
+    "gear": int (optional), "shape": "lin"} -> dict of frame arrays."""
+    t, rpm, load, gear = [], [], [], []
+    t0 = 0.0
+    g_last = 1
+    for seg in segments:
+        dur = float(seg.get("dur", 1.0))
+        n = max(1, int(round(dur / frame_dt)))
+        u = np.linspace(0.0, 1.0, n, endpoint=False)
+        r = seg.get("rpm", 1000.0)
+        r0, r1 = (r if isinstance(r, (list, tuple)) else (r, r))
+        l = seg.get("load", 1.0)
+        l0, l1 = (l if isinstance(l, (list, tuple)) else (l, l))
+        gv = int(seg.get("gear", g_last))
+        gear.append(np.full(n, gv))
+        g_last = gv
+        rr = r0 + (r1 - r0) * u
+        ll = l0 + (l1 - l0) * u
+        if seg.get("shape") == "exp" and r0 > 0 and r1 > 0:
+            rr = r0 * (r1 / r0) ** u
+        t.append(t0 + u * dur)
+        rpm.append(rr)
+        load.append(ll)
+        t0 += dur
+    # final sample
+    t.append(np.array([t0]))
+    rpm.append(np.array([rpm[-1][-1]]))
+    load.append(np.array([load[-1][-1]]))
+    gear.append(np.array([gv]))
+    return {"t": np.concatenate(t), "rpm": np.concatenate(rpm),
+            "load": np.concatenate(load), "gear": np.concatenate(gear)}
+
+
+def sched_idle(dur=2.0, rpm=850.0, load=0.0):
+    return [{"dur": dur, "rpm": rpm, "load": load}]
+
+
+def sched_dyno(rpm0=1500, rpm1=8000, dur=5.0, load=1.0, gear=3):
+    return [{"dur": dur, "rpm": (rpm0, rpm1), "load": load, "gear": gear}]
+
+
+def sched_pull_shift(rpm0=2000, rpm1=8000, dur_pull=4.0, gear=3, next_gear=4,
+                     shift_dur=0.35, ratio_next=0.78, dur_after=2.0):
+    rpm_after = rpm1 * ratio_next
+    return [
+        {"dur": 0.8, "rpm": rpm0, "load": 0.0, "gear": gear},
+        {"dur": 0.4, "rpm": (rpm0, rpm0 + 400), "load": (0.15, 1.0), "gear": gear},
+        {"dur": dur_pull, "rpm": (rpm0 + 400, rpm1), "load": 1.0, "gear": gear},
+        {"dur": shift_dur, "rpm": (rpm1, rpm_after), "load": (0.0, 0.0), "gear": next_gear},
+        {"dur": dur_after, "rpm": (rpm_after + 150, rpm1), "load": 1.0, "gear": next_gear},
+    ]
+
+
+# ----------------------------------------------------------------------------
+# Rendering
+# ----------------------------------------------------------------------------
+@dataclass
+class FrameData:
+    t: np.ndarray
+    rpm: np.ndarray
+    load: np.ndarray
+    gear: np.ndarray
+    A: np.ndarray            # (n_frames, n_harm) complex peak Pa at 1 m (both banks)
+    n_orders: np.ndarray     # harmonic order n for each column
+    f_cycle: np.ndarray      # rpm/120 per frame
+    mdot_bank: np.ndarray    # kg/s mean flow per bank
+    T_port: np.ndarray       # K gas temperature at the exhaust port
+
+
+def _frame_transfer_single(params, eng: EngineParams, rpm, load, n_max):
+    """One operating point: complex harmonic pressure (Pa peak at mic, both banks)."""
+    src = bank_source(eng, rpm, load)
+    U = src["U_single"]
+    tdc = src["tdc_deg"]
+    amp = src.get("cyl_amp", None)
+    f_cycle = rpm / 120.0
+    ns = np.arange(1, n_max + 1)
+    freqs = ns * f_cycle
+    sim = params.get("sim", {})
+    T_amb = sim.get("T_amb_K", ph.T_AMB)
+    L_cool = cooling_length(sim, src["mdot_bank"])
+    op = OpPoint(rpm=rpm, load=load, mdot_bank=src["mdot_bank"], T_port=src["T_port"],
+                 T_amb=T_amb, L_cool=L_cool,
+                 wall_frac=float(sim.get("T_wall_frac", 0.0)))
+
+    phasor = np.exp(-1j * 2 * np.pi * np.outer(ns, tdc) / 720.0)   # (nf, nsrc)
+    if amp is not None:
+        phasor = phasor * np.asarray(amp, float)[None, :]
+    G = {}
+    for mode in ("sym", "anti"):
+        net, src_nodes, tails, meta = build_network(params, op, mode=mode)
+        H = compute_response(net, freqs, src_nodes, tails, grounded=meta["grounded"])
+        Ht = H.mean(axis=1)                                      # unit single-source response
+        if mode == "sym":
+            signs = np.ones(len(tails))
+        else:
+            signs = np.array([t["side"] for t in tails], float)
+        G[mode] = (Ht * signs).sum(axis=1)                      # (nf,)
+
+    # modal source weights from the two bank phasor sums.  Bank B is the same
+    # construction at its own firing-order positions (source.bank_source returns
+    # them as tdc_b_deg/cyl_amp_b); it is 120 deg crank from bank A only when
+    # the banks are perfect mirror images.  Falls back to +120 deg when the
+    # caller did not supply bank B.
+    tdc_b = src.get("tdc_b_deg")
+    if tdc_b is None:
+        tdc_b = [float(t) + 720.0 / (2.0 * len(tdc)) for t in tdc]
+    amp_b = src.get("cyl_amp_b", amp)
+    phasor_b = np.exp(-1j * 2 * np.pi * np.outer(ns, tdc_b) / 720.0)
+    if amp_b is not None:
+        phasor_b = phasor_b * np.asarray(amp_b, float)[None, :]
+    SA = phasor.sum(axis=1)
+    SB = phasor_b.sum(axis=1)
+    w_sym = 0.5 * (SA + SB)
+    w_anti = 0.5 * (SA - SB)
+
+    out = np.zeros(n_max + 1, complex)
+    out[1:] = U[1:n_max + 1] * (w_sym * G["sym"] + w_anti * G["anti"])
+    return out
+
+
+def _frame_transfer(params, eng: EngineParams, rpm, load, n_max, cache):
+    """Complex harmonic pressure amplitude (Pa peak at the mic, both banks
+    included) per unit single-cylinder-cycle source spectrum; index n = 1..n_max.
+
+    Cycle-to-cycle dispersion: a real engine never repeats its exhaust blowdown
+    exactly, so each harmonic is spread over a band instead of being a pure line.
+    We model that by power-averaging the response over rpm*(1 +- sim.dispersion),
+    which smooths narrow network notches to the level a real spectrum shows.
+    """
+    key = (round(float(rpm), 1), round(float(load), 3))
+    hit = cache.get(key)
+    if hit is not None and len(hit) >= n_max + 1:
+        return hit[: n_max + 1]
+
+    disp = float(params.get("sim", {}).get("dispersion", 0.0))
+    A0 = _frame_transfer_single(params, eng, rpm, load, n_max)
+    if disp > 0.0:
+        acc = np.abs(A0[1:]) ** 2
+        n_s = 1
+        for o in (-disp, +disp):
+            A = _frame_transfer_single(params, eng, float(rpm) * (1.0 + o), load, n_max)
+            acc = acc + np.abs(A[1:]) ** 2
+            n_s += 1
+        mag = np.sqrt(acc / n_s)
+        ph = np.where(np.abs(A0[1:]) > 0.0, A0[1:] / np.maximum(np.abs(A0[1:]), 1e-30), 1.0 + 0j)
+        out = np.zeros(n_max + 1, complex)
+        out[1:] = mag * ph
+    else:
+        out = A0
+    cache[key] = out
+    return out
+
+
+def render(params, schedule, fs=48000, frame_dt=0.02, f_max=7000.0, verbose=True):
+    eng = engine_from_dict(params["engine"])
+    sched = make_schedule(schedule, frame_dt) if isinstance(schedule, list) else schedule
+    tf = sched["t"]
+    rpm_f = sched["rpm"].astype(float)
+    load_f = np.clip(sched["load"].astype(float), 0.0, 1.5)
+
+    # harmonic order bookkeeping: n must cover f_max for the lowest cycle freq
+    f_cycle_f = np.maximum(rpm_f, 100.0) / 120.0
+    n_global = int(np.ceil(f_max / f_cycle_f.min())) + 1
+
+    n_fr = len(tf)
+    A = np.zeros((n_fr, n_global + 1), complex)
+    mdot_b = np.zeros(n_fr)
+    T_port_b = np.zeros(n_fr)
+    cache = {}
+    for i in range(n_fr):
+        n_max = min(n_global, int(f_max / f_cycle_f[i]))
+        A[i, : n_max + 1] = _frame_transfer(params, eng, rpm_f[i], load_f[i], n_max, cache)
+        src = bank_source(eng, rpm_f[i], load_f[i])
+        mdot_b[i] = src["mdot_bank"]
+        T_port_b[i] = src["T_port"]
+        if verbose and (i % 25 == 0 or i == n_fr - 1):
+            print(f"  frame {i + 1}/{n_fr}: {rpm_f[i]:.0f} rpm, load {load_f[i]:.2f}")
+
+    fd = FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
+                   n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
+                   mdot_bank=mdot_b, T_port=T_port_b)
+    return fd
+
+
+def synthesize(fd: FrameData, fs=48000, f_max=7000.0, prune_db=-90.0, verbose=True):
+    """Additive synthesis with interpolated complex amplitudes and continuous
+    (integrated) harmonic phase.  Returns float64 mono array."""
+    duration = float(fd.t[-1])
+    n_samp = int(round(duration * fs)) + 1
+    ts = np.arange(n_samp) / fs
+
+    fcyc = np.interp(ts, fd.t, fd.f_cycle)
+    # integrate phase: Phi(t) = 2 pi int f_cycle dt
+    dt = 1.0 / fs
+    Phi = 2 * np.pi * np.cumsum(fcyc) * dt
+    Phi -= Phi[0]
+
+    A = fd.A
+    ref = np.max(np.abs(A))
+    if ref <= 0:
+        return np.zeros(n_samp)
+    thresh = ref * 10 ** (prune_db / 20.0)
+    keep = np.where(np.max(np.abs(A), axis=0) > thresh)[0]
+    keep = keep[keep > 0]
+
+    out = np.zeros(n_samp)
+    if verbose:
+        print(f"  synthesizing {len(keep)} harmonics -> {n_samp} samples")
+    for n in keep:
+        an = A[:, n]
+        # drop samples beyond the frame's cutoff (already zero) - interpolate complex
+        re = np.interp(ts, fd.t, an.real)
+        im = np.interp(ts, fd.t, an.imag)
+        env = re + 1j * im
+        if n * fcyc.max() > f_max * 1.02:
+            # harmonic enters/leaves band: mask where instantaneous freq too high
+            mask = (n * fcyc) <= f_max
+            env = env * mask
+        out += np.real(env * np.exp(1j * n * Phi))
+    return out

@@ -1,0 +1,279 @@
+"""Command line interface for the exhaust simulator.
+
+Examples
+--------
+  python -m exhaustsim analyze --rpm 6000 --load 1.0
+  python -m exhaustsim sweep --schedule idle --dur 3 --out out/idle.wav
+  python -m exhaustsim sweep --schedule dyno --rpm 1500 8000 --dur 6 --out out/dyno.wav
+  python -m exhaustsim sweep --schedule gears --gears 2,3,4 --out out/pull23.wav
+  python -m exhaustsim sweep --schedule json --segments '[{"dur":2,"rpm":3000,"load":0.3}]'
+  python -m exhaustsim sweep --preset mycar.json --no-noise --spl-ref 110
+  python -m exhaustsim sweep --schedule dyno --dur 4 --out out/dyno.wav --csv out/dyno.csv
+  python -m exhaustsim compare data/e46m3_stock.json other.json --out out/compare.csv
+  python -m exhaustsim orders --rpm 6000 --load 1.0 --nmax 20
+  python -m exhaustsim scan --loads 0,0.25,0.5,0.75,1 --rpms 1000,3000,6000,8000
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+
+import numpy as np
+
+from . import audio, noise, report
+from .sweep import (render, synthesize, sched_dyno, sched_idle,
+                    engine_from_dict)
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DEF_PRESET = os.path.join(ROOT, "data", "e46m3_stock.json")
+
+
+# ----------------------------------------------------------------------------
+def sched_gears(ratios, gears, rpm_top, dur_pull, load=1.0, shift_dur=0.30,
+                start_rpm=1500.0, lead_in=0.5):
+    """Full-throttle pull through the listed gears with shifts between them."""
+    segs = []
+    rpm = float(start_rpm)
+    if lead_in > 0:
+        segs.append({"dur": lead_in, "rpm": rpm, "load": 0.0, "gear": gears[0]})
+    for k, g in enumerate(gears):
+        segs.append({"dur": dur_pull, "rpm": (rpm, rpm_top), "load": load, "gear": g})
+        if k + 1 < len(gears):
+            nxt = rpm_top * ratios[gears[k + 1] - 1] / ratios[g - 1]
+            segs.append({"dur": shift_dur, "rpm": (rpm_top, nxt), "load": 0.0,
+                         "gear": gears[k + 1]})
+            rpm = nxt
+    return segs
+
+
+def build_schedule(a, preset):
+    eng = preset["engine"]
+    redline = float(eng.get("redline_rpm", 8000.0))
+    idle = float(eng.get("idle_rpm", 870.0))
+    load = a.load if a.load is not None else (0.0 if a.schedule == "idle" else 1.0)
+    a.load = load
+    if a.schedule == "idle":
+        r = a.rpm[0] if a.rpm else idle
+        return sched_idle(a.dur, rpm=r, load=load)
+    if a.schedule == "dyno":
+        r = list(a.rpm) if a.rpm else [1500.0, redline]
+        return sched_dyno(r[0], r[1] if len(r) > 1 else redline, a.dur, a.load, a.gear)
+    if a.schedule == "gears":
+        ratios = preset.get("gearbox", {}).get("ratios", [4.23, 2.53, 1.67, 1.23, 1.0, 0.83])
+        gears = [int(g) for g in a.gears.split(",")]
+        r_top = a.rpm[1] if (a.rpm and len(a.rpm) > 1) else redline
+        r_lo = a.rpm[0] if (a.rpm and len(a.rpm) > 0) else 1500.0
+        return sched_gears(ratios, gears, r_top, a.dur, a.load, start_rpm=r_lo)
+    if a.schedule == "json":
+        return json.loads(a.segments)
+    raise SystemExit(f"unknown schedule {a.schedule!r}")
+
+
+# ----------------------------------------------------------------------------
+def cmd_sweep(a):
+    preset = json.load(open(a.preset))
+    segs = build_schedule(a, preset)
+    t0 = time.time()
+    print(f"sweeping {len(segs)} segment(s), preset={preset.get('name', a.preset)}")
+    fd = render(preset, segs, fs=a.fs, frame_dt=a.frame_dt, f_max=a.fmax, verbose=False)
+    if getattr(a, "csv", None):
+        nrows = report.write_sweep_csv(a.csv, fd, fs=a.fs)
+    else:
+        nrows = 0
+    syn = synthesize(fd, fs=a.fs, f_max=a.fmax, verbose=False)
+    # tonal = harmonics only; broadband = flow noise.  Both are reported, plus
+    # their power sum (the level of the file that actually gets written).
+    tonal_spl = audio.spl(syn)
+    tonal_dba = audio.dba(syn, a.fs)
+    info = {"tonal_spl_db": tonal_spl, "tonal_dba": tonal_dba}
+    noise_spl = noise_dba = float("-inf")
+    if a.noise:
+        nz, nst = noise.flow_noise(fd, preset, fs=a.fs)
+        syn = syn + nz
+        noise_spl = audio.spl(nz)
+        noise_dba = audio.dba(nz, a.fs)
+        info["noise_spl_db"] = noise_spl
+        info["noise_dba"] = noise_dba
+        info["noise_rms_pa"] = nst["rms_pa"]
+    total_spl, total_dba = audio.total_levels(tonal_spl, tonal_dba, noise_spl, noise_dba)
+    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
+    wr = audio.write_wav(a.out, syn, a.fs, a.spl_ref)
+    info.update(wr)
+    # spl_db / dba are the tonal figures (unchanged semantics); the mixture is
+    # reported separately as total_*, so the old keys never mix the two.
+    info["spl_db"], info["dba"] = tonal_spl, tonal_dba
+    info["total_spl_db"], info["total_dba"] = total_spl, total_dba
+    info["level_summary"] = audio.format_levels(tonal_spl, tonal_dba, noise_spl,
+                                                noise_dba, total_spl, total_dba)
+    if nrows:
+        info["csv"] = {"path": a.csv, "rows": nrows}
+    info["duration_s"] = float(len(syn) / a.fs)
+    info["elapsed_s"] = round(time.time() - t0, 1)
+    info["schedule"] = segs
+    print(info["level_summary"])
+    print(json.dumps(info, indent=2))
+    return info
+
+
+def cmd_analyze(a):
+    preset = json.load(open(a.preset))
+    if getattr(a, "mic_offset", None) is not None:
+        preset.setdefault("sim", {}).setdefault("mic", {})["offset"] = a.mic_offset
+    if getattr(a, "mic_dist", None) is not None:
+        preset.setdefault("sim", {}).setdefault("mic", {})["dist"] = a.mic_dist
+    from .sweep import _frame_transfer
+    from .audio import P_REF, a_weight
+    eng = engine_from_dict(preset["engine"])
+    n_max = int(a.fmax / max(a.rpm / 120.0, 1.0))
+    g = _frame_transfer(preset, eng, a.rpm, a.load, n_max, {})
+    f = np.arange(1, len(g)) * (a.rpm / 120.0)
+    rms = float(np.sqrt(np.sum(np.abs(g[1:]) ** 2) / 2.0))
+    lwa = float(np.sum(np.abs(g[1:]) ** 2 / 2.0 * 10 ** (a_weight(f) / 10.0)))
+    out = {"rpm": a.rpm, "load": a.load, "orders_considered": int(len(g) - 1),
+           "spl_db": round(20 * np.log10(max(rms, 1e-12) / P_REF), 1),
+           "dba": round(10 * np.log10(max(lwa, 1e-30) / P_REF ** 2), 1),
+           "top_orders": []}
+    # broadband flow noise at the same operating point (broadband_at_point uses
+    # the same flow_state scaling as noise.flow_noise), then the power sum
+    nspl, ndba, f_pk = audio.broadband_at_point(preset, a.rpm, a.load)
+    tspl, tdba = audio.total_levels(out["spl_db"], out["dba"], nspl, ndba)
+    out["noise_spl_db"] = round(nspl, 1)
+    out["noise_dba"] = round(ndba, 1)
+    out["noise_f_pk_hz"] = round(f_pk, 1)
+    out["total_spl_db"] = round(tspl, 1)
+    out["total_dba"] = round(tdba, 1)
+    out["level_summary"] = audio.format_levels(out["spl_db"], out["dba"], nspl, ndba,
+                                               tspl, tdba)
+    idx = np.argsort(-np.abs(g[1:]))[:a.top]
+    for j in idx:
+        n = j + 1
+        out["top_orders"].append({"order": int(n), "hz": round(float(n * a.rpm / 120.0), 1),
+                                  "db_peak": round(float(20 * np.log10(max(abs(g[n]), 1e-15) / P_REF)), 1)})
+    # octave bands
+    bands = []
+    for fc in (63, 125, 250, 500, 1000, 2000, 4000, 8000):
+        m = (f >= fc / np.sqrt(2)) & (f < fc * np.sqrt(2))
+        if np.any(m):
+            bands.append({"f": fc, "db": round(float(10 * np.log10(
+                max(np.sum(np.abs(g[1:][m]) ** 2 / 2.0), 1e-30) / P_REF ** 2)), 1)})
+    out["octave_bands_db"] = bands
+    print(json.dumps(out, indent=2))
+    return out
+
+
+def cmd_presets(a):
+    d = os.path.join(ROOT, "data")
+    for fn in sorted(os.listdir(d)):
+        if fn.endswith(".json"):
+            try:
+                p = json.load(open(os.path.join(d, fn)))
+                print(f"{fn:28s} {p.get('name', '')}")
+            except Exception as e:  # noqa: BLE001
+                print(f"{fn:28s} (unreadable: {e})")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="exhaustsim", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def common(p, fmax=7000.0, fmax_help="highest harmonic [Hz]"):
+        p.add_argument("--preset", default=DEF_PRESET, help="vehicle preset JSON")
+        p.add_argument("--fmax", type=float, default=fmax, help=fmax_help)
+
+    s = sub.add_parser("sweep", help="render a schedule to WAV")
+    common(s)
+    s.add_argument("--schedule", default="dyno", choices=["idle", "dyno", "gears", "json"])
+    s.add_argument("--rpm", type=float, nargs="+", default=None)
+    s.add_argument("--dur", type=float, default=5.0, help="seconds per segment")
+    s.add_argument("--load", type=float, default=None, help="0..1 (default 1.0, 0.0 for idle)")
+    s.add_argument("--gear", type=int, default=3)
+    s.add_argument("--gears", default="2,3", help="gear list for --schedule gears")
+    s.add_argument("--segments", default="[]", help="JSON segment list")
+    s.add_argument("--fs", type=int, default=48000)
+    s.add_argument("--frame-dt", type=float, default=0.02)
+    s.add_argument("--out", default="out/sweep.wav", help="output WAV path")
+    s.add_argument("--csv", default=None, metavar="FILE",
+                   help="also write a per-frame CSV (time, rpm, load, gear, dba, spl)")
+    s.add_argument("--spl-ref", type=float, default=132.0,
+                   help="dB SPL that maps to 0 dBFS in the WAV (132 = the model's own 20 uPa scale; the EU static-test anchor is a no-load test, see docs/validation.md)")
+    s.add_argument("--noise", dest="noise", action="store_true", default=True)
+    s.add_argument("--no-noise", dest="noise", action="store_false")
+    s.set_defaults(func=cmd_sweep)
+
+    a = sub.add_parser("analyze", help="order spectrum at one operating point")
+    common(a)
+    a.add_argument("--rpm", type=float, default=6000.0)
+    a.add_argument("--load", type=float, default=1.0)
+    a.add_argument("--top", type=int, default=10)
+    a.add_argument("--mic-dist", type=float, default=None)
+    a.add_argument("--mic-offset", type=float, default=None)
+    a.set_defaults(func=cmd_analyze)
+
+    p = sub.add_parser("presets", help="list bundled vehicle presets")
+    p.set_defaults(func=cmd_presets)
+
+    # ---- compare two presets over a shared operating-point grid ------------
+    c = sub.add_parser(
+        "compare", help="compare two presets over a shared rpm / load grid",
+        description="Evaluate two presets at the same operating points (idle, an rpm "
+                    "grid at full load and an rpm x load grid) and print/CSV the "
+                    "levels with delta columns (B - A) against the first preset.")
+    c.add_argument("preset_a", metavar="A.json", help="reference preset JSON")
+    c.add_argument("preset_b", metavar="B.json", help="preset to compare against A")
+    c.add_argument("--out", default="out/compare.csv", metavar="FILE",
+                   help="output CSV path (default: out/compare.csv)")
+    c.add_argument("--fmax", type=float, default=7000.0,
+                   help="highest harmonic evaluated [Hz] (default: 7000)")
+    c.add_argument("--rpm-min", type=float, default=1000.0,
+                   help="first rpm of the full-load grid (default: 1000)")
+    c.add_argument("--rpm-max", type=float, default=8000.0,
+                   help="last rpm of the full-load grid (default: 8000)")
+    c.add_argument("--rpm-step", type=float, default=500.0,
+                   help="rpm step of the full-load grid (default: 500)")
+    c.add_argument("--loads", default="0,0.25,0.5,0.75,1",
+                   help="comma-separated loads for the load grid (default: 0,0.25,0.5,0.75,1)")
+    c.add_argument("--load-rpms", default="3000,6000,8000",
+                   help="comma-separated rpms for the load grid (default: 3000,6000,8000)")
+    c.add_argument("--idle-rpm", type=float, default=None,
+                   help="rpm of the idle point at load 0 (default: preset idle_rpm)")
+    c.set_defaults(func=report.cmd_compare)
+
+    # ---- harmonic order structure at one operating point -------------------
+    o = sub.add_parser(
+        "orders", help="harmonic order table and third-octave band energy",
+        description="List the harmonic orders at one operating point (amplitude in "
+                    "dB SPL, A-weighted contribution, phase), sorted by level, plus "
+                    "1/3-octave-ish band energies.")
+    common(o)
+    o.add_argument("--rpm", type=float, default=6000.0, help="engine speed [rpm]")
+    o.add_argument("--load", type=float, default=1.0, help="throttle load 0..1")
+    o.add_argument("--nmax", type=int, default=20,
+                   help="number of top orders to list (default: 20)")
+    o.set_defaults(func=report.cmd_orders)
+
+    # ---- rpm x load matrix --------------------------------------------------
+    sc = sub.add_parser(
+        "scan", help="rpm x load matrix of dB SPL / dBA (harmonics up to 3 kHz)",
+        description="Evaluate a grid of operating points and print the rpm x load "
+                    "matrix of dB SPL and dBA.  Only harmonics up to --fmax (3 kHz by "
+                    "default) are evaluated to keep this fast.")
+    common(sc, fmax=3000.0,
+           fmax_help="highest harmonic evaluated [Hz] (default: 3000, keeps the scan fast)")
+    sc.add_argument("--rpms", default="1000,3000,6000,8000",
+                    help="comma-separated engine speeds [rpm] (default: 1000,3000,6000,8000)")
+    sc.add_argument("--loads", default="0,0.25,0.5,0.75,1",
+                    help="comma-separated loads (default: 0,0.25,0.5,0.75,1)")
+    sc.add_argument("--out", default=None, metavar="FILE",
+                    help="optional CSV output path for the scanned points")
+    sc.set_defaults(func=report.cmd_scan)
+
+    args = ap.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()
