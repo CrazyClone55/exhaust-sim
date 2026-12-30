@@ -75,6 +75,24 @@ class _NumpyOps:
     def to_numpy(self, x):
         return np.asarray(x)
 
+    def reshape(self, x, shape):
+        return np.reshape(x, shape)
+
+    def expand(self, x, shape):
+        return np.broadcast_to(x, shape)
+
+    def flat_view(self, Y):
+        """(B, nf, n, n) -> (B, nf, n*n) view sharing storage with Y."""
+        return Y.reshape(Y.shape[0], Y.shape[1], -1)
+
+    def pack4(self, y00, y01, y10, y11):
+        """(B, E, nf) x 4 -> (B, nf, E*4), interleaved per edge."""
+        return np.stack([y00, y01, y10, y11], axis=-1).transpose(0, 2, 1, 3).reshape(
+            y00.shape[0], y00.shape[2], -1)
+
+    def index_add(self, Yf, idx, val):
+        np.add.at(Yf, (slice(None), slice(None), np.asarray(idx, int)), val)
+
     # -- physics helpers (delegate to the reference implementation) --------
     def c_sound(self, T, gamma):
         return ph.c_sound(T, gamma)
@@ -153,6 +171,25 @@ class _TorchOps(_NumpyOps):
     def to_numpy(self, x):
         return x.detach().cpu().numpy()
 
+    def reshape(self, x, shape):
+        return x.reshape(shape)
+
+    def expand(self, x, shape):
+        return x.expand(shape)
+
+    def flat_view(self, Y):
+        return Y.view(Y.shape[0], Y.shape[1], -1)
+
+    def pack4(self, y00, y01, y10, y11):
+        t = self.torch
+        return t.stack([y00, y01, y10, y11], dim=-1).permute(0, 2, 1, 3).reshape(
+            y00.shape[0], y00.shape[2], -1)
+
+    def index_add(self, Yf, idx, val):
+        idx_t = self.torch.as_tensor(np.asarray(idx, int), dtype=self.torch.long,
+                                     device=self.device)
+        Yf.index_add_(2, idx_t, val)
+
     # -- physics helpers (torch ports of the same closed forms) ------------
     def c_sound(self, T, gamma):
         return self.torch.sqrt(gamma * ph.R_AIR * T)
@@ -218,7 +255,13 @@ def _seg_matrix_batched(X, T, d, mdot, f, L, loss_a, loss_p,
     u = mdot / (rho * S)
     Z0 = rho * c / S
     w = 2.0 * X.pi * f
-    alpha = X.alpha(f, T, d, p, gamma) + X.packing(f, loss_a, loss_p)
+    # Kirchhoff viscothermal attenuation, reusing c and rho (same expression
+    # as physics.alpha_viscothermal / ops.alpha, fewer ops per segment)
+    a_half = 0.5 * d
+    nu = X.viscous(T) / rho
+    alpha = ((1.0 / (a_half * c)) * X.sqrt(X.pi * f * nu)
+             * (1.0 + (gamma - 1.0) / float(np.sqrt(ph.PR)))
+             + X.packing(f, loss_a, loss_p))
     kp = w / (c + u) - X.I * alpha
     km = w / (c - u) - X.I * alpha
     a = X.exp(-X.I * kp * L)
@@ -250,7 +293,7 @@ def _signature(net, src_nodes, tails, grounded):
     )
 
 
-def _nf_bucket(nf: int, ladder: float = 1.10) -> int:
+def _nf_bucket(nf: int, ladder: float = 1.6) -> int:
     k = int(np.ceil(np.log(max(int(nf), 1)) / np.log(ladder)))
     return int(np.ceil(ladder ** k))
 
@@ -270,28 +313,34 @@ def _eval_group(nets, src_nodes, tails, grounded, freqs, backend=None, mode="sym
     B, nf = freqs.shape
     net0 = nets[0]
     nn = net0.n_nodes
+    ne = len(net0.edges)
     ia = np.array([net0.node_index[e.a] for e in net0.edges], int)
     ib = np.array([net0.node_index[e.b] for e in net0.edges], int)
     nseg = np.array([int(max(1, e.nseg)) for e in net0.edges], int)
     is_res = np.array([bool(e.R_ac > 0 and e.length <= 1e-6) for e in net0.edges])
 
-    def _stack(fn):
-        return X.asarray([[fn(e) for e in net.edges] for net in nets])
-
-    length = _stack(lambda e: e.length + e.end_corr)
-    diam = _stack(lambda e: e.diam)
-    T_in = _stack(lambda e: e.T_in)
-    T_out = _stack(lambda e: e.T_out)
-    mdot = _stack(lambda e: e.mdot)
-    loss_a = _stack(lambda e: e.loss_a)
-    loss_p = _stack(lambda e: e.loss_p)
-    R_ac = _stack(lambda e: e.R_ac)
+    # one host->device block for all per-edge attributes: (B, E, 8)
+    attr = np.empty((B, ne, 8), float)
+    for i, net in enumerate(nets):
+        for j, e in enumerate(net.edges):
+            attr[i, j] = (e.length + e.end_corr, e.diam, e.T_in, e.T_out,
+                          e.mdot, e.loss_a, e.loss_p, e.R_ac)
+    A = X.asarray(attr)
+    length = A[:, :, 0:1]
+    diam = A[:, :, 1:2]
+    T_in = A[:, :, 2:3]
+    T_out = A[:, :, 3:4]
+    mdot = A[:, :, 4:5]
+    loss_a = A[:, :, 5:6]
+    loss_p = A[:, :, 6:7]
+    R_ac = A[:, :, 7:8]
 
     Y = X.zeros_c((B, nf, nn, nn))
+    Yf = X.flat_view(Y)
 
     # lumped series resistances (zero-length junction loss edges)
     for j in np.where(is_res)[0]:
-        g = 1.0 / R_ac[:, j:j + 1]                       # (B, 1)
+        g = 1.0 / R_ac[:, j:j + 1, 0]                    # (B, 1)
         a, b = int(ia[j]), int(ib[j])
         Y[:, :, a, a] += g
         Y[:, :, a, b] -= g
@@ -303,21 +352,34 @@ def _eval_group(nets, src_nodes, tails, grounded, freqs, backend=None, mode="sym
     for mseg in np.unique(nseg[duct]):
         idxs = duct[nseg[duct] == mseg]
         Eg = len(idxs)
-        Ls = (length[:, idxs] / float(mseg))[:, :, None]
-        d_ = diam[:, idxs][:, :, None]
+        K = int(mseg)
+        # per-edge parameters, all broadcast over the K sub-segments:
+        # Tk varies along k, the rest are constant per edge
+        L_e = (length[:, idxs] / float(K))[:, :, None]       # (B, Eg, 1, 1)
+        d_e = diam[:, idxs][:, :, None]
         Ti = T_in[:, idxs][:, :, None]
         To = T_out[:, idxs][:, :, None]
         md = mdot[:, idxs][:, :, None]
         la = loss_a[:, idxs][:, :, None]
         lp = loss_p[:, idxs][:, :, None]
-        Tm = X.zeros_c((B, Eg, nf, 2, 2))
-        Tm[..., 0, 0] = 1.0
-        Tm[..., 1, 1] = 1.0
-        for k in range(int(mseg)):
-            frac = (k + 0.5) / float(mseg)
-            Tk = Ti + (To - Ti) * frac
-            Mk = _seg_matrix_batched(X, Tk, d_, md, fB, Ls, la, lp)
-            Tm = Tm @ Mk
+        frac = X.reshape(X.asarray((np.arange(K) + 0.5) / float(K)), (1, 1, K, 1))
+        shape4 = (B, Eg, K, 1)
+        Tk = Ti + (To - Ti) * frac
+        dB = X.expand(d_e, shape4)
+        mdB = X.expand(md, shape4)
+        LB = X.expand(L_e, shape4)
+        laB = X.expand(la, shape4)
+        lpB = X.expand(lp, shape4)
+
+        def flat(a):
+            return X.reshape(a, (B, Eg * K, 1))
+
+        Mk = _seg_matrix_batched(X, flat(Tk), flat(dB), flat(mdB), fB, flat(LB),
+                                 flat(laB), flat(lpB))
+        Mk = X.reshape(Mk, (B, Eg, K, nf, 2, 2))
+        Tm = Mk[:, :, 0]
+        for k in range(1, K):
+            Tm = Tm @ Mk[:, :, k]
         t11 = Tm[..., 0, 0]
         t12 = Tm[..., 0, 1]
         t21 = Tm[..., 1, 0]
@@ -326,12 +388,12 @@ def _eval_group(nets, src_nodes, tails, grounded, freqs, backend=None, mode="sym
         y01 = (t21 * t12 - t22 * t11) / t12
         y10 = -1.0 / t12
         y11 = t11 / t12
+        # scatter every edge's 2x2 admittance block into Y in one indexed add
+        idx = np.empty(Eg * 4, int)
         for q, j in enumerate(idxs):
             a, b = int(ia[j]), int(ib[j])
-            Y[:, :, a, a] += y00[:, q, :]
-            Y[:, :, a, b] += y01[:, q, :]
-            Y[:, :, b, a] += y10[:, q, :]
-            Y[:, :, b, b] += y11[:, q, :]
+            idx[q * 4:q * 4 + 4] = [a * nn + a, a * nn + b, b * nn + a, b * nn + b]
+        X.index_add(Yf, idx, X.pack4(y00, y01, y10, y11))
 
     p_amb = ph.P_ATM
     gamma = ph.GAMMA
@@ -447,8 +509,11 @@ def transfer_batch(params, eng, rpms, loads, n_maxs, src, backend=None, verbose=
     for key, idxs in groups.items():
         nf_g = int(key[2])
         nn = key[0][0]
-        # cap the dense (B, nf, nn, nn) tensor at ~96 MB of complex128
-        max_B = max(1, int(96e6 / (nf_g * nn * nn * 16)))
+        # cap the dense (B, nf, nn, nn) tensor at ~96 MB of complex128 on the
+        # CPU / numpy path, ~768 MB on CUDA (the GPU has the VRAM to spare and
+        # fewer, larger batches mean far fewer kernel launches)
+        cap = 96e6 if backend[0] == "numpy" else 768e6
+        max_B = max(1, int(cap / (nf_g * nn * nn * 16)))
         for c0 in range(0, len(idxs), max_B):
             chunk = idxs[c0:c0 + max_B]
             rp = np.asarray(rpms, float)[chunk]
