@@ -377,17 +377,26 @@ def _eval_group(nets, src_nodes, tails, grounded, freqs, backend=None, mode="sym
         Mk = _seg_matrix_batched(X, flat(Tk), flat(dB), flat(mdB), fB, flat(LB),
                                  flat(laB), flat(lpB))
         Mk = X.reshape(Mk, (B, Eg, K, nf, 2, 2))
-        Tm = Mk[:, :, 0]
+
+        # 2x2 matmul chain over the K sub-segments, done with explicit
+        # element-wise complex ops: torch's batched `@` on tiny complex128
+        # matrices hits an extremely slow cutlass path (~6 ms per call on GPU),
+        # while component-wise multiply/add is bandwidth-bound and near-free.
+        def comps(M, k):
+            return (M[:, :, k, :, 0, 0], M[:, :, k, :, 0, 1],
+                    M[:, :, k, :, 1, 0], M[:, :, k, :, 1, 1])
+
+        t00, t01, t10, t11 = comps(Mk, 0)
         for k in range(1, K):
-            Tm = Tm @ Mk[:, :, k]
-        t11 = Tm[..., 0, 0]
-        t12 = Tm[..., 0, 1]
-        t21 = Tm[..., 1, 0]
-        t22 = Tm[..., 1, 1]
-        y00 = t22 / t12
-        y01 = (t21 * t12 - t22 * t11) / t12
-        y10 = -1.0 / t12
-        y11 = t11 / t12
+            b00, b01, b10, b11 = comps(Mk, k)
+            t00, t01, t10, t11 = (t00 * b00 + t01 * b10,
+                                  t00 * b01 + t01 * b11,
+                                  t10 * b00 + t11 * b10,
+                                  t10 * b01 + t11 * b11)
+        y00 = t11 / t01
+        y01 = (t10 * t01 - t11 * t00) / t01
+        y10 = -1.0 / t01
+        y11 = t00 / t01
         # scatter every edge's 2x2 admittance block into Y in one indexed add
         idx = np.empty(Eg * 4, int)
         for q, j in enumerate(idxs):
