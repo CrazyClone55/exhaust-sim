@@ -59,9 +59,9 @@ $ python3 -m exhaustsim analyze --rpm 6000 --load 1.0 --top 5
     { "order": 12, "hz": 600.0, "db_peak": 82.7 },
     { "order": 18, "hz": 900.0, "db_peak": 78.9 },
     { "order": 9, "hz": 450.0, "db_peak": 78.0 } ],
-  "noise_spl_db": 92.8, "noise_dba": 90.0, "noise_f_pk_hz": 492.8,
-  "total_spl_db": 106.2, "total_dba": 99.4,
-  "level_summary": "level @ mic: tonal 106.0 dB SPL / 98.9 dBA + broadband 92.8 dB SPL / 90.0 dBA = total 106.2 dB SPL / 99.4 dBA",
+  "noise_spl_db": 92.8, "noise_dba": 81.6, "noise_f_pk_hz": 197.1,
+  "total_spl_db": 106.2, "total_dba": 99.0,
+  "level_summary": "level @ mic: tonal 106.0 dB SPL / 98.9 dBA + broadband 92.8 dB SPL / 81.6 dBA = total 106.2 dB SPL / 99.0 dBA",
   "octave_bands_db": [ { "f": 63, "db": -204.9 }, { "f": 125, "db": 89.2 }, { "f": 250, "db": 105.9 }, ... ]
 }
 ```
@@ -78,9 +78,9 @@ $ python3 -m exhaustsim sweep --schedule idle --dur 1 --out /tmp/readme_idle.wav
 sweeping 1 segment(s), preset=BMW E46 M3 (S54B32) - US-spec stock, research-backed
 {
   "tonal_spl_db": 78.1, "tonal_dba": 62.0,
-  "noise_spl_db": -75.4, "noise_dba": -94.9,
+  "noise_spl_db": -75.3, "noise_dba": -99.5,
   "spl_db": 78.1, "dba": 62.0, "total_spl_db": 78.1, "total_dba": 62.0,
-  "level_summary": "level @ mic: tonal 78.1 dB SPL / 62.0 dBA + broadband -75.4 dB SPL / -94.9 dBA = total 78.1 dB SPL / 62.0 dBA",
+  "level_summary": "level @ mic: tonal 78.1 dB SPL / 62.0 dBA + broadband -75.3 dB SPL / -99.5 dBA = total 78.1 dB SPL / 62.0 dBA",
   "path": "/tmp/readme_idle.wav", "peak_dbfs": -46.1, "spl_ref_db": 132.0, "clipped": false,
   "csv": {"path": "/tmp/readme_idle.csv", "rows": 21},
   "duration_s": 1.0000208333333334, "elapsed_s": 2.3,
@@ -284,7 +284,7 @@ $ python3 tests/test_js_parity.py
    3000 rpm load 0.00: broadband py  -9.50 js  -9.50 | total py  83.25/ 72.05 js  83.25/ 72.05 dB SPL/dBA (d=0.120) | f_pk py    20.3 js    20.3 Hz
    3000 rpm load 0.50: broadband py  43.90 js  43.90 | total py  97.50/ 88.83 js  97.50/ 88.83 dB SPL/dBA (d=0.011) | f_pk py   107.2 js   107.2 Hz
    4500 rpm load 0.15: broadband py  37.82 js  37.82 | total py  85.38/ 74.39 js  85.38/ 74.39 dB SPL/dBA (d=0.022) | f_pk py    82.9 js    82.9 Hz
-   6000 rpm load 1.00: broadband py  92.76 js  92.76 | total py 106.20/ 99.45 js 106.20/ 99.45 dB SPL/dBA (d=0.000) | f_pk py   492.8 js   492.8 Hz
+   6000 rpm load 1.00: broadband py  92.76 js  92.76 | total py 106.20/ 99.00 js 106.20/ 99.00 dB SPL/dBA (d=0.004) | f_pk py   197.1 js   197.1 Hz
    7000 rpm load 0.00: broadband py  27.76 js  27.76 | total py  92.33/ 85.72 js  92.33/ 85.72 dB SPL/dBA (d=0.052) | f_pk py    59.3 js    59.3 Hz
    7900 rpm load 1.00: broadband py  97.99 js  97.99 | total py 104.75/100.76 js 104.75/100.76 dB SPL/dBA (d=0.000) | f_pk py   565.6 js   565.6 Hz
    max delta 0.121 dB (tolerance 0.3 dB)
@@ -296,8 +296,8 @@ $ python3 tests/test_js_parity.py
 -- variant totals: dispersion + loss_scale + junction floor + T_part gain + source_flow=net
    3000 rpm load 0.00: broadband py  -2.60 js  -2.60 | total py  86.84/ 78.63 js  86.84/ 78.63 dB SPL/dBA (d=0.120) | f_pk py    27.2 js    27.2 Hz
    4500 rpm load 0.15: broadband py  41.88 js  41.88 | total py  84.06/ 73.75 js  84.06/ 73.75 dB SPL/dBA (d=0.013) | f_pk py   100.9 js   100.9 Hz
-   6000 rpm load 1.00: broadband py  92.84 js  92.84 | total py 100.27/ 94.29 js 100.27/ 94.29 dB SPL/dBA (d=0.000) | f_pk py   494.8 js   494.8 Hz
-   max delta 0.120 dB (tolerance 0.3 dB)
+   6000 rpm load 1.00: broadband py  92.84 js  92.84 | total py 100.27/ 92.56 js 100.27/ 92.56 dB SPL/dBA (d=0.004) | f_pk py   197.9 js   197.9 Hz
+   max delta 0.213 dB (tolerance 0.3 dB)
 -- variant: firing dispersion (deg + amp) + slow cam flank
    3000 rpm load 0.00: SPL py  83.08 js  83.08 (d=0.000) | dBA py  71.79 js  71.79 (d=0.000) | mdot rel 1.9e-07 T 0.00 K
    4500 rpm load 0.15: SPL py  86.07 js  86.07 (d=0.000) | dBA py  75.83 js  75.83 (d=0.000) | mdot rel 1.1e-13 T 0.00 K
@@ -306,8 +306,8 @@ $ python3 tests/test_js_parity.py
 -- variant totals: firing dispersion (deg + amp) + slow cam flank
    3000 rpm load 0.00: broadband py -10.72 js -10.72 | total py  83.08/ 71.79 js  83.08/ 71.79 dB SPL/dBA (d=0.120) | f_pk py    19.6 js    19.6 Hz
    4500 rpm load 0.15: broadband py  37.67 js  37.67 | total py  86.07/ 75.83 js  86.07/ 75.83 dB SPL/dBA (d=0.023) | f_pk py    82.5 js    82.5 Hz
-   6000 rpm load 1.00: broadband py  92.80 js  92.80 | total py 105.76/ 99.01 js 105.76/ 99.01 dB SPL/dBA (d=0.000) | f_pk py   493.4 js   493.4 Hz
-   max delta 0.120 dB (tolerance 0.3 dB)
+   6000 rpm load 1.00: broadband py  92.80 js  92.80 | total py 105.76/ 98.50 js 105.76/ 98.50 dB SPL/dBA (d=0.004) | f_pk py   197.3 js   197.3 Hz
+   max delta 0.213 dB (tolerance 0.3 dB)
 -- variant: loss_scale<1 + source_flow=out + muffler core tube
    3000 rpm load 0.00: SPL py  81.83 js  81.83 (d=0.000) | dBA py  74.65 js  74.65 (d=0.000) | mdot rel 1.5e-07 T 0.00 K
    4500 rpm load 0.15: SPL py  97.06 js  97.06 (d=0.000) | dBA py  92.23 js  92.23 (d=0.000) | mdot rel 8.6e-14 T 0.00 K
@@ -316,7 +316,7 @@ $ python3 tests/test_js_parity.py
 -- variant totals: loss_scale<1 + source_flow=out + muffler core tube
    3000 rpm load 0.00: broadband py  -0.22 js  -0.22 | total py  81.83/ 74.65 js  81.83/ 74.65 dB SPL/dBA (d=0.120) | f_pk py    30.1 js    30.1 Hz
    4500 rpm load 0.15: broadband py  43.40 js  43.40 | total py  97.06/ 92.23 js  97.06/ 92.23 dB SPL/dBA (d=0.011) | f_pk py   108.6 js   108.6 Hz
-   6000 rpm load 1.00: broadband py  92.87 js  92.87 | total py 112.55/105.71 js 112.55/105.71 dB SPL/dBA (d=0.000) | f_pk py   495.7 js   495.7 Hz
+   6000 rpm load 1.00: broadband py  92.87 js  92.87 | total py 112.55/105.60 js 112.55/105.60 dB SPL/dBA (d=0.004) | f_pk py   198.3 js   198.3 Hz
    max delta 0.120 dB (tolerance 0.3 dB)
 PARITY OK (max delta 0.066 dB / tonal, 0.121 dB / total; tolerance 0.15 / 0.3 dB)
 ```
@@ -342,16 +342,19 @@ also checks two modified presets against live Python: the knobs that are off by 
   absolute level survives export and two files are comparable; if the signal would exceed
   full scale the file is rescaled and `"clipped": true` is reported.
 - The broadband noise model has its own empirical constant `sim.noise_k` = 0.0045 (the code
-  default is 0.02). At 6000 rpm WOT it puts broadband 92.8 dB SPL / 90.0 dBA under the
-  106.0 / 98.9 tonal level (13.2 dB down in SPL), so the total is 106.2 dB SPL / 99.4 dBA.
-  It is a Lighthill `U^8 D^2` scaling with Strouhal shaping (`f_pk = St·U_pk/D`, 40–6000 Hz
-  clamp): the spectral shape is `q/(1+q²)^1.5` with a 4th-order ceiling at 8 kHz, i.e.
-  −12 dB/oct above `f_pk` and steeper above 8 kHz, which replaced the old `(1+q²)^0.75`
-  shape whose near-flat high-frequency shelf was heard as hiss/static at high rpm. Bands
-  above 6 kHz at 8000 rpm WOT fell by 16–60 dB (worst case 16–24 kHz −75 dB) while the
-  level below 3 kHz is unchanged. Calibrated only to sit 10–15 dB below the tonal level at
-  WOT; see `exhaustsim/noise.py`, `tests/test_noise.py` and
-  `test_broadband_high_frequency_roll_off`.
+  default is 0.02). At 6000 rpm WOT it puts broadband 92.8 dB SPL / 81.6 dBA under the
+  106.0 / 98.9 tonal level (13.2 dB down in SPL), so the total is 106.2 dB SPL / 99.0 dBA.
+  It is a Lighthill `U^8 D^2` scaling with Strouhal shaping on the cycle-mean exit
+  velocity (`f_pk = St·U_mean/D`, 40–6000 Hz clamp, 197 Hz at 6000 rpm WOT): the
+  spectral shape is `q/(1+q²)^2` with a 4th-order ceiling at 8 kHz, i.e. −18 dB/oct
+  above `f_pk` and steeper above 8 kHz. Both the `(1+q²)^0.75` shape and the earlier
+  `f_pk = St·U_pk/D` peak (493 Hz at 6000 rpm WOT) put the broadband on top of the
+  tonal orders from 400 Hz to 6 kHz — a hiss that grew with rpm (8th-power law) and
+  vanished at load = 0. The broadband's A-weighted level at 6000 rpm WOT fell from
+  90.0 to 81.6 dBA with the SPL calibration unchanged. Calibrated only to sit
+  10–15 dB below the tonal level at WOT; see `exhaustsim/noise.py`,
+  `tests/test_noise.py`, `test_broadband_high_frequency_roll_off` and
+  `test_broadband_does_not_dominate_mid_high_bands`.
 
 ## Known limitations and unvalidated items
 

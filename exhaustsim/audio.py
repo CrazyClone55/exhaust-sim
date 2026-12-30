@@ -11,7 +11,7 @@ export is the sum of both, and because they are uncorrelated their powers add:
 analyze, scan) to report ``total_spl_db`` / ``total_dba`` next to the tonal
 numbers.  The broadband A-weighted level is estimated with
 ``noise_aweight_offset`` — the A-weighting applied to the noise spectrum shape
-of ``noise.flow_state`` (peak at f_pk = St * U_pk / D) on a 1/3-octave band
+of ``noise.flow_state`` (peak at f_pk = St * U_mean / D) on a 1/3-octave band
 grid — so the number is available per frame without rendering audio; it agrees
 with the exact FFT A-weighting of the rendered noise to within ~0.2 dB.
 """
@@ -127,7 +127,7 @@ def combine_spl(tonal_db, noise_db):
 def noise_shape_power(f, f_pk):
     """Power spectrum shape of the broadband noise (mirrors noise.flow_noise).
 
-    Amplitude shape is q / (1 + q^2)^1.5 / (1 + (f/8000)^4) with q = f / f_pk,
+    Amplitude shape is q / (1 + q^2)^2 / (1 + (f/8000)^4) with q = f / f_pk,
     zero below 25 Hz; this returns the power shape.  f_pk is clamped to the
     range flow_noise uses for the shaping filter, so the result matches the
     rendered spectrum.  Keep in step with noise.noise_shape_amplitude.
@@ -141,7 +141,7 @@ def noise_aweight_offset(f_pk):
 
     Splits the noise power over 1/3-octave bands according to the spectral
     shape, then sums the band powers weighted by the A-weighting at the band
-    centre.  Depends only on f_pk = St * U_pk / D, i.e. on the operating point.
+    centre.  Depends only on f_pk = St * U_mean / D, i.e. on the operating point.
     """
     k = 2.0 ** (1.0 / 6.0)
     acc = 0.0
