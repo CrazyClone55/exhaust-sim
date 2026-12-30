@@ -355,6 +355,19 @@ also checks two modified presets against live Python: the knobs that are off by 
 
 ## Known limitations and unvalidated items
 
+- **V6 bank balance is weaker than reality.** With no cross-branch stub (`hpipe.enabled` false
+  for the 350Z, whose stock system is a Y-merge) the network has no path to cancel the
+  bank-antisymmetric channel, so the V6's 1.5th order radiates as a dipole and reads only
+  ~2.4 dB below the firing order (the E46, with its H-pipe, is 18 dB down). Treat the
+  half-orders on the 350Z preset as over-estimated.
+- **The 350Z exit diameter is a noise-law compromise.** The real tips are 101 mm OD / 57 mm
+  pipe, but the `U^8` flow-noise term with 57 mm exits predicts ~118 dBA broadband (it was
+  fitted on the E46's four 60 mm tips), so the preset uses 89 mm as the acoustic exit
+  diameter, which gives 91.2 dB SPL broadband and leaves the tonal chain untouched. It is
+  not a measured exit area; it is a fudge to keep the un-rescaled broadband law sane.
+- **All S4 exhaust lengths and both cars' muffler internals are estimates.** See the
+  "estimates" lists in `research/vq35de_350z.md` and `research/ea837_s4.md`; the maker's
+  box internals, cat length and WOT backpressure are not published.
 - **The broadband law is fitted on the E46 and not rescaled per engine.** `sim.noise_k` is
   the same 0.0045 in every preset and the tip-flow scaling does the rest. At 6000 rpm WOT
   the broadband sits 17 dB below the tonal for the 350Z, 14 dB for the E46 and only 7.4 dB
