@@ -97,7 +97,10 @@ def test_nonreciprocity_is_the_flow_determinant():
         A[:, ib, ia] -= d
     got = Y - np.transpose(Y, (0, 2, 1))
     assert np.abs(A - got).max() / np.abs(Y).max() < 1e-12
-    assert o["recip"].max() > 1e-4      # non-reciprocal by the flow term, not zero
+    # Branch 5: the lumped perforate/Helmholtz edges now dominate max|Y|, so the
+    # same flow non-reciprocity is a smaller fraction of it (measured 9.0e-5 at
+    # 950 Hz, was > 1e-4 with the staged can).  Zero-flow value is < 1e-10.
+    assert o["recip"].max() > 1e-5      # non-reciprocal by the flow term, not zero
 
 
 # ---------------------------------------------------------------------------

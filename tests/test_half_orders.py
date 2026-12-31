@@ -31,7 +31,25 @@ from exhaustsim import report, source
 from exhaustsim.sweep import engine_from_dict
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-STOCK = json.loads((ROOT / "data" / "e46m3_stock.json").read_text())
+_RAW_STOCK = json.loads((ROOT / "data" / "e46m3_stock.json").read_text())
+
+
+def _symmetric_header(p):
+    """Restore equal-length primaries for the symmetric-bank identities.
+
+    The shipped stock preset carries the Branch 5 as-built header spread
+    (primary_L = [316, 336, 296] mm, research/e46m3_exhaust_internals.md
+    S3.1) which leaks half orders at high rpm by design; the algebra below
+    guards the symmetric case, and test_header_primary_asymmetry_revives_half_orders
+    guards the asymmetric one.
+    """
+    q = copy.deepcopy(p)
+    q["exhaust"]["header"]["primary_L"] = 316.0
+    q["exhaust"]["header"].pop("primary_spread_mm", None)
+    return q
+
+
+STOCK = _symmetric_header(_RAW_STOCK)
 FLOOR = json.loads((ROOT / "research" / "swri_half_order_floor.json").read_text())
 EVEN_FIRING_POS = [0, 4, 2]          # bank-A cylinders in the 6-step cycle
 MEAS_FRAC_100 = 0.273
@@ -87,6 +105,17 @@ def test_bank_level_geometry_cannot_populate_half_orders(name, mods):
     """Existing symmetric/asymmetric geometry only moves n % 6 == 3 lines."""
     f = _half_fraction(_preset(**mods), 749.3, 1.0, 12)
     assert f < 1e-18, name
+
+
+def test_header_primary_asymmetry_revives_half_orders():
+    """Branch 5 finding 3: a +-20 mm primary spread breaks the exact
+    three-cylinder phasor cancellation, so the shipped preset is no longer
+    exactly zero on n % 3 != 0 while the equal-length build still is."""
+    sym = _half_fraction(STOCK, 6000.0, 1.0, 12)
+    asym = _half_fraction(_RAW_STOCK, 6000.0, 1.0, 12)
+    assert sym < 1e-18
+    assert asym > 1e-8, f"primary_L spread must revive half orders, got {asym:.3e}"
+    assert asym < 1e-2, f"half-order leak {asym:.3e} is larger than a +-20 mm spread"
 
 
 def test_timing_dispersion_reaches_measured_population():

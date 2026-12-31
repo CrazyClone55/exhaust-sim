@@ -40,6 +40,10 @@ from exhaustsim.sweep import engine_from_dict
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 STOCK = json.loads((ROOT / "data" / "e46m3_stock.json").read_text())
+# symmetric-bank identities: undo the Branch 5 +-20 mm primary spread here
+# (the asymmetric effect has its own test in test_half_orders.py)
+STOCK["exhaust"]["header"]["primary_L"] = 316.0
+STOCK["exhaust"]["header"].pop("primary_spread_mm", None)
 
 # --- digitised measurement side -------------------------------------------
 # Panel B (0-300 Hz narrowband, 1.454 Hz bins) of the SwRI inline-6 report,
@@ -121,12 +125,30 @@ def test_measured_series_is_flat_in_order():
 
 # --- 2./3. transmission: monopole slope, H-pipe shunt ----------------------
 def test_symmetric_channel_has_monopole_low_frequency_slope():
+    # The claim is about the transmission/radiation chain (docs/
+    # resonance_100hz_analysis.md), so evaluate it on the non-topology fallback
+    # build: the Branch 5 cavity topology adds the can + tailpipe Helmholtz pole
+    # (below, measured at ~37.5 Hz), and below a shunt compliance a flow-source
+    # channel rises 12 dB/oct, which is geometry, not a chain defect.
     p = _preset()
+    for comp in ("resonator", "muffler"):
+        p["exhaust"][comp].pop("topology", None)
     ns, f, G = _channels(p, 749.3, 1.0, 24)
     s = DB(G["sym"])
     # |G_sym| ~ w (monopole far field at fixed volume velocity): 5.9-8 dB/oct.
     slope = (s[5] - s[2]) / np.log2(f[5] / f[2])
     assert 5.0 < slope < 9.5, f"{slope:.1f} dB/oct over {f[2]:.1f}-{f[5]:.1f} Hz"
+
+
+def test_topology_adds_the_can_tailpipe_helmholtz_pole():
+    ns, f, G = _channels(_preset(), 749.3, 1.0, 24)
+    s = DB(G["sym"])
+    i_pk = 2 + int(np.argmax(s[2:9]))
+    assert 30.0 < f[i_pk] < 45.0, f"can+tailpipe pole at {f[i_pk]:.1f} Hz"
+    slope = (s[5] - s[2]) / np.log2(f[5] / f[2])
+    assert 10.5 < slope < 14.0, (
+        f"below the pole the flow source works into the cavity compliance: "
+        f"{slope:.1f} dB/oct (want ~12)")
 
 
 def test_hpipe_stub_shunts_the_antisymmetric_channel_at_n3():

@@ -73,8 +73,55 @@ def my_edge_M(e: Edge, f):
     return M
 
 
+def my_lumped_Z(e: Edge, f, p=ph.P_ATM, gamma=ph.GAMMA):
+    """Own reimplementation of the Branch 5 lumped impedances Z(f).
+
+    Independent of ``exhaustsim.network.lumped_impedance``: Helmholtz side
+    branch (Rayleigh/Kinsler & Frey, 1.7 a end correction, Kirchhoff
+    boundary-layer resistance), perforate wall segment (Sullivan & Crocker,
+    0.85 d end correction, 1/phi normalisation) and a pure baffle-turn
+    resistance.  The analytic limits of these formulas are checked in
+    ``tests/test_muffler_graph.py``.
+    """
+    w = 2.0 * np.pi * np.asarray(f, float)
+    T = float(e.T_in)
+    rho = float(ph.density(p, T))
+    c = float(ph.c_sound(T, gamma))
+    mu = float(ph.dynamic_viscosity(T))
+    pr = e.Z_params or {}
+    if e.Z_model == "helmholtz":
+        a = 0.5 * float(pr["neck_d"])
+        S = np.pi * a * a
+        Le = float(pr["neck_L"]) + 1.7 * a
+        C = float(pr["volume_L"]) / (rho * c * c)
+        R = np.sqrt(2.0 * rho * mu * w) * Le / (S * a) + float(pr.get("loss", 0.0)) * rho * c / S
+        return R + 1j * w * rho * Le / S + 1.0 / (1j * w * C)
+    if e.Z_model == "perforate_seg":
+        a_h = 0.5 * float(pr["hole_d"])
+        Le = float(pr["wall_m"]) + 0.85 * float(pr["hole_d"])
+        R = np.sqrt(2.0 * rho * mu * w) * Le / a_h + float(pr.get("loss", 0.0)) * rho * c
+        z_p = (1.0 / float(pr["porosity"])) * (R + 1j * w * rho * Le)
+        return z_p / (np.pi * float(pr["d_core"]) * float(pr["seg_len"]))
+    if e.Z_model == "resistance":
+        return np.full(w.shape, complex(float(pr["R"]), 0.0))
+    raise ValueError(f"audit: unknown lumped Z_model {e.Z_model!r}")
+
+
 def my_edge_Y(e: Edge, f):
     """Y with U positive leaving each node."""
+    if e.kind in ("lumped_shunt", "lumped_series"):
+        # Branch 5 lumped edges: series impedance between a and b, or a
+        # one-port shunt to the p = 0 reference on node a (b empty).
+        g = 1.0 / my_lumped_Z(e, f)
+        Y = np.zeros((f.size, 2, 2), complex)
+        if e.kind == "lumped_series":
+            Y[:, 0, 0] = g
+            Y[:, 0, 1] = -g
+            Y[:, 1, 0] = -g
+            Y[:, 1, 1] = g
+        else:
+            Y[:, 0, 0] = g
+        return Y
     if e.R_ac > 0 and e.length <= 1e-6:
         g = np.ones(f.size) / e.R_ac
         Y = np.empty((f.size, 2, 2), complex)
