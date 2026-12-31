@@ -149,6 +149,14 @@ grid stays fast).
 | `--noise` / `--no-noise` | on | add the broadband flow-noise model |
 | `--overrun` / `--no-overrun` | on | add the overrun afterfire pop model (rapid lift-off above 3500 rpm; see "Stochastic source" below) |
 | `--backend` | auto | batched solver backend: `auto` (torch+CUDA if available, else numpy), `numpy`, `torch`; env `EXHAUSTSIM_BACKEND` sets the same default. `EXHAUSTSIM_BATCH=0` forces the legacy per-frame loop |
+| `--solver` | `linear` | wave solver: `linear` (frequency-domain 2-port network) or `td` (nonlinear 1-D Euler finite-volume solver, Branch 4; see below). `sweep` and `analyze` only |
+| `--td-dx` | 0.06 | TD grid spacing in the ducts (m) |
+| `--td-dx-dia` | 0.012 | TD cell length for collapsed `R_ac` diaphragms (m) |
+| `--td-cfl` | 0.45 | TD CFL number |
+| `--td-n-per` | 64 | TD samples per 720° cycle used for harmonic extraction |
+| `--td-cycles` | 8 | TD cycles advanced per operating point (clamped up to `--td-min-cycles`) |
+| `--td-min-cycles` | 3 | TD minimum cycles per operating point |
+| `--td-tol` | 1e-3 | TD per-order cycle-to-cycle convergence tolerance (reported as `dA_max`; the run stops after `--td-cycles` regardless, `converged` flags whether it met the tolerance) |
 
 `python3 -m exhaustsim analyze [--rpm 6000] [--load 1.0] [--top 10] [--mic-dist M]
 [--mic-offset M]` — order spectrum, octave-band energies and total SPL/dBA at one
@@ -279,6 +287,11 @@ exhaustsim/
   intake.py     intake tract as a second (5-node) network: airbox Helmholtz,
                 runner quarter-wave, throttle resistance, mean-flow duct loss,
                 mic transfer and harmonic ladder
+  td.py         nonlinear quasi-1-D Euler FV solver (Branch 4): MUSCL/minmod +
+                HLLC + SSP-RK2, variable-area grid, 0-D junctions, valve inflow,
+                radiating tail, cycle harvest + harmonic extraction
+  td_torch.py   PyTorch mirror of td.rhs/step/dt_cfl/advance (device-agnostic,
+                optional; numpy parity 1e-14..1e-20, guarded import)
   audio.py      WAV export with fixed SPL->dBFS map, SPL/dBA, order tables
   report.py     compare/orders/scan commands and CSV writers
   __main__.py   argparse CLI: sweep, analyze, presets, compare, orders, scan
@@ -625,6 +638,51 @@ measured S54 data, and they trade against runner length, airbox volume and `cd`.
 is likewise a model-side choice, not a measured ratio — the −6 dB of the design note came from a
 7.5 m pass-by figure. Read intake peaks, Q values and the intake contribution as
 order-of-magnitude, and see `docs/research/branch3_exterior_intake.md` §8 for the full record.
+
+## Nonlinear time-domain solver (`--solver td`, Branch 4)
+
+`--solver td` replaces the frequency-domain 2-port solve with a nonlinear quasi-1-D Euler
+finite-volume march (`exhaustsim/td.py`; design study `docs/research/branch4_nonlinear_td.md`,
+method summary `docs/physics.md` §8). Everything else (source waveform, synthesis, noise,
+overrun, WAV export, CLI reporting) is the same code path as `--solver linear`, which stays
+the default and is bit-identical to before (`tests/test_td_integration.py` hashes the
+`analyze` JSON).
+
+Per operating point the solver: builds the full two-bank variable-area grid
+(`build_td_grid`, `--td-dx`/`--td-dx-dia`), warm-starts from the linear harmonic field
+(`network.field_at_cells`), drives the six valve faces with the existing `source.bank_source`
+mass-flow pulse scaled so the cycle mean matches the operating point (`td.valve_mass_flow`),
+advances whole 720° cycles with `dt_cfl` + integer substeps (`td.harvest_cycle`) and projects
+the tail volume velocity onto engine orders (`td.tail_far_field_harmonics`) for the usual
+`synthesize` path. `sim.dispersion` is not applied on the TD path (a stateful march cannot
+reproduce the ±dispersion power average).
+
+Measured (numpy float64, 1 CPU core, default grid 184 cells, 8 cycles):
+
+| quantity | value |
+|---|---|
+| `analyze --solver td` 6000 rpm WOT | **108.1 dB SPL / 101.0 dBA** (linear: 109.4 / 102.2), top order 6 @ 300 Hz |
+| run time, one operating point | 42.7 s (30387 steps) |
+| grid sanity (stock preset, `--td-dx 0.06`) | 184 cells, 6 valve faces, 4 tails, 22 junction faces |
+| Sod shock tube (n=400) | L1 ρ 2.4e-3, overshoot 0.50 %, floor trips 0 |
+| smooth acoustic packet order (minmod) | 1.81–1.89 (ρ, p, u) |
+| energy drift, closed lossless duct, 10⁴ steps | 8.8e-16 |
+| linear-limit parity, 1 % WOT, n=6 | −1.28 dB / −11.3° (6000 rpm WOT), +0.41 dB / −11.2° (3000 rpm half load) |
+| linear-limit parity, n=3 | −8.47 dB / +0.5° (6000 rpm), −2.29 dB / −46.7° (3000 rpm) |
+
+Known TD residuals (documented in `tests/test_td_integration.py`, not tuned away): the TD
+uses one relaxation time for wall loss (`f_ref`, default 6·f_cycle) where the linear network
+applies per-order α(f), so the third-order family that survives two-bank cancellation is
+several dB low; the TD mean gas temperature runs ≈66 K above the linear cooling curve; and
+the exhaust-only grid omits the intake-radiated term (~0.6 dB on order 6). The
+`tests/test_td_integration.py` parity test asserts a 10 dB / 55° envelope around these
+measured values plus a null-order guard; it is a regression net, not a 1 dB claim.
+
+`exhaustsim/td_torch.py` mirrors `rhs`/`step`/`dt_cfl`/`advance` in PyTorch (float64,
+device-agnostic, guarded import; numpy parity 1e-14–1e-20, floors identical). On CPU it is
+slower than numpy (≈2.2 vs 1.0 ms per rhs on the 968-cell grid, kernel-launch bound) — it
+exists for CUDA; the harvest loop itself still runs on numpy, the torch hook is at kernel
+level (`backend.td_advance`).
 
 ## Known limitations and unvalidated items
 

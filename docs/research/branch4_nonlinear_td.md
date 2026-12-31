@@ -1,5 +1,21 @@
 # Branch 4 research: nonlinear 1-D time-domain Euler solver as the primary path
 
+> **Implementation status (2026-12-31):** implemented in `exhaustsim/td.py` (+ `td_torch.py`)
+> and wired as `--solver td` (README "Nonlinear time-domain solver", `docs/physics.md` §8).
+> Implemented: quasi-1-D Euler, MUSCL/minmod, HLLC, SSP-RK2, well-balanced area source,
+> wall heat-transfer ODE, 0-D junctions, valve inflow from `source.bank_source`, radiating
+> tail (real part of the radiation impedance at `f_ref` + inertance end correction),
+> FD harmonic warm start (`network.field_at_cells`), cycle harvest + harmonic extraction,
+> torch mirror of rhs/step.
+> Not implemented / approximations: single relaxation time for wall loss instead of
+> per-order α(f) (the main source of the residual linear-limit gap at order 3, −8.5 dB /
+> +0.5° at 6000 rpm); no reactive tail impedance or FIR reflection filter (measured ≤ 0.5 dB);
+> no backflow enforcement on negative valve flow; no dispersion term on the TD path;
+> 0-D junction without its own density/energy equation; the harvest loop runs on numpy, the
+> torch path is a kernel-level hook; timing 42.7 s per operating point at 184 cells, 8 cycles.
+> Validation results and residuals: `docs/physics.md` §8 and `tests/test_td_integration.py`.
+
+
 Design reference for `exhaustsim`, written to be pasted into Python. `[n]` → **Sources** at the end. **†** = computed here from the formula
 (`~/.hermes/cache/scratch/branch4_numbers.py`); **⚠** = estimate or out-of-validity extrapolation, re-check numerically; **(repo)** = read from this repo on
 `feat/exterior-acoustics-and-intake`. Conventions as in the code: `γ = 1.35`, `R = 287.05`, `p_amb = 101325 Pa`; `U = [ρ, ρu, ρE]` area-weighted; mean flow

@@ -602,3 +602,71 @@ impulse response — the Python renderer is authoritative.
 Caveat: this is a phenomenological stochastic model, not a reacting-flow/CFD simulation of
 afterfire. The trigger, rate, gain distribution, burble fraction and bank mix are
 assumptions; only the network response that shapes each pop is the model's own physics.
+
+## 8. Nonlinear 1-D time-domain solver (Branch 4, `--solver td`)
+
+`exhaustsim/td.py` is an independent nonlinear solver used when `--solver td` is selected;
+the frequency-domain path of §2–§7 is unchanged and remains the default. Design study and
+source notes: `docs/research/branch4_nonlinear_td.md`.
+
+**Governing equations.** Quasi-1-D Euler with variable area in conservation form,
+`U = [Aρ, Aρu, AρE]` per cell, `γ = 1.35`:
+`∂_t(Aρ) + ∂_x(Aρu) = 0`, `∂_t(Aρu) + ∂_x[A(ρu² + p)] = p dA/dx − r_lin Aρu − (Darcy)`,
+`∂_t(AρE) + ∂_x[A u (ρE + p)] = −(heat transfer to wall)`, with `p = (γ−1)(ρE − ½ρu²)`
+and `T = p/(ρR)`. The area source `p dA/dx` is discretised well-balanced (a static
+uniform-pressure state has zero RHS to ~1e-13). Wall temperature is a per-cell ODE
+`C_w dT_w/dt = hP(T − T_w) + h_o P(T_amb − T_w)` with Dittus–Boelter
+`Nu = 0.023 Re^0.8 Pr^0.4` (laminar floor 3.66).
+
+**Discretisation.** Cell-centred finite volumes on a two-bank grid built from the same
+`geometry.build_network` edges (`build_td_grid`): each edge becomes `ceil((L + end_corr)/dx)`
+cells, collapsed `R_ac` diaphragms become short cells (`--td-dx-dia`), and grid lengths
+include `end_corr` so the linear deck's acoustic length is matched. MUSCL reconstruction in
+primitive variables with the minmod limiter (`order` 1 or 2) and HLLC flux with
+Einfeldt/Davis wave speeds; SSP-RK2 (Heun) time integration with density/pressure floors
+(counted in `stats`). Time step `dt_cfl = cfl·min(dx/(|u|+c))`, integer substeps per sample.
+Wall loss is a single linear relaxation at `f_ref` (default `6·f_cycle`, the dominant
+radiated order) — a deliberate approximation to the frequency-dependent Kirchhoff
+`alpha(f)` of §2; packing attenuation is applied to the momentum perturbation about the
+operating-point mean flow so the mean flow is not damped.
+
+**Boundaries.** Valve faces impose the `source.bank_source` mass-flow pulse (scaled so the
+cycle mean equals the operating-point `mdot_bank`) at the cylinder gas temperature. Junction
+nodes use a 0-D characteristic condition: `p_J = Σ_j A_j (p_j/(ρ_j c_j) − u_j) / Σ_j A_j/(ρ_j c_j)`
+with mass-conserving ghost states and a common mass-flux-weighted mixing stagnation
+temperature. The tail face radiates with the real part of `physics.radiation_impedance_norm`
+at `f_ref` plus a hot-gas inertance end correction
+`0.6133 a ρ_amb/ρ_loc`; the reactive mouth term and a FIR reflection filter are not
+implemented (measured effect on the linear far field: ≤ 0.5 dB, ≤ 7°).
+
+**From TD to the audio chain.** `network.field_at_cells` evaluates the linear harmonic
+solution at the cell centres (peak phasors, `e^{+jωt}`, `t = 0` at crank angle `θ = 0`,
+matching `source`/`sweep.synthesize`) and `td.init_from_field` builds the warm-start state
+from it (with a runner-field Mach cap / pressure floor fallback for finite-amplitude WOT
+starts). `td.harvest_cycle` advances whole 720° cycles to periodic steady state and
+`td.extract_harmonics` projects the tail cell volume velocity; `td.tail_far_field_harmonics`
+applies the same far-field factor as the linear path, and the resulting per-tail complex
+`A_n` feed the unchanged `synthesize`/WAV chain. `sim.dispersion` is not applied on the TD
+path.
+
+**Verification (`tests/test_td_scheme.py`, `tests/test_td_integration.py`,
+`tests/test_td_torch.py`, `tests/test_td_warm_start.py`).** Sod shock tube n = 400:
+L1 density error 2.4e-3, overshoot 0.50 % of the jump, all floors zero; pressure order
+through the shock 1.02 (density order ~0.8, contact-limited — minmod smears the contact);
+smooth acoustic packet order 1.81–1.89; energy drift 8.8e-16 over 10⁴ steps in a closed
+lossless duct; positivity (zero floor trips) on a full 6000 rpm stock-grid cycle.
+**Linear-limit
+parity** (1 % WOT, 118-cell grid, 8 cycles): order 6 matches the linear network to
+−1.28 dB / −11.3° at 6000 rpm WOT and +0.41 dB / −11.2° at 3000 rpm half load; order 3
+differs by −8.47 dB / +0.5° and −2.29 dB / −46.7°. Residual causes, measured not tuned:
+a single relaxation time versus per-order `alpha(f)` (TD order 6 responds to `r_lin` with
+exactly the linear network's α-sensitivity, −6.57 vs −6.58 dB per 1.414×), a +66 K mean gas
+temperature offset relative to the linear cooling curve, and the intake-radiated term the
+exhaust-only grid omits (~0.6 dB / 4° on order 6). Full amplitude, 6000 rpm WOT:
+108.1 dB SPL / 101.0 dBA versus 109.4 / 102.2 linear, top order 6 at 300 Hz; 42.7 s for
+8 cycles at 184 cells (numpy float64, one core).
+
+`exhaustsim/td_torch.py` mirrors `rhs`/`step`/`dt_cfl`/`advance` in PyTorch float64 with
+device-agnostic tensors and numpy parity 1e-14–1e-20 (identical floors); on CPU it is
+≈2× slower than numpy on the 968-cell grid (kernel-launch bound). The harvest loop still
+runs on numpy; `backend.td_advance` is the kernel-level hook for a CUDA path.

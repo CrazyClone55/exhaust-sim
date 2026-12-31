@@ -4,12 +4,12 @@ Living list of work that is agreed but deliberately parked. Do not start an item
 without the user asking; do not drop one without saying so.
 
 ## In progress (active roadmap)
-- **Branch 4 — `feat/nonlinear-1d-td-solver`**: nonlinear quasi-1-D Euler FV solver
-  (`exhaustsim/td.py`: MUSCL/minmod + HLLC + SSP-RK2, full two-bank grid, valve inflow,
-  node junctions, radiating tailpipe) wired behind a `--solver td` backend switch, with the
-  validation suite from `docs/research/branch4_nonlinear_td.md` §8/§9 (Sod tube, order of
-  accuracy, conservation, positivity, linear-limit parity vs the FD network, periodicity,
-  convergence study, GPU/numpy parity, perf).
+- **Branch 4 — `feat/nonlinear-1d-td-solver`**: implemented — `exhaustsim/td.py` (MUSCL/minmod +
+  HLLC + SSP-RK2, two-bank grid, valve inflow, junctions, radiating tail, cycle harvest),
+  `td_torch.py` mirror, `--solver td` wired end-to-end, 51 TD tests + `docs/physics.md` §8,
+  README section. Linear-limit parity: order 6 within 1.3 dB at both operating points,
+  order 3 −8.5 dB (single relaxation time vs per-order α(f), documented). Gate run on the
+  branch; merge into `main` and push after it is green.
 - **Branch 5 — `feat/complex-muffler-networks`** (roadmap).
 - **Branch 6 — `feat/vibroacoustic-pipe-shell`** (roadmap).
 - **Branch 7 — `feat/3d-aeroacoustic-cfd-fem`** (roadmap).
