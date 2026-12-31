@@ -601,16 +601,23 @@ def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
     dU[:, 1] += p * (tg.Afr - tg.Afl) / vol
 
     mcur = rho * u  # rho*u from the floored primitive state
+    if cfg.loss_split:
+        raise NotImplementedError(
+            "td_torch: cfg.loss_split is not implemented in the Torch kernel "
+            "(the NumPy kernel's pressure-sink split); use loss_split=False")
     if tg.has_r_lin:
         if (cfg.damp_pack_on_perturbation and tg.r_pack is not None
                 and tg.r_wall is not None and tg.mdot_mean is not None):
+            # same gate as td.rhs: the packing loss acts on the perturbation
+            # about the operating-point momentum whenever the valves are open
+            # (factor = 1); the old clip-ratio ramp diverged from the NumPy
+            # kernel.
             factor = 0.0
             if mdot_ports is not None and tg.has_v:
                 md_all = _port_values(mdot_ports, t, tg.n_src, tg, default=0.0)
                 mean_total = float(tg.mdot_mean[tg.v_cell].sum().item())
-                if mean_total > 0.0:
-                    ratio = (md_all[tg.v_src].sum() / mean_total).item()
-                    factor = float(min(max(ratio, 0.0), 2.0))
+                if mean_total > 0.0 and float(md_all[tg.v_src].sum().item()) > 0.0:
+                    factor = 1.0
             dU[:, 1] = dU[:, 1] - (
                 tg.r_wall * mcur
                 + tg.r_pack * (mcur - factor * tg.mdot_mean / A))

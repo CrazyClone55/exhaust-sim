@@ -97,7 +97,7 @@ def test_parity_uniform_grid(order):
 
 def test_parity_stock_grid(stock):
     g, cfg = stock
-    assert g.n == 968
+    assert g.n == 992   # grid: 968 before the end-correction / edge_corr
     U = td.steady_state(g)
     mdot = np.array([0.02, 0.0, 0.0, 0.02, 0.0, 0.0])
     Tp = np.full(6, 900.0)
@@ -344,7 +344,7 @@ def test_env_version_line():
 
 
 # ---------------------------------------------------------------------------
-# 4. timing on the stock 968-cell grid (numpy vs torch-CPU)
+# 4. timing on the stock 992-cell grid (968 before the tail-end-correction) (numpy vs torch-CPU)
 # ---------------------------------------------------------------------------
 def _median_time(fn, reps=11):
     fn()                                # warm-up
@@ -358,7 +358,7 @@ def _median_time(fn, reps=11):
 
 def test_timing_stock_grid(stock):
     g, cfg = stock
-    assert g.n == 968
+    assert g.n == 992
     U = td.steady_state(g)
     mdot = np.array([0.02, 0.0, 0.0, 0.02, 0.0, 0.0])
     Tp = np.full(6, 900.0)
@@ -376,14 +376,14 @@ def test_timing_stock_grid(stock):
     med_th_np_in, _ = _median_time(lambda: td_torch.rhs(U, tg, mdot, Tp, Tw, cfg))
     conv, _ = _median_time(lambda: td_torch.to_device(g, "cpu", use_cache=False),
                            reps=5)
-    print(f"[timing rhs 968 cells] numpy={med_np * 1e3:.3f} ms "
+    print(f"[timing rhs 992 cells] numpy={med_np * 1e3:.3f} ms "
           f"(min {min_np * 1e3:.3f})  torch-cpu={med_th * 1e3:.3f} ms "
           f"(min {min_th * 1e3:.3f})  speedup={med_np / med_th:.2f}x  "
           f"torch-with-numpy-inputs={med_th_np_in * 1e3:.3f} ms  "
           f"to_device={conv * 1e3:.3f} ms")
     assert med_np > 0.0 and med_th > 0.0
     assert np.isfinite(float(td_torch.rhs(tU, tg, mdot_t, Tp_t, tTw, cfg)[0].sum()))
-    # 968 cells is tiny for torch-CPU: the wall time is ~50 kernel launches of
+    # 992 cells is tiny for torch-CPU: the wall time is ~50 kernel launches of
     # a few microseconds, so torch-CPU is not expected to beat numpy.  Only a
     # gross regression guard is asserted here; the number is reported above.
     assert med_th < 0.1, f"torch-cpu rhs unexpectedly slow: {med_th * 1e3:.1f} ms"
@@ -402,7 +402,7 @@ def test_timing_stock_grid(stock):
         tUc, tTwc, _ = td_torch.step(tUc, tTwc, dt, tg, mdot_t, Tp_t, cfg,
                                      t=k * dt)
     t_th = time.perf_counter() - t0
-    print(f"[timing 200 steps 968 cells] numpy={t_np:.3f} s "
+    print(f"[timing 200 steps 992 cells] numpy={t_np:.3f} s "
           f"({t_np / 200 * 1e3:.3f} ms/step)  torch-cpu={t_th:.3f} s "
           f"({t_th / 200 * 1e3:.3f} ms/step)  speedup={t_np / t_th:.2f}x")
     assert t_np > 0.0 and t_th > 0.0

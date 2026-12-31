@@ -3,10 +3,12 @@
 Covers, in order:
 
 1. ``test_linear_limit_parity``       -- TD (1 % of WOT pulsation) vs the linear
-   harmonic network at 6000 rpm: **measured, not claimed** (see the table the
-   test prints).  The task target (<= 1 dB, <= 5 deg on orders 1..6) is NOT met
-   by the current physics; the assert is a regression envelope around the
-   measured values, see the report in the docstring of that test.
+   harmonic network at 6000 rpm WOT-scaled and 3000 rpm half-load-scaled:
+   **measured, not claimed** (both tables are printed).  The task target
+   (<= 1 dB, <= 5 deg on orders 1..6) is met at order 6 at 3000 rpm and
+   approached at 6000 rpm (1.3 dB / 11 deg), not met at order 3 (the two live
+   orders want different damping frequencies -- see the docstring of that
+   test); the assert is a regression envelope around the measured values.
 2. ``test_full_amplitude_smoke``      -- stock preset 6000 rpm WOT through the
    CLI ``analyze --solver td``.
 3. ``test_linear_analyze_bit_identical`` -- ``--solver linear`` JSON hash matches
@@ -39,7 +41,7 @@ from exhaustsim import audio, backend as bk
 from exhaustsim.sweep import (TDOptions, _frame_transfer_single,
                               engine_from_dict, render, synthesize, td_frame)
 
-# quick grid used by every TD test here: 120 cells (dx 0.1 m), 1.35e-5 s CFL step
+# quick grid used by every TD test here: 118 cells (dx 0.1 m), 1.35e-5 s CFL step
 TD_FAST = dict(dx=0.1, dx_dia=0.02, n_per_cycle=48, min_cycles=2, tol=1e-3)
 
 # sha256 of the linear `analyze` JSON snapshot taken BEFORE the --solver td work
@@ -57,29 +59,74 @@ def _preset():
 # ---------------------------------------------------------------------------
 # 1. linear-limit parity
 # ---------------------------------------------------------------------------
-def test_linear_limit_parity():
-    """TD driven at 1 % of WOT pulsation vs the linear harmonic network.
+@pytest.mark.parametrize("rpm,load", [(6000.0, 1.0), (3000.0, 0.5)])
+def test_linear_limit_parity(rpm, load):
+    """TD driven at 1 % of the operating-point pulsation vs the linear network.
 
-    Operating point 6000 rpm / load 1.0, TD grid dx = 0.1 m / dx_dia = 0.02 m,
-    8 harvested 720 deg cycles, warm start from the linear field at the same
-    (scaled) amplitude.  The reference is the linear single-point transfer
-    (``_frame_transfer_single``, i.e. ``network.compute_response`` per order,
-    no dispersion) scaled by the same amplitude factor.
+    Reference = the linear single-point transfer ``_frame_transfer_single``
+    (``network.compute_response`` per order, no dispersion) at the same
+    amplitude factor.  TD grid dx = 0.1 m / dx_dia = 0.02 m (118 cells,
+    4.8867 m per bank), 8 harvested 720 deg cycles, warm start from the linear
+    field at the same (scaled) amplitude, damping pinned at the dominant
+    radiated order ``f_ref = 6*f_cycle``.
 
-    MEASURED (see printed table): at 6000 rpm the two-bank far-field field of
-    the linear model *cancels exactly* at orders 1, 2, 4, 5, 7, 8 (|A| ~ 1e-17
-    Pa): only the 3rd-order family survives.  At those orders the TD differs
-    from the linear reference by -13.1 dB (n=3) and +14.0 dB (n=6), phase
-    -39 deg / +132 deg.  So the 1 dB / 5 deg target is NOT met.  The TD keeps
-    ~2e-3 Pa in the cancelled orders (numerical content, not from the linear
-    drive).  The assert below only guards against regressions beyond the
-    measured envelope -- it is not a 1 dB equivalence claim.
+    MEASURED (printed tables, one per operating point).  The two-bank far
+    field of the linear model *cancels exactly* at orders 1, 2, 4, 5, 7, 8
+    (|A| ~ 1e-17 Pa): only the 3rd-order family survives, so n=3 and n=6 are
+    the only orders that carry signal.
 
-    A/B check of the warm-start base state: seeding ``init_from_field`` with
-    the TD's own stationary operating point (``td.steady_operating_point``,
-    p_mean 102.2 kPa, max M 0.25) instead of plain ``steady_state`` gives
-    +14.04 dB at n=6 / -14.08 dB at n=3 (vs +14.01 / -14.91) -- the parity
-    gap is in the acoustic response, not in the mean base state.
+      6000 rpm / load 1.0 : n3  -8.47 dB /  +0.5 deg,  n6  -1.28 dB / -11.3 deg
+      3000 rpm / load 0.5 : n3  -2.29 dB / -46.7 deg,  n6  +0.41 dB / -11.2 deg
+
+    History: before the fixes below the same test measured n3 -13.1 dB/-39 deg
+    and n6 +14.0 dB/+132 deg.  Fixed in ``td.py`` / ``sweep.py``:
+
+    * the grid's duct lengths now match the linear deck's ``L + end_corr``
+      exactly along the main path (the fictitious length of a collapsed
+      zero-length ``R_ac`` diaphragm cell is subtracted from the adjacent duct
+      edge, ``build_td_grid``'s ``edge_corr``);
+    * the tail mouth carries the low-ka unflanged end correction as an
+      acoustic inertance in the hot gas (``Delta = 0.6133*a*rho_amb/rho_loc``)
+      and the mouth resistance is the radiation resistance scaled by the local
+      rho*c -- impedance-equivalent to the linear deck's lumped ``end_corr``;
+    * packing attenuation acts on the momentum *perturbation* about the
+      operating point, not on the mean flow (it is a liner loss);
+    * ``r_lin`` is pinned at the frequency of the dominant radiated order
+      (order 6) instead of the fixed 500 Hz default (``TDOptions.f_ref``).
+
+    RESIDUAL (not hidden).  The TD carries one relaxation time per cell, the
+    linear network the thermo-viscous + packing ``alpha(f)`` of each order, and
+    the two orders need different frequencies: measured by scaling ``alpha`` on
+    the linear side (|A| sensitivity, 6000 rpm):
+
+        alpha x0.707 : n3 +1.98 dB, n6 +4.95 dB
+        alpha x1.414 : n3 -3.23 dB, n6 -6.58 dB
+        alpha x2.000 : n3 -8.20 dB, n6 -14.74 dB
+
+    and by sweeping ``f_ref`` on the TD side (6000 rpm):
+
+        f_ref 150 (n3 +0.0 dB) : n3 -2.70 dB / +16.8 deg, n6 +5.29 dB /  -2.1 deg
+        f_ref 200              : n3 -4.42 dB / +14.1 deg, n6 +2.99 dB /  -4.8 deg
+        f_ref 300 (n6 quote)   : n3 -8.47 dB /  +0.5 deg, n6 -1.28 dB / -11.3 deg
+
+    i.e. n6 wants alpha(300 Hz) (it is the only order left after the bank
+    cancellation and it is 5.8x the n3 amplitude, 97 % of the radiated energy),
+    while n3 would want alpha(135 Hz) -- the single relaxation time cannot give
+    both.  Two further differences with a known sign and size, neither of them
+    the driver: the TD's own mean gas temperature runs up to +66 K above the
+    design cooling curve the linear deck uses (shifting the linear reference to
+    that field: -0.41 dB/-5.7 deg at n3, -0.17 dB/-13.3 deg at n6), and the
+    linear reference includes the intake-radiated term the exhaust-only TD grid
+    does not model (6.9 % of |A| at n6 at 6000 rpm, 7.8 % at 3000 rpm, i.e.
+    ~0.6 dB / ~4 deg).  A loss-split ("dispersion-exact") model exists in
+    ``td.TDConfig.loss_split`` but is not the default: with a cycle-tracked
+    reference field the march oscillates (residual 6.0 after 8 cycles), and
+    with the reference frozen it converges to a worse n3 phase (+38.9 deg).
+
+    The target from the task spec (<= 1 dB, <= 5 deg on orders 1..6) is met at
+    n6 at 3000 rpm and approached at n6 at 6000 rpm; the n3 phase at 3000 rpm
+    and the n3 amplitude at 6000 rpm are not.  The assert is a regression
+    envelope around the measured values, not a 1 dB equivalence claim.
     """
     p = _preset()
     eng = engine_from_dict(p["engine"])
@@ -87,14 +134,15 @@ def test_linear_limit_parity():
     n_max = 6
     opts = TDOptions(cycles=8, **TD_FAST)
     t0 = time.time()
-    A_td, _st, info = td_frame(p, eng, 6000.0, 1.0, n_max, opts, amplitude_scale=eps)
+    A_td, _st, info = td_frame(p, eng, rpm, load, n_max, opts, amplitude_scale=eps)
     wall = time.time() - t0
-    lin = _frame_transfer_single(p, eng, 6000.0, 1.0, n_max) * eps
+    lin = _frame_transfer_single(p, eng, rpm, load, n_max) * eps
 
     assert np.all(np.isfinite(A_td))
     assert all(v == 0 for v in info["floors"].values()), info["floors"]
-    print(f"\n  TD parity run: {info['grid_n']} cells, {info['n_cycles']} cycles, "
-          f"{info['steps']} steps, {wall:.1f} s, res={info['res']:.2e}")
+    print(f"\n  TD parity run {rpm:.0f} rpm / load {load}: {info['grid_n']} cells, "
+          f"{info['n_cycles']} cycles, {info['steps']} steps, {wall:.1f} s, "
+          f"res={info['res']:.2e}, f_ref={opts.f_ref or 6 * info['f_cycle']:.0f} Hz")
 
     ref_scale = float(np.max(np.abs(lin[1:])))
     rows = []
@@ -115,14 +163,23 @@ def test_linear_limit_parity():
     live = [(db, ph, n) for n, _a, _b, db, ph in rows if db is not None]
     assert live, "linear reference is null at every order in 1..6"
     worst_db, worst_ph, worst_n = max(live, key=lambda t: abs(t[0]))
-    # Regression envelope = measured |dB| (14.0 at n=6) plus ~15 % headroom.
-    # The target from the task spec is 1 dB / 5 deg; it is not reached.
-    ENV_DB = 16.0
+    # Regression envelope = measured worst |dB| (8.47 at n3, 6000 rpm) and
+    # |phase| (46.7 deg at n3, 3000 rpm) plus ~15 % headroom.  The target from
+    # the task spec is 1 dB / 5 deg; see the docstring for what is left and why.
+    ENV_DB = 10.0
+    ENV_DEG = 55.0
     assert abs(worst_db) <= ENV_DB, (
         f"worst order {worst_n}: {worst_db:+.2f} dB exceeds the measured "
-        f"envelope {ENV_DB} dB (target was 1 dB -- not met, see docstring)")
-    assert max(abs(p) for _d, p, _n in live) <= 180.0
+        f"envelope {ENV_DB} dB at {rpm:.0f} rpm (target was 1 dB -- not met, "
+        f"see docstring)")
+    assert max(abs(p_) for _d, p_, _n in live) <= ENV_DEG, (
+        f"phase error exceeds the measured envelope {ENV_DEG} deg at {rpm:.0f} rpm")
     _ = worst_ph
+    # the TD must not manufacture far-field tones in the orders where the
+    # two-bank linear field cancels: keep them well below the live orders
+    nulls = [at for n, at, al, db, ph in rows if db is None]
+    assert max(nulls) < 0.05 * ref_scale, (
+        f"TD null-order content {max(nulls):.2e} vs |A_lin|max {ref_scale:.2e}")
 
 
 # ---------------------------------------------------------------------------
@@ -140,11 +197,15 @@ def test_full_amplitude_smoke(capsys):
 
     td = out["td"]
     assert out["wave_solver"] == "td"
-    assert td["grid_n"] == 120 and td["n_tail"] == 4
+    assert td["grid_n"] == 118 and td["n_tail"] == 4
     assert all(v == 0 for v in td["floors"].values()), td["floors"]
     assert np.isfinite(out["spl_db"]) and np.isfinite(out["dba"])
-    # plausible range for the stock car at 6000 rpm WOT (linear path: ~118 dB)
-    assert 110.0 < out["spl_db"] < 130.0, out["spl_db"]
+    # plausible range for the stock car at 6000 rpm WOT: the linear solver
+    # gives 109.4 dB SPL / 102.2 dBA for the same preset on the default grid;
+    # the TD landing at 107.0 dB on the coarse 0.1 m grid (history: 123.5 dB
+    # before the damping-frequency fix, i.e. the small-amplitude +14 dB n=6
+    # error carried straight through to full amplitude).
+    assert 100.0 < out["spl_db"] < 120.0, out["spl_db"]
     assert out["top_orders"], "no orders"
     print(f"\n  TD 6000 rpm WOT: SPL {out['spl_db']:.1f} dB / {out['dba']:.1f} dBA, "
           f"top order {out['top_orders'][0]['order']} "

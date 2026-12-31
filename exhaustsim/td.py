@@ -181,6 +181,10 @@ class TDConfig:
     init_quiescent: bool = False
     entropy_fix: bool = True     # reserved (HLLC needs no Roe entropy fix)
     damp_pack_on_perturbation: bool = True  # packing r acts on (rho u - mean) not full mean flow
+    loss_split: bool = False     # dispersion-exact loss: half of r_lin as momentum drag on
+    #                              (rho u - u_mean), half as a pressure sink on (p - p_mean)
+    #                              about the tracked cycle-mean field (see rhs / harvest_cycle).
+    #                              False -> all of r_lin as momentum drag (the old model).
     extra_drag: float = 0.0      # 1/s relaxation drag of (rho u - mdot_mean/A); 0 = off.
     #                              Used only by steady_operating_point() to kill the
     #                              acoustic transient of the start-up march; it vanishes
@@ -230,6 +234,17 @@ class TDGrid:
     open_side: np.ndarray = field(default_factory=lambda: np.zeros(0, int))
     # mean mass flow per cell [kg/s] (for a quasi-steady initial condition)
     mdot_mean: np.ndarray = None
+    # operating-point mean pressure per cell [Pa].  When set, the linear losses
+    # r_lin are split equally between momentum relaxation and an acoustic
+    # pressure (internal-energy) sink on (p - p_mean), which reproduces the
+    # dispersion-free attenuation k = w/c - i*alpha of the frequency-domain
+    # network exactly (see rhs).  None -> the full loss acts as momentum drag
+    # only (uniform test grids and the steady_operating_point march).
+    p_mean: np.ndarray = None
+    # operating-point mean momentum rho*u per cell [kg/(m^2 s)]: the reference
+    # of the momentum part of the split loss (see rhs).  Tracked together with
+    # p_mean by harvest_cycle; None -> mdot_mean/A is used.
+    mom_mean: np.ndarray = None
     # provenance of each cell in the acoustic network (filled by build_td_grid;
     # empty for make_uniform_grid): index into net.edges of the sym-mode network
     # (the edge list is identical in sym/anti), fraction xi along that edge
@@ -485,6 +500,38 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
                 root_of[nm] = nid("H")
             else:
                 root_of[nm] = nid(node_key(bank, rname))
+        tail_ids = {root_of[nm] for nm in per_node_tails if nm in root_of}
+        # Zero-length resistive connectors (diaphragm cells) are represented
+        # by a cell of fictitious length dx_dia.  That length is not part of
+        # the network: take it back off the adjacent duct edge(s) so the
+        # discretised acoustic path length equals sum(Leff).
+        edge_corr = {}
+        if any(e.R_ac > 0.0 and e.length <= 1e-6 for e in duct_edges):
+            node_adj = {}
+            for e in duct_edges:
+                if e.R_ac > 0.0 and e.length <= 1e-6:
+                    continue
+                for nd in (root_of[e.a], root_of[e.b]):
+                    node_adj.setdefault(nd, []).append(e)
+            for de in duct_edges:
+                if not (de.R_ac > 0.0 and de.length <= 1e-6):
+                    continue
+                best = None
+                for nd in (root_of[de.a], root_of[de.b]):
+                    att = node_adj.get(nd, [])
+                    if not att:
+                        continue
+                    Lmax = max(ee.length for ee in att)
+                    score = (Lmax, -len(att))
+                    share = cfg.dx_dia / len(att)
+                    if min(ee.length for ee in att) - share < 2.0 * cfg.dx_dia:
+                        continue
+                    if best is None or score > best[0]:
+                        best = (score, att, share)
+                if best is not None:
+                    _, att, share = best
+                    for ee in att:
+                        edge_corr[id(ee)] = edge_corr.get(id(ee), 0.0) + share
         for e in duct_edges:
             ei_e = edge_pos[id(e)]
             ka = root_of[e.a]
@@ -516,7 +563,20 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
                 l_l.append(-1)
                 r_l.append(-1)
                 continue
-            Leff = e.length + e.end_corr
+            Leff = e.length + e.end_corr - edge_corr.get(id(e), 0.0)
+            # Radiation reactance of an unflanged mouth.  The network loads the
+            # tail node with Y_rad = (S/(rho_amb c_amb))/(R + jX), i.e. the
+            # reactive part is an inertance in *ambient* impedance units:
+            #   p_x = (rho_amb c_amb) X u = w * (0.6133 a) * rho_amb * u.
+            # In the duct (local density rho_loc) an inertance is an extra
+            # acoustic length Delta with p_x = w * Delta * rho_loc * u, hence
+            #   Delta = 0.6133 * a * rho_amb / rho_loc,
+            # exact to O(ka^2) of the radiation-impedance expansion (<= 2 % at
+            # 300 Hz, 5 % at 500 Hz for this tail).
+            if (ka in tail_ids) != (kb in tail_ids):
+                T_end = e.T_in if ka in tail_ids else e.T_out
+                rho_ratio = ph.density(p_amb, T_amb) / ph.density(p_amb, T_end)
+                Leff = Leff + 0.6133 * 0.5 * float(e.diam) * rho_ratio
             n = max(1, int(np.ceil(Leff / cfg.dx)))
             Lc = Leff / n
             d = e.diam
@@ -671,13 +731,20 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
     t_diam_a = np.array(t_diam, float)
     if t_cell_a.size:
         c_amb = float(ph.c_sound(T_amb, gamma))
-        t_R = ph.radiation_impedance_norm(np.array([cfg.f_ref]), t_diam_a, c_amb)[0]
+        rho_amb = float(ph.density(p_amb, T_amb))
+        # the network normalises Z_rad with the *ambient* rho*c:
+        # Y_rad = (S/(rho_amb c_amb)) / (R + jX).  The characteristic BC uses
+        # the local rho*c from the posterior state, so rescale R by
+        # (rho_amb c_amb)/(rho_loc c_loc) to represent the same impedance.
+        rho_t = ph.density(p_amb, T0[t_cell_a])
+        c_t = float(ph.c_sound(T0[t_cell_a].mean(), gamma)) if t_cell_a.size else c_amb
+        t_R = (ph.radiation_impedance_norm(np.array([cfg.f_ref]), t_diam_a, c_amb)[0]
+               * (rho_amb * c_amb) / (rho_t * c_t))
         # mean exit velocity per tip: bank mean flow split over its radiating tips
         bank_tails = {}
         for gg in t_geom:
             bank_tails[gg["bank"]] = bank_tails.get(gg["bank"], 0) + 1
         n_tips_bank = max(1, max(bank_tails.values()))
-        rho_t = ph.density(p_amb, T0[t_cell_a])
         u_mean = (op.mdot_bank / n_tips_bank) / (rho_t * A[t_cell_a])
         t_umean = u_mean
     else:
@@ -843,6 +910,29 @@ def _assign_faces(FL, FR, cells, sides, Fm, Fp, Fe):
         FR[c, 2] = Fe[~ml]
 
 
+def tail_face_state(g, rho, u, p, p_min=1.0):
+    """Mouth (boundary-face) state of the radiating tail ends.
+
+    Characteristic impedance BC with the real part of the radiation
+    impedance: p_f - p_amb = (rho c) R u_f, u_f = Jp/(1+R) with the outgoing
+    Riemann invariant Jp = u + (p - p_amb)/(rho c) at the tail cell.  The
+    reactive part of Z_rad is carried by the end-correction length added to
+    the tail edge in :func:`build_td_grid`.  Returns (rhof, uf, pf) for the
+    g.t_cell entries, in the same order as g.t_cell.
+    """
+    tc = g.t_cell
+    rc = rho[tc]
+    uc = u[tc]
+    pc = np.maximum(p[tc], p_min)
+    cc = np.sqrt(g.gamma * pc / rc)
+    Jp = uc + (pc - g.p_amb) / (rc * cc)
+    R = g.t_R
+    uf = Jp / (1.0 + R)
+    pf = np.maximum(g.p_amb + R * rc * cc * uf, p_min)
+    rhof = rc * np.power(np.maximum(pf / pc, 1e-12), 1.0 / g.gamma)
+    return rhof, uf, pf
+
+
 def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
         stats=None):
     """Semi-discrete right-hand side dU/dt (and dTw/dt).
@@ -973,18 +1063,9 @@ def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
 
     # ---- radiating tail ends ----------------------------------------------
     if g.t_cell.size:
-        tc = g.t_cell
-        rc = rho[tc]
-        uc = u[tc]
-        pc = np.maximum(p[tc], p_min)
-        cc = np.sqrt(gamma * pc / rc)
-        Jp = uc + (pc - g.p_amb) / (rc * cc)
-        R = g.t_R
-        uf = Jp / (1.0 + R)
-        pf = np.maximum(g.p_amb + R * rc * cc * uf, p_min)
-        rhof = rc * np.power(np.maximum(pf / pc, 1e-12), 1.0 / gamma)
+        rhof, uf, pf = tail_face_state(g, rho, u, p, p_min=p_min)
         Fm, Fp, Fe = _flux3(rhof, uf, pf, gamma)
-        _assign_faces(FL, FR, tc, g.t_side, Fm, Fp, Fe)
+        _assign_faces(FL, FR, g.t_cell, g.t_side, Fm, Fp, Fe)
 
     # ---- 0-D junction nodes (linearised characteristics) -------------------
     if g.jn_cell.size:
@@ -1055,13 +1136,42 @@ def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
             if mdot_ports is not None and g.v_cell.size:
                 md_all = _port_values(mdot_ports, t, g.n_src, default=0.0)
                 mean_total = float(np.sum(g.mdot_mean[g.v_cell]))
-                if mean_total > 0.0:
-                    factor = float(np.clip(
-                        np.sum(md_all[g.v_src]) / mean_total, 0.0, 2.0))
-            dU[:, 1] -= (g.r_wall * mom
-                         + g.r_pack * (mom - factor * g.mdot_mean / A))
+                if mean_total > 0.0 and np.sum(md_all[g.v_src]) > 0.0:
+                    factor = 1.0
+            mean_mom = factor * g.mdot_mean / A
+            if cfg.loss_split and g.p_mean is not None:
+                # Dispersion-exact loss split.  With a momentum drag r and a
+                # pressure sink s acting on the perturbation about the
+                # operating point the linear wave equation is
+                #   p_tt - c^2 p_xx + (r+s) p_t + r s p = 0,
+                # whose dispersion is k c = w - i c alpha with wave impedance
+                # rho c exactly when r = s = c*alpha = r_lin/2.  That is the
+                # network's transmission line (k = w/c - i alpha, Z = rho c:
+                # see network._seg_matrix).  A momentum drag alone instead
+                # gives k c = sqrt(w^2 - i w r) and Z = i w rho/(i w + r/2):
+                # once r/w ~ 1 (the packed sections, r ~ w at 150-300 Hz) the
+                # phase runs fast, the impedance drops, and junction/boundary
+                # reflections are wrong.
+                # The operating-point friction is kept *unchanged* (it is the
+                # part that holds the mean state): only half of r_lin is
+                # taken out of the momentum perturbation and put into the
+                # pressure sink, both of which vanish at mom = mom_ref and
+                # p = p_mean.
+                mom_ref = g.mom_mean if g.mom_mean is not None else mean_mom
+                dU[:, 1] -= (g.r_wall * mom + g.r_pack * (mom - mean_mom)
+                             - 0.5 * g.r_lin * (mom - mom_ref))
+                dU[:, 2] -= 0.5 * g.r_lin * (p - g.p_mean) / (gamma - 1.0)
+            else:
+                dU[:, 1] -= (g.r_wall * mom
+                             + g.r_pack * (mom - mean_mom))
         else:
-            dU[:, 1] -= g.r_lin * mom
+            if cfg.loss_split and g.p_mean is not None:
+                mom_ref = g.mom_mean if g.mom_mean is not None else np.zeros(n)
+                dU[:, 1] -= (g.r_lin * mom
+                             - 0.5 * g.r_lin * (mom - mom_ref))
+                dU[:, 2] -= 0.5 * g.r_lin * (p - g.p_mean) / (gamma - 1.0)
+            else:
+                dU[:, 1] -= g.r_lin * mom
     # optional relaxation drag toward the operating-point mean momentum (used
     # only by steady_operating_point): it vanishes identically when the local
     # momentum equals the grid's mean-flow field, so it does not change the
@@ -1640,6 +1750,8 @@ def steady_operating_point(g, mdot_ports=None, T_ports=None, cfg=None, *,
         mdot_ports = mp
     if stats is None:
         stats = {}
+    g.p_mean = None
+    g.mom_mean = None
     U = steady_state(g)
     Tw = np.array(g.Tw0, float, copy=True)
     gamma = float(g.gamma)
@@ -1675,6 +1787,8 @@ def steady_operating_point(g, mdot_ports=None, T_ports=None, cfg=None, *,
         if rel <= tol:
             converged = True
             break
+    g.p_mean = np.array(p, float, copy=True)
+    g.mom_mean = np.array(rho * u, float, copy=True)
     info = {"n_steps": int(n), "wall_s": float(_time.perf_counter() - t0),
             "rel": float(rel), "converged": bool(converged),
             "p_mean": float(np.mean(p)), "p_min": float(np.min(p)),
@@ -1985,6 +2099,22 @@ def harvest_cycle(g, U, Tw, mdot_fn=None, T_fn=None, n_per_cycle=128,
     dA_max = float("nan")
     converged = False
     hist = []
+    # loss-split references: the acoustic pressure/momentum sinks of rhs act on
+    # (p - p_mean) and (rho u - mom_mean).  With cfg.loss_split they are the
+    # running cycle means of the state itself (started from the initial state),
+    # so at a periodic state the mean loss is exactly the plain friction and the
+    # stationary mean state is untouched; only the acoustic perturbation is
+    # damped.  The cycle means are always returned in info['p_mean_cycle'] and
+    # info['mom_mean_cycle'].
+    track = bool(cfg.loss_split)
+    if track and (g.p_mean is None or g.mom_mean is None):
+        _r0, _u0, _p0 = primitives(U, g.gamma)
+        if g.p_mean is None:
+            g.p_mean = np.array(_p0, float, copy=True)
+        if g.mom_mean is None:
+            g.mom_mean = np.array(_r0 * _u0, float, copy=True)
+    p_acc = np.zeros(g.n)
+    m_acc = np.zeros(g.n)
     steps = 0
     t_wall0 = _time.perf_counter()
     t_end = float(t0)
@@ -1994,11 +2124,19 @@ def harvest_cycle(g, U, Tw, mdot_fn=None, T_fn=None, n_per_cycle=128,
     for k in range(1, k_max + 1):
         t_cyc = float(t0) + (k - 1) * T
         cyc_steps = 0
+        a_tail = np.where(g.t_side < 0, g.Afl[g.t_cell], g.Afr[g.t_cell]) if g.t_cell.size else np.zeros(0)
         for j in range(n_per_cycle):
             rho, u, p = primitives(U, g.gamma)
+            p_acc += p
+            m_acc += rho * u
             p_s[j] = p[g.t_cell]
-            uv_s[j] = u[g.t_cell] * g.A[g.t_cell]
-            m_s[j] = rho[g.t_cell] * uv_s[j]
+            if g.t_cell.size:
+                _rf, uf, _pf = tail_face_state(g, rho, u, p, p_min=cfg.p_floor_frac * g.p_amb)
+                uv_s[j] = uf * a_tail
+                m_s[j] = _rf * uv_s[j]
+            else:
+                uv_s[j] = 0.0
+                m_s[j] = 0.0
             pv_s[j] = p[g.v_cell]
             dt_max = dt_cfl(g, U, cfg=cfg)
             kk = substeps(dt_sl, dt_max)
@@ -2008,6 +2146,13 @@ def harvest_cycle(g, U, Tw, mdot_fn=None, T_fn=None, n_per_cycle=128,
             cyc_steps += kk
         steps += cyc_steps
         t_arr = t_cyc + np.arange(n_per_cycle) * dt_sl
+        p_cyc = p_acc / n_per_cycle
+        m_cyc = m_acc / n_per_cycle
+        p_acc = np.zeros(g.n)
+        m_acc = np.zeros(g.n)
+        if track:
+            g.p_mean = p_cyc.copy()
+            g.mom_mean = m_cyc.copy()
         A_um = extract_harmonics(m_s.T, t_arr, f_cycle, nm)
         A_p = extract_harmonics(p_s.T, t_arr, f_cycle, nm)
         A_uv = extract_harmonics(uv_s.T, t_arr, f_cycle, nm)
@@ -2046,7 +2191,8 @@ def harvest_cycle(g, U, Tw, mdot_fn=None, T_fn=None, n_per_cycle=128,
             "floors": {kk: int(stats.get(kk, 0)) for kk in
                        ("state_floor", "recon_floor", "update_floor")},
             "p_cycle": p_s, "m_cycle": m_s, "uv_cycle": uv_s,
-            "pv_cycle": pv_s, "t_cycle": t_arr}
+            "pv_cycle": pv_s, "t_cycle": t_arr,
+            "p_mean_cycle": p_cyc, "mom_mean_cycle": m_cyc}
     return U, Tw, A_um, info
 
 

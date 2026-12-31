@@ -285,6 +285,21 @@ class TDOptions:
     min_cycles: int = 3
     tol: float = 1e-3          # periodicity / harmonic-change tolerance
     warm: bool = True          # reuse the previous frame's state (same grid)
+    # Damping model.  The TD carries ONE relaxation time per cell (r_lin), while
+    # the linear network uses the thermo-viscous + packing alpha(f) of each
+    # order; ``f_ref`` is the frequency at which r_lin is pinned.  None selects
+    # the frequency of the dominant radiated order of a two-bank six-cylinder
+    # engine (order 6, i.e. 6*f_cycle) -- the far-field orders 1,2,4,5 cancel
+    # between the banks, so that is the tone that carries the radiated energy.
+    f_ref: float | None = None
+    # dispersion-exact loss split (td.TDConfig.loss_split): momentum relaxation
+    # + acoustic pressure sink, which reproduces the network's k = w/c - i*alpha
+    # with an unmodified characteristic impedance Z = rho*c exactly.  NOT the
+    # default: its reference field (p_mean, mom_mean) is tracked cycle by cycle,
+    # and that feedback makes the march oscillate (measured: 8 cycles, residual
+    # 6.0, null orders ~0.19 Pa); with the reference frozen it converges, but
+    # the parity at n=3 is then worse (+38.9 deg vs +16.8 deg for the drag form).
+    loss_split: bool = False
 
 
 def _dA_low_orders(hinfo, n_lo=6):
@@ -364,12 +379,14 @@ def td_frame(params, eng: EngineParams, rpm, load, n_max, tdopts=None, state=Non
     op = OpPoint(rpm=float(rpm), load=float(load), mdot_bank=src["mdot_bank"],
                  T_port=src["T_port"], T_amb=T_amb, L_cool=L_cool,
                  wall_frac=float(sim.get("T_wall_frac", 0.0)))
+    f_cycle = float(rpm) / 120.0
+    f_ref = float(opts.f_ref) if opts.f_ref else 6.0 * f_cycle
     cfg = td.TDConfig(dx=float(opts.dx), dx_dia=float(opts.dx_dia),
                       cfl=float(opts.cfl), tol=float(opts.tol),
-                      cycles_min=int(opts.min_cycles), cycles_max=int(opts.cycles))
+                      cycles_min=int(opts.min_cycles), cycles_max=int(opts.cycles),
+                      f_ref=f_ref, loss_split=bool(opts.loss_split))
     g = td.build_td_grid(params, op, cfg=cfg, full=True)
     key = _td_grid_key(g)
-    f_cycle = float(rpm) / 120.0
     info = {"grid_n": int(g.n), "n_tail": int(g.n_tail), "dx": float(opts.dx),
             "dx_dia": float(opts.dx_dia), "f_cycle": f_cycle,
             "dt_cfl": float(td.dt_cfl(g, cfg=cfg))}
