@@ -136,3 +136,32 @@ builder errors (disconnected, dangling, unknown type); (f) non-topology presets 
 (hash of the analyze JSON); (g) perforated core TL compared with a published curve for the same
 geometry (state the source; if only digitised/estimated, label it); (h) TD parity for stub and
 Helmholtz; (i) all 6 presets pass `check_presets`.
+
+## 7. Branch 4 findings folded into Branch 5
+
+1. **GPU frame batching + progress logging** (`td_torch.py`, `sweep.py`, `td.py`): stack the
+   unique operating points of a sweep into `[F, n_cells]` tensors and advance them in one
+   vectorised rhs/step (numpy 2-D and torch, `torch.compile` optional/guarded; per-frame
+   `T0/c/rho`, valve waveforms, warm-start fields and lumped-branch states along dim 0; common
+   `dt` or per-frame substep masks; early-converged frames frozen). CLI progress lines per frame
+   (frame index, rpm/load, cycles, periodic residual, elapsed; stderr, flush). The single-frame
+   path stays identical; linear path bit-identical. This container has torch 2.16.0+cpu and no
+   CUDA: CPU timings measured, CUDA path stated as untested.
+2. **Full audible bandwidth** (`td.py`, `sweep.py`, `__main__.py`): default `--td-n-per` 64 → 256
+   (order Nyquist 32 → 128, 1.6 → 6.4 kHz at 6000 rpm) and `--td-direct-audio`: audio written
+   directly from the time-domain tail pressure waveform (final periodic cycle, resampled to
+   `--fs`, same far-field/radiation factor, `--spl-ref` scaling, noise/overrun mixing) instead of
+   per-frame harmonic synthesis.
+3. **Multi-pass mufflers, Helmholtz chambers, asymmetric headers** (`geometry.py`, `td.py`,
+   `data/e46m3_*.json`): as §1–§4, plus `header.primary_L` (and `primary_d`) accept a 3-element
+   per-primary list or `header.primary_spread_mm` (±15–35 mm, deterministic) so the two-bank
+   cancellation at orders 3/9/12 … is broken as on a real header; muffler attenuation stays
+   reactive-first (low-frequency 50–150 Hz loss from area expansions and side-branch reactance,
+   packing `loss_a` only the ≥400 Hz dissipative term).
+4. **Broadband & ambient radiation check** (`noise.py`, `td.py`): TD far-field uses ambient air
+   density `ρ_ambient` in `p = ρ_ambient (dQ/dt)/(4π r)`; the broadband model uses the same
+   radiation convention and observer slant distance as the tonal path (review finding C: tones
+   4π free field, noise 2π half space and 1.0 m axial instead of 1.345 m slant); TD-path
+   broadband scaling checked against the TD tonal level at 6000 rpm WOT and exposed as a
+   labelled fitted knob if needed.
+
