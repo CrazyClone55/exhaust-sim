@@ -47,6 +47,56 @@ def backend_name() -> str:
     return f"{BACKEND[0]}-{BACKEND[1]}"
 
 
+def td_backend(want: str | None = None):
+    """Kernel backend for the time-domain solver: ("torch", "cuda") or ("numpy", "cpu").
+
+    The TD march dispatches to ``exhaustsim.td_torch.advance`` when that module
+    provides it AND PyTorch sees a CUDA device; otherwise the NumPy kernel in
+    ``exhaustsim.td`` is used (identical numbers, always available).  CPU torch
+    is not selected for the TD: it would be slower than NumPy and is not
+    implemented upstream.
+    """
+    name, dev = detect_backend(want)
+    if name != "torch" or dev != "cuda":
+        return ("numpy", "cpu")
+    try:
+        from . import td_torch
+    except Exception:
+        return ("numpy", "cpu")
+    if not hasattr(td_torch, "advance"):
+        return ("numpy", "cpu")
+    return ("torch", "cuda")
+
+
+def td_kernel(want: str | None = None):
+    """Return ``(module, tag)`` for the TD march kernel.
+
+    ``module.advance(U, Tw, g, dt, n_steps, mdot_ports=..., T_ports=...,
+    cfg=..., t0=..., stats=...)`` must have the signature of
+    :func:`exhaustsim.td.advance`.  ``tag`` is "torch-cuda" or "numpy-cpu".
+    """
+    name, dev = td_backend(want)
+    if name == "torch":
+        from . import td_torch
+        return td_torch, f"{name}-{dev}"
+    from . import td as _td
+    return _td, "numpy-cpu"
+
+
+def td_advance(U, Tw, g, dt, n_steps, mdot_ports=None, T_ports=None, cfg=None,
+               t0=0.0, stats=None, backend=None):
+    """Advance the TD state with the selected kernel (see :func:`td_kernel`)."""
+    mod, _tag = td_kernel(backend)
+    return mod.advance(U, Tw, g, dt, n_steps, mdot_ports=mdot_ports,
+                       T_ports=T_ports, cfg=cfg, t0=t0, stats=stats)
+
+
+def td_backend_name(want: str | None = None) -> str:
+    """Human-readable TD kernel tag, e.g. 'numpy-cpu' or 'torch-cuda'."""
+    name, dev = td_backend(want)
+    return f"{name}-{dev}"
+
+
 def solve_batch(Y, b, backend=None):
     """Solve a batch of small complex linear systems.
 

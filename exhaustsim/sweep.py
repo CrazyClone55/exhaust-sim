@@ -132,6 +132,8 @@ class FrameData:
     # pulse-synchronous modulation of the broadband noise (noise.pulse_modulation)
     flow_pulse: np.ndarray = None
     flow_reps: float = 0.0   # firing intervals per 720 deg cycle (= n_cyl)
+    # diagnostics of the time-domain solver path (solver="td"); None for linear
+    td_info: dict = None
 
 
 def _flow_pulse_from_cycle(mdot_cycle, n_cyl):
@@ -263,6 +265,245 @@ def _frame_transfer(params, eng: EngineParams, rpm, load, n_max, cache):
     return out
 
 
+# ----------------------------------------------------------------------------
+# Time-domain (nonlinear quasi-1-D) harmonic source: --solver td
+# ----------------------------------------------------------------------------
+@dataclass
+class TDOptions:
+    """Options of the time-domain solver path (``render(..., solver="td")``).
+
+    The defaults are the "quick" grid (dx 60 mm, dx_dia 12 mm -> 182 cells,
+    ~4.5 s per 720 deg cycle on one CPU core); ``--td-dx 0.010 --td-dx-dia
+    0.002`` selects the stock 968-cell grid (~2.3e4 steps/cycle, ~4 min/cycle
+    extrapolated from the measured per-cell-step cost).
+    """
+    dx: float = 0.06           # m target cell length
+    dx_dia: float = 0.012      # m fictitious length of a 0-length R_ac element
+    cfl: float = 0.45
+    n_per_cycle: int = 64      # samples recorded per 720 deg cycle
+    cycles: int = 8            # max 720 deg cycles harvested per operating point
+    min_cycles: int = 3
+    tol: float = 1e-3          # periodicity / harmonic-change tolerance
+    warm: bool = True          # reuse the previous frame's state (same grid)
+
+
+def _dA_low_orders(hinfo, n_lo=6):
+    """Relative cycle-to-cycle change of the Um harmonics, worst over tails and
+    orders 1..n_lo (the acoustically dominant orders).  ``dA_max`` covers all
+    recorded orders, including the numerically-small ones, so it can stay >> tol
+    long after the dominant orders have settled."""
+    d = hinfo.get("dA_rel")
+    if d is None:
+        return None
+    d = np.asarray(d, float)[:, 1:n_lo + 1]
+    d = d[np.isfinite(d)]
+    return None if d.size == 0 else float(np.max(d))
+
+
+def _dA_per_order(hinfo, n_ord=12):
+    """per-order (1..n_ord) relative cycle-to-cycle change of the Um harmonics,
+    worst over tails; None when unavailable."""
+    d = hinfo.get("dA_rel")
+    if d is None:
+        return None
+    d = np.asarray(d, float)[:, 1:n_ord + 1]
+    out = []
+    for j in range(d.shape[1]):
+        col = d[:, j][np.isfinite(d[:, j])]
+        out.append(None if col.size == 0 else float(np.max(col)))
+    return out
+
+
+# warm-state reuse limits for a consecutive frame (fraction of rpm, load units)
+TD_WARM_DRPM = 0.25
+TD_WARM_DLOAD = 0.35
+
+
+def _td_grid_key(g):
+    """Structural grid fingerprint: identical for all operating points that
+    give the same cell layout (cell count, areas, lengths), so a state from a
+    previous frame can be reused as the initial condition."""
+    import hashlib
+    h = hashlib.sha1()
+    h.update(np.ascontiguousarray(np.rint(np.asarray(g.A, float) * 1e9).astype(np.int64)).tobytes())
+    h.update(np.ascontiguousarray(np.rint(np.asarray(g.dx, float) * 1e9).astype(np.int64)).tobytes())
+    return (int(g.n), h.hexdigest())
+
+
+def td_frame(params, eng: EngineParams, rpm, load, n_max, tdopts=None, state=None,
+             amplitude_scale=None, verbose=False):
+    """One operating point with the nonlinear time-domain solver.
+
+    Time-domain analog of :func:`_frame_transfer_single`: returns
+    ``(A, state, info)`` with ``A`` the complex far-field microphone pressure
+    harmonics ``(n_max+1,)`` [Pa peak, order 0 = 0] for both banks, computed by
+
+      1. building the TD grid for the operating point (``td.build_td_grid``);
+      2. warm-starting the state from ``state`` (previous frame, when the grid
+         layout matches) or from the linear harmonic field of the same
+         operating point (``network.field_at_cells`` -> ``td.init_from_field``);
+      3. building the valve mass-flow waveform from the source's own pulse
+         (``td.valve_mass_flow``, ``source.bank_source``);
+      4. marching whole 720 deg cycles to the periodic state
+         (``td.harvest_cycle``);
+      5. projecting the tail mouth volume velocity onto orders and to the far
+         field (``td.tail_far_field_harmonics``).
+
+    ``amplitude_scale`` (float, optional) drives the valve waveform and the
+    warm-start field at ``amplitude_scale`` times the operating-point
+    pulsation -- used by the linear-limit parity test, not by the CLI.
+    ``info`` records warm start kind, grid size, cycles run, convergence,
+    step count, wall time and any floor trips.
+    """
+    from . import td, network
+    opts = tdopts if tdopts is not None else TDOptions()
+    src = bank_source(eng, rpm, load)
+    sim = params.get("sim", {})
+    T_amb = sim.get("T_amb_K", ph.T_AMB)
+    L_cool = cooling_length(sim, src["mdot_bank"])
+    op = OpPoint(rpm=float(rpm), load=float(load), mdot_bank=src["mdot_bank"],
+                 T_port=src["T_port"], T_amb=T_amb, L_cool=L_cool,
+                 wall_frac=float(sim.get("T_wall_frac", 0.0)))
+    cfg = td.TDConfig(dx=float(opts.dx), dx_dia=float(opts.dx_dia),
+                      cfl=float(opts.cfl), tol=float(opts.tol),
+                      cycles_min=int(opts.min_cycles), cycles_max=int(opts.cycles))
+    g = td.build_td_grid(params, op, cfg=cfg, full=True)
+    key = _td_grid_key(g)
+    f_cycle = float(rpm) / 120.0
+    info = {"grid_n": int(g.n), "n_tail": int(g.n_tail), "dx": float(opts.dx),
+            "dx_dia": float(opts.dx_dia), "f_cycle": f_cycle,
+            "dt_cfl": float(td.dt_cfl(g, cfg=cfg))}
+    if state is not None and opts.warm and state.get("key") == key:
+        U0 = np.array(state["U"], float, copy=True)
+        Tw0 = np.array(state["Tw"], float, copy=True)
+        warm_from = "state"
+    else:
+        src_s = dict(src)
+        if amplitude_scale is not None:
+            src_s["U_single"] = src["U_single"] * float(amplitude_scale)
+        n_warm = int(min(max(int(n_max), 6), 24))
+        orders = list(range(0, n_warm + 1))
+
+        def _cells(idx):
+            return [{"edge": int(g.cell_edge[i]), "xi": float(g.cell_xi[i]),
+                     "A": float(g.A[i]), "T0": float(g.T0[i]),
+                     "mdot": float(g.mdot_mean[i])} for i in idx]
+
+        field = [network.field_at_cells(params, op, _cells(np.flatnonzero(g.cell_bank == 0)),
+                                        order_list=orders, mode="both", bank="A",
+                                        source=src_s, T_amb=T_amb),
+                 network.field_at_cells(params, op, _cells(np.flatnonzero(g.cell_bank == 1)),
+                                        order_list=orders, mode="both", bank="B",
+                                        source=src_s, T_amb=T_amb)]
+        wstats = {}
+        U0 = td.init_from_field(g, field, op=op, stats=wstats)
+        Tw0 = np.array(g.Tw0, float, copy=True)
+        warm_from = "linear-field"
+        info["warm"] = wstats
+    w = td.valve_mass_flow(g, src, amplitude_scale=amplitude_scale, f_cycle=f_cycle)
+    stats = {}
+    U, Tw, _A_um, hinfo = td.harvest_cycle(g, U0, Tw0, w["mdot_fn"], w["T_fn"],
+                                          int(opts.n_per_cycle), None, f_cycle=f_cycle,
+                                          n_max=int(n_max), cfg=cfg,
+                                          min_cycles=int(opts.min_cycles),
+                                          tol=float(opts.tol), stats=stats,
+                                          verbose=bool(verbose))
+    A = td.tail_far_field_harmonics(g, hinfo["A_uvol"], f_cycle, int(n_max), sim=sim)
+    info.update({"warm_from": warm_from,
+                 "n_cycles": int(hinfo["cycles_run"]),
+                 "converged": bool(hinfo["converged"]),
+                 "steps": int(hinfo["steps"]),
+                 "wall_s": float(hinfo["wall_s"]),
+                 "res": None if hinfo["res"] is None else float(np.max(np.asarray(hinfo["res"], float))),
+                 "res_valve": None if hinfo["res_valve"] is None else float(np.max(np.asarray(hinfo["res_valve"], float))),
+                 "dA_max": None if hinfo["dA_max"] is None or not np.isfinite(hinfo["dA_max"]) else float(hinfo["dA_max"]),
+                 "dA_lo": _dA_low_orders(hinfo, 6),
+                 "dA_orders": _dA_per_order(hinfo, 12),
+                 "floors": dict(hinfo["floors"]),
+                 "mdot_scale": float(w["scale"])})
+    state = {"U": U, "Tw": Tw, "key": key, "rpm": float(rpm), "load": float(load)}
+    return A, state, info
+
+
+def _render_td(params, eng: EngineParams, sched, f_max, verbose=True, tdopts=None):
+    """Render a schedule with ``solver="td"``: per frame a TD harvest.
+
+    Frames are walked in time order.  Repeated operating points are solved
+    once (cached), and the state of the last solved frame is offered to the
+    next one as a warm start when the grid layout is unchanged AND the step is
+    small: |d rpm|/rpm <= 0.25 and |d load| <= 0.35 (:data:`TD_WARM_DRPM`,
+    :data:`TD_WARM_DLOAD`).  Otherwise the frame starts from the linear-field
+    warm start.  This only changes how many cycles are needed -- every frame
+    is still marched to its own periodic state.  ``sim.dispersion`` is not applied on this path:
+    it power-averages the linear response over +-dispersion rpm, which a
+    stateful TD march cannot reproduce; the tones are the pure-periodic TD
+    harmonics.
+    """
+    tf = sched["t"]
+    rpm_f = sched["rpm"].astype(float)
+    load_f = np.clip(sched["load"].astype(float), 0.0, 1.5)
+    f_cycle_f = np.maximum(rpm_f, 100.0) / 120.0
+    n_global = int(np.ceil(f_max / f_cycle_f.min())) + 1
+    n_fr = len(tf)
+    n_max_fr = np.minimum(n_global, np.floor(f_max / f_cycle_f).astype(int))
+    n_cyl = int(getattr(eng, "n_cyl", 6))
+
+    A = np.zeros((n_fr, n_global + 1), complex)
+    mdot_b = np.zeros(n_fr)
+    T_port_b = np.zeros(n_fr)
+    flow_rows = []
+    cache = {}
+    state = None
+    t_all = 0.0
+    per_frame = []
+    for i in range(n_fr):
+        nm = int(n_max_fr[i])
+        k = (round(float(rpm_f[i]), 1), round(float(load_f[i]), 3))
+        if k in cache:
+            A_i, st, inf = cache[k]
+        else:
+            st_use = None
+            if state is not None:
+                # warm state is only a good initial condition for a *small* step
+                d_rpm = abs(rpm_f[i] - state["rpm"]) / max(state["rpm"], 100.0)
+                if d_rpm <= TD_WARM_DRPM and abs(load_f[i] - state["load"]) <= TD_WARM_DLOAD:
+                    st_use = state
+            A_i, st, inf = td_frame(params, eng, rpm_f[i], load_f[i], nm, tdopts,
+                                    state=st_use, verbose=False)
+            cache[k] = (A_i, st, inf)
+            state = st
+            t_all += inf["wall_s"]
+            per_frame.append({"frame": i, "rpm": float(rpm_f[i]),
+                              "load": float(load_f[i]), "grid_n": inf["grid_n"],
+                              "n_cycles": inf["n_cycles"], "steps": inf["steps"],
+                              "converged": inf["converged"], "res": inf["res"],
+                              "res_valve": inf["res_valve"], "dA_max": inf["dA_max"],
+                              "warm_from": inf["warm_from"],
+                              "floors": inf["floors"], "wall_s": inf["wall_s"]})
+            if verbose:
+                print(f"  td frame {i + 1}/{n_fr}: {rpm_f[i]:.0f} rpm, load {load_f[i]:.2f}"
+                      f"  n={inf['grid_n']} cycles={inf['n_cycles']}"
+                      f" conv={inf['converged']} {inf['wall_s']:.1f}s")
+        A[i, :nm + 1] = A_i[:nm + 1]
+        src = bank_source(eng, rpm_f[i], load_f[i])
+        mdot_b[i] = src["mdot_bank"]
+        T_port_b[i] = src["T_port"]
+        flow_rows.append(_flow_pulse_from_cycle(src["mdot_cycle"], n_cyl)[0])
+    if verbose:
+        print(f"  td: {len(cache)} unique point(s), {t_all:.1f}s in the TD march")
+    from . import backend as bk
+    td_info = {"kernel": bk.td_backend_name(None),
+               "unique_points": len(cache), "wall_s": t_all,
+               "frames": n_fr, "points": per_frame,
+               "cycles_max": None if tdopts is None else int(tdopts.cycles),
+               "tol": None if tdopts is None else float(tdopts.tol)}
+    return FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
+                     n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
+                     mdot_bank=mdot_b, T_port=T_port_b,
+                     flow_pulse=np.array(flow_rows), flow_reps=float(n_cyl),
+                     td_info=td_info)
+
+
 def _render_batched(params, eng: EngineParams, sched, f_max, verbose=True):
     """Batched render: every unique operating point is evaluated once, with the
     sources and the whole network solve vectorised across points.
@@ -341,9 +582,13 @@ def _render_batched(params, eng: EngineParams, sched, f_max, verbose=True):
 
 
 def render(params, schedule, fs=48000, frame_dt=0.02, f_max=7000.0, verbose=True,
-           batch=None):
+           batch=None, solver="linear", tdopts=None):
     eng = engine_from_dict(params["engine"])
     sched = make_schedule(schedule, frame_dt) if isinstance(schedule, list) else schedule
+    if solver == "td":
+        return _render_td(params, eng, sched, f_max, verbose=verbose, tdopts=tdopts)
+    if solver != "linear":
+        raise ValueError(f"unknown solver {solver!r} (use 'linear' or 'td')")
     if batch is None:
         batch = os.environ.get("EXHAUSTSIM_BATCH", "1") != "0"
     if batch:

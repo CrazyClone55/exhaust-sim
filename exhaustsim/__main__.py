@@ -25,7 +25,7 @@ import numpy as np
 
 from . import audio, noise, overrun, report
 from .sweep import (render, synthesize, sched_dyno, sched_idle,
-                    engine_from_dict)
+                    engine_from_dict, TDOptions, td_frame)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEF_PRESET = os.path.join(ROOT, "data", "e46m3_stock.json")
@@ -73,6 +73,19 @@ def build_schedule(a, preset):
 
 
 # ----------------------------------------------------------------------------
+def _tdopts_from_args(a):
+    """TDOptions from the --td-* CLI flags (missing flags keep the defaults)."""
+    d = TDOptions()
+    return TDOptions(dx=float(getattr(a, "td_dx", None) or d.dx),
+                     dx_dia=float(getattr(a, "td_dx_dia", None) or d.dx_dia),
+                     cfl=float(getattr(a, "td_cfl", None) or d.cfl),
+                     n_per_cycle=int(getattr(a, "td_n_per", None) or d.n_per_cycle),
+                     cycles=int(getattr(a, "td_cycles", None) or d.cycles),
+                     min_cycles=int(getattr(a, "td_min_cycles", None) or d.min_cycles),
+                     tol=float(getattr(a, "td_tol", None) or d.tol))
+
+
+# ----------------------------------------------------------------------------
 def cmd_sweep(a):
     from . import backend as bk
     if getattr(a, "backend", None):
@@ -81,7 +94,9 @@ def cmd_sweep(a):
     segs = build_schedule(a, preset)
     t0 = time.time()
     print(f"sweeping {len(segs)} segment(s), preset={preset.get('name', a.preset)}")
-    fd = render(preset, segs, fs=a.fs, frame_dt=a.frame_dt, f_max=a.fmax, verbose=False)
+    solver = getattr(a, "solver", "linear") or "linear"
+    fd = render(preset, segs, fs=a.fs, frame_dt=a.frame_dt, f_max=a.fmax, verbose=False,
+                solver=solver, tdopts=(_tdopts_from_args(a) if solver == "td" else None))
     if getattr(a, "csv", None):
         nrows = report.write_sweep_csv(a.csv, fd, fs=a.fs)
     else:
@@ -126,6 +141,9 @@ def cmd_sweep(a):
     info["duration_s"] = float(len(syn) / a.fs)
     info["elapsed_s"] = round(time.time() - t0, 1)
     info["solver"] = bk.backend_name()
+    if fd.td_info is not None:
+        info["wave_solver"] = "td"
+        info["td"] = fd.td_info
     info["schedule"] = segs
     print(info["level_summary"])
     print(json.dumps(info, indent=2))
@@ -142,7 +160,11 @@ def cmd_analyze(a):
     from .audio import P_REF, a_weight
     eng = engine_from_dict(preset["engine"])
     n_max = int(a.fmax / max(a.rpm / 120.0, 1.0))
-    g = _frame_transfer(preset, eng, a.rpm, a.load, n_max, {})
+    solver = getattr(a, "solver", "linear") or "linear"
+    if solver == "td":
+        g, _st, tdi = td_frame(preset, eng, a.rpm, a.load, n_max, _tdopts_from_args(a))
+    else:
+        g = _frame_transfer(preset, eng, a.rpm, a.load, n_max, {})
     f = np.arange(1, len(g)) * (a.rpm / 120.0)
     rms = float(np.sqrt(np.sum(np.abs(g[1:]) ** 2) / 2.0))
     lwa = float(np.sum(np.abs(g[1:]) ** 2 / 2.0 * 10 ** (a_weight(f) / 10.0)))
@@ -174,6 +196,9 @@ def cmd_analyze(a):
             bands.append({"f": fc, "db": round(float(10 * np.log10(
                 max(np.sum(np.abs(g[1:][m]) ** 2 / 2.0), 1e-30) / P_REF ** 2)), 1)})
     out["octave_bands_db"] = bands
+    if solver == "td":
+        out["wave_solver"] = "td"
+        out["td"] = tdi
     print(json.dumps(out, indent=2))
     return out
 
@@ -198,8 +223,29 @@ def main(argv=None):
         p.add_argument("--preset", default=DEF_PRESET, help="vehicle preset JSON")
         p.add_argument("--fmax", type=float, default=fmax, help=fmax_help)
 
+    def td_flags(p):
+        p.add_argument("--solver", choices=["linear", "td"], default="linear",
+                       help="wave solver: 'linear' (frequency-domain harmonic network, default) "
+                            "or 'td' (nonlinear quasi-1-D time-domain march, harvested to the "
+                            "periodic state per operating point)")
+        p.add_argument("--td-dx", type=float, default=None, metavar="M",
+                       help="TD: target cell length [m] (default 0.06)")
+        p.add_argument("--td-dx-dia", type=float, default=None, metavar="M",
+                       help="TD: fictitious length of a zero-length R_ac element [m] (default 0.012)")
+        p.add_argument("--td-cfl", type=float, default=None,
+                       help="TD: CFL number (default 0.45)")
+        p.add_argument("--td-cycles", type=int, default=None,
+                       help="TD: max 720 deg cycles harvested per operating point (default 8)")
+        p.add_argument("--td-min-cycles", type=int, default=None,
+                       help="TD: min cycles before the convergence test may stop the march (default 3)")
+        p.add_argument("--td-tol", type=float, default=None,
+                       help="TD: periodicity / harmonic-change tolerance (default 1e-3)")
+        p.add_argument("--td-n-per", type=int, default=None,
+                       help="TD: samples recorded per 720 deg cycle (default 64)")
+
     s = sub.add_parser("sweep", help="render a schedule to WAV")
     common(s)
+    td_flags(s)
     s.add_argument("--schedule", default="dyno", choices=["idle", "dyno", "gears", "json"])
     s.add_argument("--rpm", type=float, nargs="+", default=None)
     s.add_argument("--dur", type=float, default=5.0, help="seconds per segment")
@@ -226,6 +272,7 @@ def main(argv=None):
 
     a = sub.add_parser("analyze", help="order spectrum at one operating point")
     common(a)
+    td_flags(a)
     a.add_argument("--rpm", type=float, default=6000.0)
     a.add_argument("--load", type=float, default=1.0)
     a.add_argument("--top", type=int, default=10)
