@@ -24,7 +24,7 @@ import time
 import numpy as np
 
 from . import audio, noise, overrun, report
-from .sweep import (render, synthesize, sched_dyno, sched_idle,
+from .sweep import (render, synthesize, synthesize_direct, sched_dyno, sched_idle,
                     engine_from_dict, TDOptions, td_frame)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -82,7 +82,10 @@ def _tdopts_from_args(a):
                      n_per_cycle=int(getattr(a, "td_n_per", None) or d.n_per_cycle),
                      cycles=int(getattr(a, "td_cycles", None) or d.cycles),
                      min_cycles=int(getattr(a, "td_min_cycles", None) or d.min_cycles),
-                     tol=float(getattr(a, "td_tol", None) or d.tol))
+                     tol=float(getattr(a, "td_tol", None) or d.tol),
+                     direct_audio=bool(getattr(a, "td_direct_audio", False)),
+                     noise_gain_db=(d.noise_gain_db if getattr(a, "td_noise_gain_db", None) is None
+                                    else float(a.td_noise_gain_db)))
 
 
 # ----------------------------------------------------------------------------
@@ -95,13 +98,19 @@ def cmd_sweep(a):
     t0 = time.time()
     print(f"sweeping {len(segs)} segment(s), preset={preset.get('name', a.preset)}")
     solver = getattr(a, "solver", "linear") or "linear"
-    fd = render(preset, segs, fs=a.fs, frame_dt=a.frame_dt, f_max=a.fmax, verbose=False,
+    fd = render(preset, segs, fs=a.fs, frame_dt=a.frame_dt, f_max=a.fmax,
+                verbose=(not bool(getattr(a, "quiet", False))),
                 solver=solver, tdopts=(_tdopts_from_args(a) if solver == "td" else None))
     if getattr(a, "csv", None):
         nrows = report.write_sweep_csv(a.csv, fd, fs=a.fs)
     else:
         nrows = 0
-    syn = synthesize(fd, fs=a.fs, f_max=a.fmax, verbose=False, params=preset)
+    if solver == "td" and getattr(a, "td_direct_audio", False):
+        syn = synthesize_direct(fd, fs=a.fs, f_max=a.fmax, verbose=False)
+        direct_audio = True
+    else:
+        syn = synthesize(fd, fs=a.fs, f_max=a.fmax, verbose=False, params=preset)
+        direct_audio = False
     # tonal = harmonics only; broadband = flow noise.  Both are reported, plus
     # their power sum (the level of the file that actually gets written).
     tonal_spl = audio.spl(syn)
@@ -120,12 +129,19 @@ def cmd_sweep(a):
     noise_spl = noise_dba = float("-inf")
     if a.noise:
         nz, nst = noise.flow_noise(fd, preset, fs=a.fs)
+        gain_db = 0.0
+        if solver == "td":
+            gain_db = float((_tdopts_from_args(a).noise_gain_db))
+        if gain_db != 0.0:
+            nz = nz * (10.0 ** (gain_db / 20.0))
         syn = syn + nz
         noise_spl = audio.spl(nz)
         noise_dba = audio.dba(nz, a.fs)
         info["noise_spl_db"] = noise_spl
         info["noise_dba"] = noise_dba
-        info["noise_rms_pa"] = nst["rms_pa"]
+        info["noise_rms_pa"] = nst["rms_pa"] * (10.0 ** (gain_db / 20.0))
+        if gain_db != 0.0:
+            info["td_noise_gain_db"] = gain_db
     total_spl, total_dba = audio.total_levels(tonal_spl, tonal_dba, noise_spl, noise_dba)
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
     wr = audio.write_wav(a.out, syn, a.fs, a.spl_ref)
@@ -139,6 +155,8 @@ def cmd_sweep(a):
     if nrows:
         info["csv"] = {"path": a.csv, "rows": nrows}
     info["duration_s"] = float(len(syn) / a.fs)
+    if direct_audio:
+        info["td_direct_audio"] = True
     info["elapsed_s"] = round(time.time() - t0, 1)
     info["solver"] = bk.backend_name()
     if fd.td_info is not None:
@@ -175,6 +193,12 @@ def cmd_analyze(a):
     # broadband flow noise at the same operating point (broadband_at_point uses
     # the same flow_state scaling as noise.flow_noise), then the power sum
     nspl, ndba, f_pk = audio.broadband_at_point(preset, a.rpm, a.load)
+    if solver == "td":
+        _g = float(_tdopts_from_args(a).noise_gain_db)
+        if _g != 0.0:
+            nspl = float(nspl + _g)
+            ndba = float(ndba + _g)
+            out["td_noise_gain_db"] = _g
     tspl, tdba = audio.total_levels(out["spl_db"], out["dba"], nspl, ndba)
     out["noise_spl_db"] = round(nspl, 1)
     out["noise_dba"] = round(ndba, 1)
@@ -241,7 +265,15 @@ def main(argv=None):
         p.add_argument("--td-tol", type=float, default=None,
                        help="TD: periodicity / harmonic-change tolerance (default 1e-3)")
         p.add_argument("--td-n-per", type=int, default=None,
-                       help="TD: samples recorded per 720 deg cycle (default 64)")
+                       help="TD: samples recorded per 720 deg cycle (default 256; Nyquist order 128)")
+        p.add_argument("--td-direct-audio", action="store_true", default=False,
+                       help="TD sweep: build the WAV directly from the last-cycle tail-pressure "
+                            "waveform (full TD Nyquist band) instead of harmonic synthesis")
+        p.add_argument("--td-noise-gain-db", type=float, default=None, metavar="DB",
+                       help="TD sweep: broadband flow-noise gain [dB] applied on the TD path only "
+                            "(default from TDOptions.noise_gain_db; linear path unchanged)")
+        p.add_argument("--quiet", action="store_true", default=False,
+                       help="suppress TD progress logging on stderr")
 
     s = sub.add_parser("sweep", help="render a schedule to WAV")
     common(s)

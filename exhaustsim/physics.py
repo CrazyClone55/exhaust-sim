@@ -142,3 +142,138 @@ def spl_db(p_rms):
 
 def dba_from_spectrum(mag_peak, freqs_weights):
     return None  # placeholder (kept for API clarity; weighting applied where needed)
+
+
+# ----------------------------------------------------------------------------
+# Branch 5 lumped / distributed element impedances
+# ----------------------------------------------------------------------------
+# Constant provenance labels used in the docstrings below:
+#   [literature]  published closed-form result, with the source named
+#   [estimate]    engineering estimate used where no validated data exist
+#   [fitted]      fitted to the preset calibration (none of the constants below)
+HELMHOLTZ_END_CORR = 1.7      # [literature] total end correction 2*0.85*a_n for a
+                              # neck open at both ends (Rayleigh; Ingard 1953).
+                              # Flanged both ends alternative: 2*0.8216*a_n = 1.643*a_n.
+PERFORATE_END_CORR = 0.85     # [literature] hole end correction per diameter:
+                              # t_eff = t_w + 0.85 d_h (two unflanged ends, 0.85*a each)
+                              # (Sullivan & Crocker 1975; Bies & Hansen).
+BAFFLE_TURN_K = 1.0           # [literature/estimate] 180-deg return-bend loss coefficient
+                              # K=1.0 (Idelchik, Handbook of Hydraulic Resistance, sharp
+                              # 180-deg bend); treated here as an engineering estimate.
+
+
+def helmholtz_impedance(f, T, neck_L, neck_d, volume_L, loss=0.0,
+                        p=P_ATM, gamma: float = GAMMA):
+    """Specific acoustic impedance Z(f) [Pa s/m^3] of a Helmholtz side branch.
+
+    Model (Rayleigh / Ingard & LaCivita; see Kinsler & Frey, *Fundamentals of
+    Acoustics*, 4th ed., ch. 10; Pierce, *Acoustics*, sec. 7.3):
+
+        Z(f) = R + j w M + 1/(j w C)
+        M = rho L_eff / S_n                 [kg/m^4]
+        L_eff = L_n + 1.7 a_n               [m]  (both ends unflanged; 1.7 = 2*0.85,
+                                              literature Rayleigh end correction)
+        C = V / (rho c^2)                   [m^5/N]
+        R_visc = sqrt(2 rho mu w) L_eff / (S_n a_n)   [Pa s/m^3]
+
+    R_visc is the wide-tube Kirchhoff boundary-layer resistance (Rayleigh;
+    Beranek, *Acoustics*, 1954; equivalent to the `~ sqrt(2 rho mu w)` form in
+    the Branch 5 spec).  All constants are literature except `loss`:
+
+        loss : dimensionless extra linear resistance, only if supplied;
+               R_loss = loss * rho*c/S_n  [estimate, represents a linearised
+               orifice/end-loss term; the true nonlinear orifice loss is
+               amplitude dependent and is not represented in the frequency
+               domain].  Default 0 = linear model.
+
+    rho and c are evaluated at the local gas temperature T (and p, gamma).
+    `f` may be a scalar or an array; returns a complex array shaped like `f`.
+    Re Z >= 0 for w > 0 (passive).
+    """
+    w = 2.0 * np.pi * np.asarray(f, dtype=float)
+    T = float(T)
+    rho = float(density(p, T))
+    c = float(c_sound(T, gamma))
+    mu = float(dynamic_viscosity(T))
+    a_n = 0.5 * float(neck_d)
+    S_n = np.pi * a_n * a_n
+    L_eff = float(neck_L) + HELMHOLTZ_END_CORR * a_n
+    M = rho * L_eff / S_n
+    C = float(volume_L) / (rho * c * c)
+    w_safe = np.where(w > 0.0, w, 1.0)
+    R = np.sqrt(2.0 * rho * mu * w) * L_eff / (S_n * a_n)
+    R = R + float(loss) * rho * c / S_n
+    Z = R + 1j * w * M + 1.0 / (1j * w_safe * C)
+    # Z(f=0) is not used by the solvers; return a large real (open) limit.
+    return np.where(w > 0.0, Z, np.inf + 0j)
+
+
+def perforate_specific_impedance(f, T, porosity, hole_d, wall_m,
+                                 loss=0.0, p=P_ATM, gamma: float = GAMMA):
+    """Wall-averaged specific transfer impedance z_p(f) [Pa s/m] of a perforate.
+
+    Sullivan & Crocker (1975) / Bies & Hansen, *Engineering Noise Control*,
+    4th ed., sec. 8.5 (perforated-plate impedance), with a positive real
+    resistance and an inductive neck term (e^{+j w t} convention):
+
+        z_p(f) = (1/phi) [ R + j w rho (t_w + 0.85 d_h) ]
+        R      = sqrt(2 rho mu w) (t_w + 0.85 d_h) / a_h      [Pa s/m]
+
+    Normalisation derivation: `z_p` is pressure jump divided by the *wall
+    averaged* normal velocity v_wall = phi v_hole.  A single circular hole of
+    radius a_h has specific impedance p/v_hole = R_h + j w rho L_eff / S_h
+    with S_h = pi a_h^2; multiplying by the open-area fraction on the wall
+    (v_hole = v_wall / phi) gives p/v_wall = (1/phi)(R_h + j w rho L_eff),
+    and R_h = sqrt(2 rho mu w) L_eff / (S_h a_h) times S_h = sqrt(...) L_eff/a_h.
+    The 0.85 d_h = 2*(0.85 a_h) end correction is the sum of the two unflanged
+    circular-aperture end corrections (Rayleigh / Sullivan & Crocker; [literature]).
+    R follows the wide-tube Kirchhoff boundary layer (Rayleigh) [literature].
+    `loss` adds an optional linear resistance loss*rho*c/phi [estimate], default 0.
+    Grazing-flow resistance (Mach) is NOT included (not calibrated here).
+
+    rho, mu and c use the local gas temperature T.  Re z_p >= 0 for w > 0;
+    returns complex array shaped like `f`.  `hole_d`, `wall_m` in metres.
+    """
+    f_arr = np.asarray(f, dtype=float)
+    w = 2.0 * np.pi * f_arr
+    T = float(T)
+    rho = float(density(p, T))
+    c = float(c_sound(T, gamma))
+    mu = float(dynamic_viscosity(T))
+    a_h = 0.5 * float(hole_d)
+    L_eff = float(wall_m) + PERFORATE_END_CORR * float(hole_d)
+    R = np.sqrt(2.0 * rho * mu * w) * L_eff / a_h
+    R = R + float(loss) * rho * c
+    Z = (1.0 / float(porosity)) * (R + 1j * w * rho * L_eff)
+    return Z
+
+
+def perforate_segment_impedance(f, T, d_core, seg_len, porosity, hole_d,
+                                wall_m, loss=0.0, p=P_ATM, gamma: float = GAMMA):
+    """Lumped shunt impedance Z_seg(f) [Pa s/m^3] of one perforate segment.
+
+    For a core of diameter d_core and segment length l_seg, the perforated wall
+    area is pi d_core l_seg.  With the wall-averaged specific impedance z_p
+    from :func:`perforate_specific_impedance`, the volume velocity through the
+    wall is U = (pi d_core l_seg) (p_core - p_cav) / z_p, hence
+
+        Z_seg(f) = z_p(f) / (pi d_core l_seg)        [Pa s/m^3].
+
+    This matches the Branch 5 spec's `Z_seg = z_p(f)/(pi d_core * ell_seg)`.
+    Re Z_seg >= 0 for w > 0.  `d_core`, `seg_len`, `hole_d`, `wall_m` in metres.
+    """
+    z_p = perforate_specific_impedance(f, T, porosity, hole_d, wall_m,
+                                       loss=loss, p=p, gamma=gamma)
+    return z_p / (np.pi * float(d_core) * float(seg_len))
+
+
+def baffle_turn_loss(mdot, d_port, K=BAFFLE_TURN_K):
+    """Linearised series resistance [Pa s/m^3] of a 180-degree baffle turn.
+
+    Sudden-turn/expansion loss dp = K * rho * u^2/2 linearised about the mean
+    flow mdot: R = K * mdot / S_port^2.  K = 1.0 for a sharp 180-deg return
+    bend is taken from Idelchik's handbook correlation [literature/estimate];
+    this is an engineering estimate, not a validated 3-D baffle result.
+    """
+    S = np.pi * float(d_port) ** 2 / 4.0
+    return float(K) * max(float(mdot), 0.0) / (S * S)

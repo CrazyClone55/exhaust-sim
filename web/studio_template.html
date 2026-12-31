@@ -108,6 +108,46 @@ function radiationNorm(f,d,c){
   let ka=2*Math.PI*f/c*(d/2); ka=Math.max(ka,1e-9);
   return [0.25*ka*ka/(1+0.25*ka*ka), 0.6133*ka/(1+0.75*ka*ka)];
 }
+/* ---------------- Branch 5 lumped / distributed element impedances ----------------
+   Mirrors exhaustsim/physics.py: Helmholtz (Rayleigh/Ingard, 1.7 total end
+   correction), Sullivan/Crocker perforate specific impedance (0.85 end
+   correction per diameter), and the Idelchik K=1.0 180-deg baffle turn. */
+const HELMHOLTZ_END_CORR=1.7, PERFORATE_END_CORR=0.85, BAFFLE_TURN_K=1.0;
+const dynamicViscosity=T=>1.458e-6*Math.pow(T,1.5)/(T+110.4);
+function helmholtzImpedance(f,T,neck_L,neck_d,volume_L,loss=0.0){
+  const w=2*Math.PI*f, rho=density(P_ATM,T), c=cSound(T), mu=dynamicViscosity(T);
+  const a_n=0.5*neck_d, S_n=Math.PI*a_n*a_n;
+  const L_eff=neck_L+HELMHOLTZ_END_CORR*a_n;
+  const M=rho*L_eff/S_n, C=volume_L/(rho*c*c);
+  const R=Math.sqrt(2*rho*mu*w)*L_eff/(S_n*a_n)+loss*rho*c/S_n;
+  if(!(w>0)) return [Infinity,0];
+  return [R, w*M-1.0/(w*C)];
+}
+function perforateSpecificImpedance(f,T,porosity,hole_d,wall_m,loss=0.0){
+  const w=2*Math.PI*f, rho=density(P_ATM,T), c=cSound(T), mu=dynamicViscosity(T);
+  const a_h=0.5*hole_d, L_eff=wall_m+PERFORATE_END_CORR*hole_d;
+  const R=Math.sqrt(2*rho*mu*w)*L_eff/a_h+loss*rho*c;
+  return [(1/porosity)*R, (1/porosity)*w*rho*L_eff];
+}
+function perforateSegmentImpedance(f,T,d_core,seg_len,porosity,hole_d,wall_m,loss=0.0){
+  const z=perforateSpecificImpedance(f,T,porosity,hole_d,wall_m,loss);
+  const den=Math.PI*d_core*seg_len;
+  return [z[0]/den, z[1]/den];
+}
+function baffleTurnLoss(mdot,d_port,K=BAFFLE_TURN_K){
+  const S=Math.PI*d_port*d_port/4.0;
+  return K*Math.max(mdot,0.0)/(S*S);
+}
+function lumpedImpedance(e,f){
+  const pr=e.Z_params||{}, T=e.T_in;
+  if(e.Z_model==="helmholtz")
+    return helmholtzImpedance(f,T,pr.neck_L,pr.neck_d,pr.volume_L,pr.loss??0.0);
+  if(e.Z_model==="perforate_seg")
+    return perforateSegmentImpedance(f,T,pr.d_core,pr.seg_len,pr.porosity,pr.hole_d,pr.wall_m,pr.loss??0.0);
+  if(e.Z_model==="resistance")
+    return [pr.R,0.0];
+  throw new Error("unknown lumped Z_model "+e.Z_model);
+}
 /* complex helpers (2-element arrays) */
 const cmul=(a,b)=>[a[0]*b[0]-a[1]*b[1],a[0]*b[1]+a[1]*b[0]];
 const cdiv=(a,b)=>{const d=b[0]*b[0]+b[1]*b[1];return [(a[0]*b[0]+a[1]*b[1])/d,(a[1]*b[0]-a[0]*b[1])/d];};
@@ -475,7 +515,7 @@ function buildNetwork(params,op,mode){
   const ex=params.exhaust, sim=params.sim||{};
   const names=[], index=new Map(), edges=[];
   const node=n=>{ if(!index.has(n)){index.set(n,names.length);names.push(n);} return index.get(n); };
-  const add=e=>{ node(e.a); node(e.b); edges.push(e); };
+  const add=e=>{ node(e.a); if(e.b!=="") node(e.b); edges.push(e); };
   const grounded=[];
   const Tw=op.T_amb+(op.wall_frac||0)*(op.T_port-op.T_amb);
   const T=x=>Tw+(op.T_port-Tw)*Math.exp(-Math.max(x,0)/Math.max(op.L_cool,0.1));
@@ -486,15 +526,41 @@ function buildNetwork(params,op,mode){
   const mk=(o)=>Object.assign({T_in:600,T_out:500,mdot:0,loss_a:0,loss_p:1.5,end_corr:0,nseg:4,label:"",R_ac:0},o);
   let st;
 
-  const hd=ex.header, d_p=hd.primary_d*MM, L_p=hd.primary_L*MM, d_c=hd.collector_d*MM;
+  const hd=ex.header, d_c=hd.collector_d*MM;
   const n_prim=(params.engine&&params.engine.bank_a)?params.engine.bank_a.length:3;
+  const spread_mm=Number(hd.primary_spread_mm??0)||0;
+  if(spread_mm<0) throw new Error("header.primary_spread_mm must be >= 0, got "+spread_mm);
+  const perPrimary=(raw,name,allowSpread=false)=>{
+    if(Array.isArray(raw)){
+      if(raw.length!==n_prim) throw new Error("header."+name+" list has "+raw.length+" entries but engine has "+n_prim);
+      const vals=raw.map(Number); if(vals.some(v=>!(v>0))) throw new Error("header."+name+" entries must all be > 0");
+      return vals;
+    }
+    if(typeof raw!=="number"||!Number.isFinite(raw)) throw new Error("header."+name+" must be a number or list");
+    if(!(raw>0)) throw new Error("header."+name+" must be > 0, got "+raw);
+    if(allowSpread&&spread_mm>0){
+      const vals=[];
+      for(let i=0;i<n_prim;i++){
+        const o=n_prim===1?0:(-1+2*i/(n_prim-1))*spread_mm;
+        vals.push(raw+o);
+      }
+      if(vals.some(v=>!(v>0))) throw new Error("header.primary_spread_mm "+spread_mm+" makes "+name+" non-positive");
+      return vals;
+    }
+    return Array(n_prim).fill(raw);
+  };
+  const L_p_mm=perPrimary(hd.primary_L,"primary_L",true);
+  const d_p_mm=perPrimary(hd.primary_d,"primary_d");
+  const L_p_list=L_p_mm.map(v=>v*MM), d_p_list=d_p_mm.map(v=>v*MM);
+  const d_p=d_p_list[0], L_p=Math.max(...L_p_list);
   node("col"); const srcNodes=[];
   for(let i=0;i<n_prim;i++){
     const sn="src"+i; srcNodes.push(node(sn));
-    add(mk({a:sn,b:"pc"+i,length:L_p,diam:d_p,T_in:T(0),T_out:T(L_p),mdot:mdot/n_prim,nseg:6,label:"primary"+i}));
-    const R=resAc(net_mdot,d_p,d_c,true);
-    if(R>1e-6) add(mk({a:"pc"+i,b:"col",length:0,diam:d_p,R_ac:R}));
-    else add(mk({a:"pc"+i,b:"col",length:1e-6,diam:d_p}));
+    const Li=L_p_list[i], di=d_p_list[i];
+    add(mk({a:sn,b:"pc"+i,length:Li,diam:di,T_in:T(0),T_out:T(Li),mdot:mdot/n_prim,nseg:6,label:"primary"+i}));
+    const R=resAc(net_mdot,di,d_c,true);
+    if(R>1e-6) add(mk({a:"pc"+i,b:"col",length:0,diam:di,R_ac:R}));
+    else add(mk({a:"pc"+i,b:"col",length:1e-6,diam:di}));
   }
   const L_col=hd.collector_L*MM;
   add(mk({a:"col",b:"cat_in",length:L_col,diam:d_c,T_in:T(L_p),T_out:T(L_p+L_col),mdot:mdot,nseg:4,label:"collector"}));
@@ -523,6 +589,217 @@ function buildNetwork(params,op,mode){
     return nx;
   };
 
+  /* Branch 5 directed-graph element builder: mirrors geometry._add_topology.
+     Node names are prefixed top_<key>_; dead quarter-wave ends get top_<key>___dead_qwN. */
+  const addTopology=(compKey,comp,topo,area_scale)=>{
+    const inName=topo.in, outName=topo.out, rawEls=topo.elements;
+    if(!Array.isArray(rawEls)||rawEls.length===0) throw new Error(compKey+".topology: 'elements' must be a non-empty list");
+    const pn=name=>"top_"+compKey+"_"+name;
+    const adj=new Map(), directed=new Map(), degree=new Map(), parsed=[];
+    const touch=n=>{ if(!adj.has(n)){adj.set(n,[]);directed.set(n,new Set());degree.set(n,0);} };
+    touch(inName); touch(outName);
+    const requireNode=(raw,key,i,typ)=>{
+      const v=raw[key];
+      if(typeof v!=="string"||!v) throw new Error(compKey+".topology element["+i+"] ("+typ+"): invalid node "+key);
+      touch(v); return v;
+    };
+    const num=(raw,key,i,typ,positive=true,def=undefined)=>{
+      const v=raw[key]!==undefined?raw[key]:def;
+      if(v===undefined||v===null) throw new Error(compKey+".topology element["+i+"] ("+typ+"): missing "+key);
+      const x=Number(v);
+      if(!Number.isFinite(x)) throw new Error(compKey+".topology element["+i+"] ("+typ+"): "+key+" must be numeric");
+      if(positive&&!(x>0)) throw new Error(compKey+".topology element["+i+"] ("+typ+"): "+key+" must be > 0");
+      return x;
+    };
+    const KNOWN=["duct","chamber","perforated","helmholtz","quarter_wave"];
+    rawEls.forEach((raw,i)=>{
+      if(!raw||typeof raw!=="object") throw new Error(compKey+".topology element["+i+"] must be an object");
+      const typ=raw.type;
+      if(KNOWN.indexOf(typ)<0) throw new Error(compKey+".topology element["+i+"]: unknown element "+typ);
+      const p={typ,idx:i,raw};
+      if(typ==="duct"||typ==="chamber"||typ==="perforated"){
+        const a=requireNode(raw,"a",i,typ), b=requireNode(raw,"b",i,typ);
+        if(a===b) throw new Error(compKey+".topology element["+i+"] ("+typ+"): connects node to itself");
+        const L_mm=num(raw,"L",i,typ,true);
+        p.a=a; p.b=b; p.L_mm=L_mm;
+        adj.get(a).push([b,L_mm]); adj.get(b).push([a,L_mm]);
+        directed.get(a).add(b); degree.set(a,degree.get(a)+1); degree.set(b,degree.get(b)+1);
+        if(typ==="duct"){
+          p.d=num(raw,"d",i,typ)*MM; p.port_d=p.d;
+        } else if(typ==="chamber"){
+          const w_mm=num(raw,"width",i,typ), h_mm=num(raw,"height",i,typ);
+          let baffle=raw.baffle??"none";
+          if(baffle===null) baffle="none";
+          if(typeof baffle!=="string"||["none","reversal"].indexOf(baffle.toLowerCase())<0)
+            throw new Error(compKey+".topology element["+i+"] (chamber): baffle must be 'none' or 'reversal'");
+          baffle=baffle.toLowerCase();
+          const A_ch=area_scale*w_mm*MM*h_mm*MM;
+          const d_eq=raw.d_eq?Number(raw.d_eq)*MM:Math.sqrt(4.0*A_ch/Math.PI);
+          p.baffle=baffle; p.A_ch=A_ch; p.d_eq=d_eq; p.port_d=d_eq;
+        } else {
+          const d=num(raw,"d",i,typ)*MM, phi=num(raw,"porosity",i,typ,true);
+          if(phi>1) throw new Error(compKey+".topology element["+i+"] (perforated): porosity must be <= 1");
+          const hole_d=num(raw,"hole_d",i,typ)*MM, wall_m=num(raw,"wall_mm",i,typ,false)*MM;
+          const cav=raw.cavity;
+          if(!cav||typeof cav!=="object") throw new Error(compKey+".topology element["+i+"] (perforated): cavity required");
+          const cw=Number(cav.width??0)*MM, ch=Number(cav.height??0)*MM;
+          if(!(cw>0)||!(ch>0)) throw new Error(compKey+".topology element["+i+"] (perforated): cavity width/height must be > 0");
+          const A_ann=area_scale*cw*ch-areaOf(d);
+          if(!(A_ann>0)) throw new Error(compKey+".topology element["+i+"] (perforated): cavity area not larger than core");
+          p.d=d; p.porosity=phi; p.hole_d=hole_d; p.wall_m=wall_m; p.A_ann=A_ann;
+          p.d_cav=Math.sqrt(4.0*A_ann/Math.PI); p.port_d=d; p.packing=raw.packing||{};
+        }
+      } else if(typ==="helmholtz"){
+        const at=requireNode(raw,"at",i,typ);
+        if("a" in raw || "b" in raw) throw new Error(compKey+".topology element["+i+"] (helmholtz): uses 'at', not 'a'/'b'");
+        p.at=at; p.neck_L=num(raw,"neck_L",i,typ)*MM; p.neck_d=num(raw,"neck_d",i,typ)*MM;
+        p.volume_L=num(raw,"volume_L",i,typ)*1e-3; p.loss=num(raw,"loss",i,typ,false,0.0);
+      } else {
+        const at=requireNode(raw,"at",i,typ);
+        if("a" in raw || "b" in raw) throw new Error(compKey+".topology element["+i+"] (quarter_wave): uses 'at', not 'a'/'b'");
+        const L_mm=num(raw,"L",i,typ,true), d=num(raw,"d",i,typ)*MM;
+        let dead="__dead_qw"+i; while(adj.has(dead)) dead="_"+dead;
+        touch(dead);
+        adj.get(at).push([dead,L_mm]); adj.get(dead).push([at,L_mm]);
+        degree.set(at,degree.get(at)+1); degree.set(dead,degree.get(dead)+1);
+        p.at=at; p.L_mm=L_mm; p.d=d; p.dead=dead; p.port_d=d;
+      }
+      parsed.push(p);
+    });
+    for(const [n,d] of degree) if(d<1) throw new Error(compKey+".topology: dangling node "+n);
+    const seen=new Set([inName]), stack=[inName];
+    while(stack.length){ const u=stack.pop(); for(const [v] of adj.get(u)) if(!seen.has(v)){seen.add(v);stack.push(v);} }
+    for(const n of adj.keys()) if(!seen.has(n)) throw new Error(compKey+".topology: graph is disconnected at "+n);
+    const dseen=new Set([inName]); stack.push(inName);
+    while(stack.length){ const u=stack.pop(); for(const v of directed.get(u)) if(!dseen.has(v)){dseen.add(v);stack.push(v);} }
+    if(!dseen.has(outName)) throw new Error(compKey+".topology: no directed path from in to out");
+    // shortest distance from in (mm) drives the cooling profile T(x)
+    const dist=new Map([[inName,0.0]]), done=new Set();
+    while(done.size<adj.size){
+      let u=null,best=Infinity;
+      for(const n of adj.keys()) if(!done.has(n)){ const dn=dist.has(n)?dist.get(n):Infinity; if(dn<best){best=dn;u=n;} }
+      if(u===null) break;
+      done.add(u);
+      for(const [v,w] of adj.get(u)){ const nd=best+w; if(nd<(dist.has(v)?dist.get(v):Infinity)) dist.set(v,nd); }
+    }
+    const x0=st.x, nodeX=new Map();
+    for(const n of adj.keys()) nodeX.set(n,x0+dist.get(n)*MM);
+    const Tnode=n=>T(nodeX.get(n));
+    const portD=(node,excludeIdx=null,mainOnly=false)=>{
+      for(const q of parsed){
+        if(q.idx===excludeIdx) continue;
+        if(q.typ==="duct"||q.typ==="chamber"||q.typ==="perforated"){
+          if(q.a===node) return q.port_d;
+          if(q.b===node) return q.port_d;
+        } else if(q.typ==="quarter_wave" && !mainOnly && q.at===node) return q.port_d;
+      }
+      return null;
+    };
+    let d_in=portD(inName,null,true)??portD(inName);
+    let d_out=portD(outName,null,true)??portD(outName);
+    const oldNode=st.node, d_up=st.d, inN=pn(inName), outN=pn(outName);
+    let ec_in=0.0;
+    if(d_in===null||d_in===undefined) d_in=d_up;
+    if(Math.abs(d_in-d_up)>1e-4){
+      const S1=areaOf(d_up), S2=areaOf(d_in), small=Math.min(S1,S2);
+      const Rj=resAc(net_mdot,d_up,d_in,S2>S1);
+      if(Rj>1e-6)
+        add(mk({a:oldNode,b:inN,length:0,diam:Math.sqrt(4*small/Math.PI),R_ac:Rj,label:compKey+"_inlet_junc"}));
+      else
+        add(mk({a:oldNode,b:inN,length:1e-6,diam:d_in,T_in:Tnode(inName),T_out:Tnode(inName),mdot:mdot,nseg:1,label:compKey+"_inlet"}));
+      ec_in=0.6*Math.sqrt(small/Math.PI);
+    } else {
+      add(mk({a:oldNode,b:inN,length:1e-6,diam:d_in,T_in:Tnode(inName),T_out:Tnode(inName),mdot:mdot,nseg:1,label:compKey+"_inlet"}));
+    }
+    for(const p of parsed){
+      const i=p.idx, typ=p.typ, raw=p.raw;
+      if(typ==="duct"){
+        const a=p.a, b=p.b;
+        const ec=(a===inName)?ec_in:0.0;
+        add(mk({a:pn(a),b:pn(b),length:p.L_mm*MM,diam:p.d,T_in:Tnode(a),T_out:Tnode(b),
+          mdot:mdot*(raw.mdot_frac??1.0),loss_a:(raw.loss_a??0.05)*ls,loss_p:raw.loss_p??1.5,
+          nseg:raw.nseg??4,end_corr:ec,label:compKey+"_duct"+i}));
+      } else if(typ==="chamber"){
+        const a=p.a, b=p.b, dEq=p.d_eq, Lm=p.L_mm*MM;
+        let ec_a=(a===inName)?ec_in:0.0, ec_b=0.0, R_a=0.0, R_b=0.0;
+        const daN=portD(a,i,true), dbN=portD(b,i,true);
+        if(p.baffle==="reversal"){
+          const da=daN??dEq, db=dbN??dEq;
+          R_a=resAc(net_mdot,da,dEq,true)+resAc(net_mdot,db,dEq,true)+baffleTurnLoss(net_mdot,Math.min(da,db));
+          ec_a+=0.6*0.5*da; ec_b+=0.6*0.5*db;
+        } else {
+          if(daN!==null) R_a=resAc(net_mdot,daN,dEq,areaOf(dEq)>areaOf(daN));
+          if(dbN!==null) R_b=resAc(net_mdot,dEq,dbN,areaOf(dbN)>areaOf(dEq));
+        }
+        let n0=pn(a), nchb=pn(b);
+        if(R_a>1e-6){
+          const mid=pn("__ch")+i+"_a";
+          add(mk({a:n0,b:mid,length:0,diam:dEq,T_in:Tnode(a),T_out:Tnode(a),mdot:0,nseg:1,
+            kind:"lumped_series",Z_model:"resistance",Z_params:{R:R_a},label:compKey+"_baffle_a"+i}));
+          n0=mid;
+        }
+        if(R_b>1e-6) nchb=pn("__ch")+i+"_b";
+        add(mk({a:n0,b:nchb,length:Lm,diam:dEq,T_in:Tnode(a),T_out:Tnode(b),
+          mdot:mdot*(raw.mdot_frac??1.0),loss_a:(raw.loss_a??0.1)*ls,loss_p:raw.loss_p??1.2,
+          nseg:raw.nseg??4,end_corr:ec_a+ec_b,label:compKey+"_chamber"+i}));
+        if(R_b>1e-6)
+          add(mk({a:nchb,b:pn(b),length:0,diam:dEq,T_in:Tnode(b),T_out:Tnode(b),mdot:0,nseg:1,
+            kind:"lumped_series",Z_model:"resistance",Z_params:{R:R_b},label:compKey+"_baffle_b"+i}));
+        if(raw.core){
+          const dCore=(raw.core_d??comp.inlet_d??57.0)*MM;
+          add(mk({a:pn(a),b:pn(b),length:Lm,diam:dCore,T_in:Tnode(a),T_out:Tnode(b),mdot:mdot,
+            loss_a:(raw.core_loss_a??6.0)*ls,loss_p:raw.loss_p??1.2,nseg:raw.core_nseg??4,
+            label:compKey+"_core"+i}));
+        }
+      } else if(typ==="perforated"){
+        const a=p.a, b=p.b, Lm=p.L_mm*MM, nseg=Math.max(1,(raw.nseg??4)|0), seg_len=Lm/nseg;
+        const d=p.d, dCav=p.d_cav, pack=(p.packing&&typeof p.packing==="object")?p.packing:{};
+        const pack_la=(pack.loss_a??0.0)*ls, pack_lp=pack.loss_p??1.2;
+        const core_la=(raw.loss_a??0.05)*ls, core_lp=raw.loss_p??1.5, mf=raw.mdot_frac??1.0;
+        const xa=nodeX.get(a), xb=nodeX.get(b);
+        let cPrev=pn(a), vPrev=pn("__p")+i+"_v0";
+        node(vPrev);
+        for(let k=0;k<nseg;k++){
+          const t0=k/nseg, tm=(k+0.5)/nseg, t1=(k+1)/nseg;
+          const xmid=xa+(xb-xa)*tm, Tm=T(xmid);
+          const cMid=pn("__p")+i+"_cm"+k, vMid=pn("__p")+i+"_vm"+k;
+          const cNext=(k===nseg-1)?pn(b):pn("__p")+i+"_c"+(k+1);
+          const vNext=pn("__p")+i+"_v"+(k+1);
+          const x0m=xa+(xb-xa)*t0, x1m=xa+(xb-xa)*t1, T0m=T(x0m), T1m=T(x1m);
+          const ecHere=(k===0&&a===inName)?ec_in:0.0;
+          add(mk({a:cPrev,b:cMid,length:0.5*seg_len,diam:d,T_in:T0m,T_out:Tm,mdot:mdot*mf,
+            loss_a:core_la,loss_p:core_lp,nseg:1,end_corr:ecHere,label:compKey+"_perfcore"+i+"_"+k+"a"}));
+          add(mk({a:cMid,b:cNext,length:0.5*seg_len,diam:d,T_in:Tm,T_out:T1m,mdot:mdot*mf,
+            loss_a:core_la,loss_p:core_lp,nseg:1,label:compKey+"_perfcore"+i+"_"+k+"b"}));
+          add(mk({a:vPrev,b:vMid,length:0.5*seg_len,diam:dCav,T_in:T0m,T_out:Tm,mdot:0,
+            loss_a:pack_la,loss_p:pack_lp,nseg:1,label:compKey+"_perfcav"+i+"_"+k+"a"}));
+          add(mk({a:vMid,b:vNext,length:0.5*seg_len,diam:dCav,T_in:Tm,T_out:T1m,mdot:0,
+            loss_a:pack_la,loss_p:pack_lp,nseg:1,label:compKey+"_perfcav"+i+"_"+k+"b"}));
+          add(mk({a:cMid,b:vMid,length:0,diam:d,T_in:Tm,T_out:Tm,mdot:0,nseg:1,
+            kind:"lumped_series",Z_model:"perforate_seg",
+            Z_params:{d_core:d,seg_len:seg_len,porosity:p.porosity,hole_d:p.hole_d,wall_m:p.wall_m,loss:raw.perf_loss??0.0},
+            label:compKey+"_perf"+i+"_seg"+k}));
+          cPrev=cNext; vPrev=vNext;
+        }
+      } else if(typ==="helmholtz"){
+        const at=p.at;
+        add(mk({a:pn(at),b:"",length:0,diam:p.neck_d,T_in:Tnode(at),T_out:Tnode(at),mdot:0,nseg:1,
+          kind:"lumped_shunt",Z_model:"helmholtz",
+          Z_params:{neck_L:p.neck_L,neck_d:p.neck_d,volume_L:p.volume_L,loss:p.loss},
+          label:compKey+"_helmholtz"+i}));
+      } else {
+        const at=p.at, dead=p.dead;
+        add(mk({a:pn(at),b:pn(dead),length:p.L_mm*MM,diam:p.d,T_in:Tnode(at),T_out:Tnode(dead),
+          mdot:mdot*(raw.mdot_frac??0.0),loss_a:(raw.loss_a??0.1)*ls,loss_p:raw.loss_p??1.2,
+          nseg:raw.nseg??2,label:compKey+"_quarterwave"+i}));
+      }
+    }
+    st.node=outN;
+    st.x=x0+dist.get(outName)*MM;
+    if(d_out!==null&&d_out!==undefined) st.d=d_out;
+    return st;
+  };
+
   const cat=ex.cat||{};
   if(cat.enabled!==false && (cat.L||0)>0) addChain("cat",cat.L,cat.body_d,cat.loss_a??1.0,cat.loss_p??0.5,3);
   const s1=ex.section1||{};
@@ -538,18 +815,24 @@ function buildNetwork(params,op,mode){
     const L_stub=0.5*Math.max(L_h-mainOd,0)+(hp.end_corr_r ?? 2/3)*0.5*d_h;
     node("h_center");
     const hFlow=(hp.flow_frac??0)*mdot, hLoss=(hp.loss_a??1.5)*ls, hLP=hp.loss_p??1.2;
-    if(mode==="sym") add(mk({a:st.node,b:"h_center",length:L_stub,diam:d_h,T_in:T(st.x),T_out:T(st.x+L_stub),mdot:hFlow,loss_a:hLoss,loss_p:hLP,nseg:3,label:"h_stub"}));
-    else { add(mk({a:st.node,b:"h_center",length:L_stub,diam:d_h,T_in:T(st.x),T_out:T(st.x+L_stub),mdot:hFlow,loss_a:hLoss,loss_p:hLP,nseg:3,label:"h_pipe"})); grounded.push("h_center"); }
+    if(mode==="sym") add(mk({a:st.node,b:"h_center",length:L_stub,diam:d_h,T_in:T(st.x),T_out:T(st.x+L_stub),mdot:hFlow,loss_a:hLoss,loss_p:hLP,nseg:1,label:"h_stub"}));
+    else { add(mk({a:st.node,b:"h_center",length:L_stub,diam:d_h,T_in:T(st.x),T_out:T(st.x+L_stub),mdot:hFlow,loss_a:hLoss,loss_p:hLP,nseg:1,label:"h_pipe"})); grounded.push("h_center"); }
   }
   const mf=ex.mid_front||{};
   if((mf.L||0)>0) addChain("mf",mf.L,mf.d,mf.loss_a??0.05,1.5,4);
   const rs=ex.resonator||{};
-  if(rs.enabled!==false && (rs.L||0)>0) addChain("res",rs.L,rs.body_d,rs.loss_a??1.0,rs.loss_p??1.1,4);
+  if(rs.enabled!==false && (rs.topology || (rs.L||0)>0)){
+    if(rs.topology) addTopology("res",rs,rs.topology,1.0);
+    else addChain("res",rs.L,rs.body_d,rs.loss_a??1.0,rs.loss_p??1.1,4);
+  }
   const mr=ex.mid_rear||{};
   if((mr.L||0)>0) addChain("mr",mr.L,mr.d,mr.loss_a??0.05,1.5,4);
   const mu=ex.muffler||{};
-  if(mu.enabled!==false && (mu.L||0)>0){
+  if(mu.enabled!==false && (mu.topology || (mu.L||0)>0)){
     const d_muf=(()=>{const w=mu.width*MM,h=mu.height*MM;return Math.sqrt(4*w*h/Math.PI)/Math.sqrt(2);})();
+    if(mu.topology){
+      addTopology("muf",mu,mu.topology,0.5);
+    } else {
     const stages=mu.stages||[{type:"chamber",frac:1}];
     let fs=0; for(const s of stages) fs+=s.frac??1;
     stages.forEach((stg,k)=>{
@@ -566,11 +849,12 @@ function buildNetwork(params,op,mode){
       }
       else addChain("mu"+k,Ls,stg.d??mu.inlet_d??57,stg.loss_a??3.0,stg.loss_p??1.2,4);
     });
+    }
   }
   const tp=ex.tailpipe||{}, mic=sim.mic||{};
   const d_mic=mic.dist??1.0, y_mic=mic.offset??0, z_mic=mic.height??0.35;
   const n_tips=tp.n_per_side??1, y_tips=tp.y_tip??0.35, z_tip=tp.z_tip??z_mic, pitch=tp.y_pitch??0.12;
-  const d_tip=(tp.tip_d??tp.d??60)*MM, L_tp=(tp.L??160)*MM;
+  const d_tip=(tp.d??60)*MM, d_tip_obs=(tp.tip_d??tp.d??60)*MM, L_tp=(tp.L??160)*MM;
   const tails=[];
   const geomTail=(ys)=>{
     const dy=ys-y_mic, dz=z_tip-z_mic, up=z_tip+z_mic;
@@ -585,10 +869,12 @@ function buildNetwork(params,op,mode){
     const yi=y_tips+(i-(n_tips-1)/2)*pitch;
     const ga=geomTail(yi), gb=geomTail(-yi);
     const nd=index.get(tn);
-    tails.push(Object.assign({node:nd,diam:d_tip,side:1,rad:true,y:yi},ga));
-    tails.push(Object.assign({node:nd,diam:d_tip,side:-1,rad:false,y:yi},gb));
+    tails.push(Object.assign({node:nd,diam:d_tip_obs,side:1,rad:true,y:yi},ga));
+    tails.push(Object.assign({node:nd,diam:d_tip_obs,side:-1,rad:false,y:yi},gb));
   }
-  return {names,index,edges,srcNodes,tails,grounded,meta:{x_total:st.x}};
+  const hm={primary_L_mm:L_p_mm,primary_d_mm:d_p_mm,
+    asym:Math.max(...L_p_mm)-Math.min(...L_p_mm)>1e-9||Math.max(...d_p_mm)-Math.min(...d_p_mm)>1e-9};
+  return {names,index,edges,srcNodes,tails,grounded,meta:{x_total:st.x,header:hm}};
 }
 
 /* 2x2 transfer matrix of one sub-segment */
@@ -603,6 +889,10 @@ function segMatrix(Tk,d,mdot,f,L,loss_a,loss_p,gamma=GAMMA){
   return [A,B,csc(B,1/(Z0*Z0)),A];
 }
 function edgeTransfer(e,f,gamma=GAMMA){
+  if(e.kind==="lumped_shunt"||e.kind==="lumped_series"){
+    /* series impedance two-port [p_a,U_a] = [[1,Z],[0,1]] [p_b,U_b] */
+    return [[1,0],lumpedImpedance(e,f),[0,0],[1,0]];
+  }
   const nseg=Math.max(1,e.nseg|0), Ltot=e.length+e.end_corr, Ls=Ltot/nseg;
   let t=[ [1,0],[0,0],[0,0],[1,0] ];
   for(let k=0;k<nseg;k++){
@@ -623,6 +913,15 @@ function edgeTransfer(e,f,gamma=GAMMA){
   return t;
 }
 function edgeAdmittance(e,f,gamma=GAMMA){
+  if(e.kind==="lumped_shunt"||e.kind==="lumped_series"){
+    const Z=lumpedImpedance(e,f);
+    let g;
+    if(!Number.isFinite(Z[0])||!Number.isFinite(Z[1])) g=[0,0];
+    else g=cdiv([1,0],Z);
+    if(e.kind==="lumped_series")
+      return {y00:g,y01:[-g[0],-g[1]],y10:[-g[0],-g[1]],y11:g};
+    return {y00:g,y01:[0,0],y10:[0,0],y11:[0,0]};
+  }
   if(e.R_ac>0 && e.length<=1e-6){
     const g=1/e.R_ac;
     return {y00:[g,0],y01:[-g,0],y10:[-g,0],y11:[g,0]};
@@ -678,6 +977,7 @@ function computeG(net, freqs, phasorFn, T_amb, mode, sim){
   const Gr=new Float64Array(nf), Gi=new Float64Array(nf);
   const c_amb=cSound(T_amb), rho_amb=density(P_ATM,T_amb);
   const nS=net.srcNodes.length;
+  const Gpr=new Float64Array(nf*nS), Gpi=new Float64Array(nf*nS);
   const Ar=new Float64Array(nn*nn), Ai=new Float64Array(nn*nn);
   const Br=new Float64Array(nn*nS), Bi=new Float64Array(nn*nS);
   const targ=[];
@@ -713,21 +1013,23 @@ function computeG(net, freqs, phasorFn, T_amb, mode, sim){
     Br.fill(0); Bi.fill(0);
     for(let s=0;s<nS;s++) Br[net.srcNodes[s]*nS+s]=1;
     solveComplex(Ar,Ai,nn,nS,Br,Bi);
-    const ph=phasorFn(fi);
-    let sr=0, si=0;
+    const gr=new Float64Array(nS), gi=new Float64Array(nS);
     for(const t of targ){
-      let hr=0, hi=0;
+      const sg=(mode==="sym")?1:t.side;
       for(let s=0;s<nS;s++){
         const pr=Br[t.node*nS+s], pi=Bi[t.node*nS+s];
-        hr+=pr*ph[s][0]-pi*ph[s][1]; hi+=pr*ph[s][1]+pi*ph[s][0];
+        const vr=pr*t.fac[0]-pi*t.fac[1], vi=pr*t.fac[1]+pi*t.fac[0];
+        gr[s]+=sg*vr; gi[s]+=sg*vi;
       }
-      const vr=hr*t.fac[0]-hi*t.fac[1], vi=hr*t.fac[1]+hi*t.fac[0];
-      const sg=(mode==="sym")?1:t.side;
-      sr+=sg*vr; si+=sg*vi;
     }
-    Gr[fi]=sr; Gi[fi]=si;
+    let sr=0, si=0;
+    for(let s=0;s<nS;s++){
+      Gpr[fi*nS+s]=gr[s]; Gpi[fi*nS+s]=gi[s];
+      sr+=gr[s]; si+=gi[s];
+    }
+    Gr[fi]=sr/nS; Gi[fi]=si/nS;
   }
-  return {Gr,Gi};
+  return {Gr,Gi,Gpr,Gpi,nS};
 }
 
 /* ---------------- intake tract (port of exhaustsim/intake.py) ---------------- */
@@ -887,34 +1189,53 @@ function frameTransferSingle(params,eng,rpm,load,nmax){
   };
   const nS=src.tdc.length;
   const Gs={},Ga={};
+  let netMeta=null;
   for(const mode of ["sym","anti"]){
     const net=buildNetwork(params,op,mode);
     const g=computeG(net,freqs,phasorFn,T_amb,mode,sim);
-    if(mode==="sym") {Gs.r=g.Gr;Gs.i=g.Gi;} else {Ga.r=g.Gr;Ga.i=g.Gi;}
+    if(!netMeta) netMeta=net.meta;
+    if(mode==="sym") {Gs.r=g.Gr;Gs.i=g.Gi;Gs.pr=g.Gpr;Gs.pi=g.Gpi;Gs.nS=g.nS;}
+    else {Ga.r=g.Gr;Ga.i=g.Gi;Ga.pr=g.Gpr;Ga.pi=g.Gpi;Ga.nS=g.nS;}
   }
+  const hm=(netMeta&&netMeta.header)||{};
+  let perPrimary=!!hm.asym;
+  if(Array.isArray(hm.primary_L_mm)&&new Set(hm.primary_L_mm).size>1) perPrimary=true;
+  if(Array.isArray(hm.primary_d_mm)&&new Set(hm.primary_d_mm).size>1) perPrimary=true;
+  if(src.amp&&new Set(src.amp).size>1) perPrimary=true;
   const outR=new Float64Array(nmax+1), outI=new Float64Array(nmax+1);
   for(let n=1;n<=nmax;n++){
     if(n>nM) break;
-    // two-bank phasor sums (mirror of sweep._frame_transfer_single): bank B is
-    // 120 deg crank from bank A only when the banks are perfect mirror images,
-    // so the residual (SA+SB)/2 can radiate the 1.5x family through the
-    // symmetric channel instead of being assumed away.
     const tdcB=src.tdcB||src.tdc.map(t=>t+720/(2*src.tdc.length));
     const ampB=src.ampB||src.amp;
-    let sar=0,sai=0,sbr=0,sbi=0;
+    const phA=[], phB=[];
     for(let i=0;i<nS;i++){
-      const ang=-2*Math.PI*n*src.tdc[i]/720, a=src.amp?src.amp[i]:1;
-      sar+=a*Math.cos(ang); sai+=a*Math.sin(ang);
+      const a=src.amp?src.amp[i]:1, ang=-2*Math.PI*n*src.tdc[i]/720;
+      phA.push([a*Math.cos(ang),a*Math.sin(ang)]);
     }
     for(let i=0;i<tdcB.length;i++){
-      const ang=-2*Math.PI*n*tdcB[i]/720, a=ampB?ampB[i]:1;
-      sbr+=a*Math.cos(ang); sbi+=a*Math.sin(ang);
+      const a=ampB?ampB[i]:1, ang=-2*Math.PI*n*tdcB[i]/720;
+      phB.push([a*Math.cos(ang),a*Math.sin(ang)]);
     }
-    const wsr=0.5*(sar+sbr), wsi=0.5*(sai+sbi), war=0.5*(sar-sbr), wai=0.5*(sai-sbi);
-    // computeG sums over the nS collocated bank sources -> per-source response
-    const gsr=Gs.r[n-1]/nS, gsi=Gs.i[n-1]/nS, gar=Ga.r[n-1]/nS, gai=Ga.i[n-1]/nS;
-    const tr=wsr*gsr-wsi*gsi+war*gar-wai*gai;
-    const ti=wsr*gsi+wsi*gsr+war*gai+wai*gar;
+    let tr=0, ti=0;
+    if(!perPrimary){
+      let sar=0,sai=0,sbr=0,sbi=0;
+      for(const p of phA){sar+=p[0];sai+=p[1];}
+      for(const p of phB){sbr+=p[0];sbi+=p[1];}
+      const wsr=0.5*(sar+sbr), wsi=0.5*(sai+sbi), war=0.5*(sar-sbr), wai=0.5*(sai-sbi);
+      const gsr=Gs.r[n-1], gsi=Gs.i[n-1], gar=Ga.r[n-1], gai=Ga.i[n-1];
+      tr=wsr*gsr-wsi*gsi+war*gar-wai*gai;
+      ti=wsr*gsi+wsi*gsr+war*gai+wai*gar;
+    } else {
+      /* per-primary coherent weights: sym 0.5*(qa+qb), anti 0.5*(qa-qb) per source */
+      for(let s=0;s<nS;s++){
+        const qsr=0.5*(phA[s][0]+phB[s][0]), qsi=0.5*(phA[s][1]+phB[s][1]);
+        const qar=0.5*(phA[s][0]-phB[s][0]), qai=0.5*(phA[s][1]-phB[s][1]);
+        const gsr=Gs.pr[(n-1)*nS+s], gsi=Gs.pi[(n-1)*nS+s];
+        const gar=Ga.pr[(n-1)*nS+s], gai=Ga.pi[(n-1)*nS+s];
+        tr+=qsr*gsr-qsi*gsi+qar*gar-qai*gai;
+        ti+=qsr*gsi+qsi*gsr+qar*gai+qai*gar;
+      }
+    }
     const ur=src.Ur[n], ui=src.Ui[n];
     outR[n]=ur*tr-ui*ti; outI[n]=ur*ti+ui*tr;
   }
@@ -1351,12 +1672,70 @@ function noiseAWeightOffset(fPk){
 }
 function noiseDba(noiseSplDb,fPk){ return noiseSplDb+noiseAWeightOffset(fPk); }
 
+/* Per-tip observer geometry, identical to exhaustsim/noise.py _tail_observers
+   (same closed form and defaults as geometry.build_network's tail list). */
+function bbTailObservers(sim,tp){
+  sim=sim||{}; tp=tp||{};
+  const mic=sim.mic||{};
+  const dMic=mic.dist??1.0, yMic=mic.offset??0.0, zMic=mic.height??0.35;
+  const nTips=tp.n_per_side??1, yTips=tp.y_tip??0.35;
+  const zTip=tp.z_tip??zMic, pitch=tp.y_pitch??0.12;
+  const diam=(tp.tip_d??tp.d??60)*1e-3;
+  function geom(ys){
+    const dy=ys-yMic, dz=zTip-zMic, up=zTip+zMic;
+    const r1=Math.sqrt(dMic*dMic+dy*dy+dz*dz);
+    const r2=Math.sqrt(dMic*dMic+dy*dy+up*up);
+    return {r:r1, r2:r2, cos_g:up/r2, cos_d1:dMic/r1, cos_d2:dMic/r2};
+  }
+  const out=[];
+  for(let i=0;i<nTips;i++){
+    const yi=yTips+(i-(nTips-1)/2)*pitch;
+    out.push(Object.assign({diam:diam, side:1, rad:true, y:yi}, geom(yi)));
+    out.push(Object.assign({diam:diam, side:-1, rad:false, y:yi}, geom(-yi)));
+  }
+  return out;
+}
+/* Noise power per 1/3-octave band (same 5-point band integral as above). */
+function bbBandWeights(fPk){
+  const k=Math.pow(2,1/6), w=[];
+  for(const fc of NOISE_BANDS){
+    const lo=fc/k, hi=fc*k; let acc=0;
+    for(let j=0;j<5;j++) acc+=noiseShapePower(lo*Math.pow(hi/lo,j/4),fPk);
+    w.push(acc/5*(hi-lo));
+  }
+  return w;
+}
+/* Power-average of |tailFactor|^2/r^2 over the broadband tips and spectrum;
+   p_rms^2 = rho_amb c_amb W/(4 pi) * F.  Mirrors
+   noise.broadband_radiation_factor (review finding C). */
+function bbRadiationFactor(sim,tp,fPk,cAmb){
+  const obs=bbTailObservers(sim,tp);
+  if(!obs.length) return 0;
+  const M=obs.map(t=>{
+    const r2=Math.pow(Math.max(t.r,1e-6),2);
+    return NOISE_BANDS.map(fc=>{
+      const e=tailFactor(fc,t,sim,cAmb);
+      return (e[0]*e[0]+e[1]*e[1])/r2;
+    });
+  });
+  const wgt=bbBandWeights(fPk);
+  let sw=0; for(const w of wgt) sw+=w;
+  if(sw<=1e-30) return 0;
+  let F=0;
+  for(const row of M){
+    let s=0; for(let b=0;b<wgt.length;b++) s+=wgt[b]*row[b];
+    F+=s/sw;
+  }
+  return F/M.length;
+}
+
 function broadbandLevels(P,fd){
   const ex=P.exhaust||{}, sim=P.sim||{}, tp=ex.tailpipe||{};
   const d_tip=(tp.d??60)*1e-3, n_tips=(tp.n_per_side??1)*2;
   const A_tot=n_tips*Math.PI*d_tip*d_tip/4;
   let x=0; const hd=ex.header||{};
-  x+=((hd.primary_L??0)+(hd.collector_L??0))*1e-3;
+  const pL=Array.isArray(hd.primary_L)?Math.max(...hd.primary_L):(hd.primary_L??0);
+  x+=(pL+(hd.collector_L??0))*1e-3;
   for(const k of ["cat","section1","mid_front","resonator","mid_rear"]){
     const c=ex[k]||{};
     if((c.L??0)>0 && ((k==="cat"||k==="resonator")?c.enabled!==false:true)) x+=(c.L)*1e-3;
@@ -1367,7 +1746,6 @@ function broadbandLevels(P,fd){
   const T_amb=sim.T_amb_K??T_AMB;
   const L0=sim.L_cool_m??4.0, ref=sim.L_cool_mdot_ref??0.22, gain=sim.L_cool_flow_gain??0.9;
   const K=(sim.noise_k??0.0075)*Math.pow(10,(sim.noise_gain_db??0)/10);
-  const r_mic=Math.max((sim.mic||{}).dist??1.0,0.3);
   const rho_amb=P_ATM/(R_AIR*T_amb), c_amb=Math.sqrt(GAMMA*R_AIR*T_amb);
   const out=[];
   for(let i=0;i<fd.t.length;i++){
@@ -1378,9 +1756,10 @@ function broadbandLevels(P,fd){
     const rho=P_ATM/(R_AIR*T_tip), c=Math.sqrt(GAMMA*R_AIR*T_tip);
     const U_pk=2.5*(2*fd.mdot[i]/(rho*A_tot));
     const W=K*rho*Math.pow(U_pk,8)*d_tip*d_tip/Math.pow(c,5);
-    const p_rms=Math.sqrt(Math.max(rho_amb*c_amb*W/(2*Math.PI*r_mic*r_mic),0));
-    const spl=20*Math.log10(Math.max(p_rms,1e-12)/P_REF);
     const fpk=0.2*(2*fd.mdot[i]/(rho*A_tot))/d_tip;  // Strouhal peak on U_mean, noise.STROUHAL
+    const radF=bbRadiationFactor(sim,tp,fpk,c_amb);
+    const p_rms=Math.sqrt(Math.max(rho_amb*c_amb*W/(4*Math.PI)*radF,0));
+    const spl=20*Math.log10(Math.max(p_rms,1e-12)/P_REF);
     out.push({spl:spl, dba:noiseDba(spl,fpk), fpk:fpk});
   }
   return out;
@@ -1683,7 +2062,8 @@ function liveFlow(P,st){
   const d_tip=(tp.d??60)*1e-3, n_tips=(tp.n_per_side??1)*2;
   const A_tot=Math.max(n_tips*Math.PI*d_tip*d_tip/4,1e-9);
   let x=0; const hd=ex.header||{};
-  x+=((hd.primary_L??0)+(hd.collector_L??0))*1e-3;
+  const primaryL=Array.isArray(hd.primary_L)?Math.max(...hd.primary_L):(hd.primary_L??0);
+  x+=(primaryL+(hd.collector_L??0))*1e-3;
   for(const k of ["cat","section1","mid_front","resonator","mid_rear"]){
     const c=ex[k]||{};
     if((c.L??0)>0 && ((k==="cat"||k==="resonator")?c.enabled!==false:true)) x+=c.L*1e-3;
@@ -1705,8 +2085,9 @@ function liveFlow(P,st){
 function exhaustStages(P){
   const ex=P.exhaust||{}, out=[];
   const hd=ex.header||{};
-  const pl=(hd.primary_L??0)/1000, cl=(hd.collector_L??0)/1000;
-  if(pl>0) out.push({id:"primaries",label:"primaries",L:pl,d:hd.primary_d??37,kind:"pipe"});
+  const primaryL=Array.isArray(hd.primary_L)?Math.max(...hd.primary_L):(hd.primary_L??0);
+  const pl=primaryL/1000, cl=(hd.collector_L??0)/1000;
+  if(pl>0) out.push({id:"primaries",label:"primaries",L:pl,d:Array.isArray(hd.primary_d)?hd.primary_d[0]:(hd.primary_d??37),kind:"pipe"});
   if(cl>0) out.push({id:"collector",label:"collector",L:cl,d:hd.collector_d??56,kind:"pipe"});
   const add=(k,label,kind,dkey)=>{
     const c=ex[k]||{};

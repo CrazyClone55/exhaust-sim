@@ -150,6 +150,18 @@ def main():
                                   "(tonal + broadband, JS readout vs audio.total_levels)", js,
                                   py_ref(stock, points))
 
+    # --- every preset: topology and legacy (bit-identity guard) -------------
+    preset_pts = [p for p in points if (p["rpm"], p["load"]) in {(3000, 0.0), (6000, 1.0)}]
+    for ppath in sorted((ROOT / "data").glob("*.json")):
+        pp = json.loads(ppath.read_text())
+        vjs = run_js(ppath, preset_pts)
+        vpy = py_ref(pp, preset_pts)
+        ok_, w_ = compare(f"preset {ppath.stem}", vjs, vpy)
+        ok_t_, w_t_ = compare_total(f"preset totals {ppath.stem}", vjs, vpy)
+        ok = ok and ok_ and ok_t_
+        worst = max(worst, w_)
+        worst_t = max(worst_t, w_t_)
+
     # --- knobs that are off by default ---------------------------------------
     tmp = pathlib.Path(tempfile.mkdtemp())
     variants = {

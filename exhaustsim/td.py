@@ -260,6 +260,31 @@ class TDGrid:
     p_amb: float = ph.P_ATM
     T_amb: float = ph.T_AMB
     meta: dict = field(default_factory=dict)
+    # ---- Branch 5 lumped ODE branches (empty for duct-only grids) ---------
+    # Each branch is a scalar second-order state S = [Q, s1]:
+    #   Q  : volume velocity from node a into the element [m^3/s]
+    #   s1 : cavity pressure p_cav [Pa] for a shunt (kind="shunt"), or the
+    #        compliance pressure drop v_C [Pa] for a series branch
+    #        (kind="series"); 0 when C = inf (pure R-L).
+    # ODE (advanced inside the RK2 stage of :func:`step`):
+    #   shunt : Qdot = (p_a - p_cav - R Q)/M,  p_cavdot = Q/C
+    #   series: Qdot = (p_a - p_b - R Q - v_C)/M,  v_Cdot = Q/C
+    # Both are passive: d/dt(0.5 M Q^2 + 0.5 C s1^2) = Q*(driving pressure)
+    # - R Q^2, with R >= 0 and C > 0.  A one-port Helmholtz resonator is a
+    # shunt to the acoustic pressure reference p = 0, i.e. the absolute
+    # cavity pressure state starts at p_amb and p_a is the node pressure.
+    # A perforate segment is a two-terminal series R-L branch between the
+    # core node and the annular-cavity node (C = inf, s1 carries no state).
+    n_lump: int = 0
+    lump_M: np.ndarray = field(default_factory=lambda: np.zeros(0))       # (n_lump,) kg/m^4
+    lump_R: np.ndarray = field(default_factory=lambda: np.zeros(0))       # (n_lump,) Pa s/m^3
+    lump_C: np.ndarray = field(default_factory=lambda: np.zeros(0))       # (n_lump,) m^5/N (inf = none)
+    lump_kind: list = field(default_factory=list)     # "shunt" | "series"
+    lump_node_a: np.ndarray = field(default_factory=lambda: np.zeros(0, int))
+    lump_node_b: np.ndarray = field(default_factory=lambda: np.zeros(0, int))  # -1 = shunt
+    lump_label: list = field(default_factory=list)    # edge label per branch
+    lump_S0: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))
+    lump_info: list = field(default_factory=list)     # dict per branch (edge, nodes, Z model, M/R/C)
     # derived helper arrays (filled by finalize)
     lc: np.ndarray = None
     rc: np.ndarray = None
@@ -413,6 +438,102 @@ def _haaland(Re, rel_rough):
 
 
 # ---------------------------------------------------------------------------
+# Branch 5 lumped element -> TD ODE branch parameters
+# ---------------------------------------------------------------------------
+def _lumped_branch_params(e, cfg, p_amb, gamma, label):
+    """Map a Branch 5 lumped Edge to ``(kind, M, R, C)`` TD branch parameters.
+
+    The frequency-domain element is ``Z(f) = R + j w M + 1/(j w C)``
+    (:func:`exhaustsim.network.lumped_impedance`).  The TD branch carries the
+    same R, M, C as scalar constants, with R evaluated at ``cfg.f_ref`` (the
+    same frequency at which the duct damping is pinned).  ``C = inf`` is a
+    pure R-L branch (no compliance state).
+
+    Returns ``(kind, M, R, C)`` with kind ``"shunt"`` or ``"series"``.
+    Raises a ValueError naming the element for anything unsupported.
+    """
+    kind_e = str(getattr(e, "kind", "duct") or "duct")
+    zm = str(getattr(e, "Z_model", "") or "")
+    pr = getattr(e, "Z_params", None) or {}
+    T = float(getattr(e, "T_in", ph.T_AMB))
+    rho = float(ph.density(p_amb, T))
+    c = float(ph.c_sound(T, gamma))
+    mu = float(ph.dynamic_viscosity(T))
+    w = 2.0 * np.pi * float(cfg.f_ref)
+
+    def need(keys):
+        miss = [k for k in keys if k not in pr]
+        if miss:
+            raise ValueError(
+                f"TD grid: lumped element {label!r} ({kind_e}/{zm}) is missing "
+                f"Z_params field(s): {', '.join(miss)}")
+
+    if zm == "helmholtz":
+        need(("neck_L", "neck_d", "volume_L"))
+        neck_L = float(pr["neck_L"])
+        neck_d = float(pr["neck_d"])
+        volume = float(pr["volume_L"])
+        loss = float(pr.get("loss", 0.0))
+        a_n = 0.5 * neck_d
+        S_n = np.pi * a_n * a_n
+        if a_n <= 0.0 or S_n <= 0.0 or volume <= 0.0 or neck_L < 0.0:
+            raise ValueError(
+                f"TD grid: lumped element {label!r} (helmholtz) has non-physical "
+                f"dimensions neck_L={neck_L}, neck_d={neck_d}, volume_L={volume}")
+        L_eff = neck_L + float(ph.HELMHOLTZ_END_CORR) * a_n
+        M = rho * L_eff / S_n
+        C = volume / (rho * c * c)
+        R = (np.sqrt(2.0 * rho * mu * w) * L_eff / (S_n * a_n)
+             + loss * rho * c / S_n)
+        return ("shunt" if kind_e == "lumped_shunt" else "series",
+                float(M), float(R), float(C))
+
+    if zm == "perforate_seg":
+        need(("d_core", "seg_len", "porosity", "hole_d", "wall_m"))
+        d_core = float(pr["d_core"])
+        seg_len = float(pr["seg_len"])
+        phi = float(pr["porosity"])
+        hole_d = float(pr["hole_d"])
+        wall_m = float(pr["wall_m"])
+        loss = float(pr.get("loss", 0.0))
+        if d_core <= 0.0 or seg_len <= 0.0 or not (0.0 < phi <= 1.0) or hole_d <= 0.0:
+            raise ValueError(
+                f"TD grid: lumped element {label!r} (perforate_seg) has "
+                f"non-physical dimensions d_core={d_core}, seg_len={seg_len}, "
+                f"porosity={phi}, hole_d={hole_d}")
+        a_h = 0.5 * hole_d
+        L_eff = wall_m + float(ph.PERFORATE_END_CORR) * hole_d
+        area_wall = np.pi * d_core * seg_len
+        M = rho * L_eff / (phi * area_wall)
+        R = ((np.sqrt(2.0 * rho * mu * w) * L_eff / a_h
+              + loss * rho * c) / (phi * area_wall))
+        if kind_e == "lumped_shunt":
+            raise ValueError(
+                f"TD grid: lumped element {label!r} (perforate_seg, "
+                f"lumped_shunt) is a pure R-L admittance with no cavity "
+                f"compliance; model the enclosed cavity volume as a duct or "
+                f"use a lumped_series branch between core and cavity nodes")
+        return ("series", float(M), float(R), float(np.inf))
+
+    if zm == "resistance":
+        if kind_e == "lumped_shunt":
+            raise ValueError(
+                f"TD grid: lumped element {label!r} (resistance, lumped_shunt) "
+                f"is unsupported: a pure shunt resistance to p=0 has no "
+                f"restoring compliance")
+        # lumped_series resistance with R > 0 is handled as a diaphragm cell
+        # before this helper is called.
+        raise ValueError(
+            f"TD grid: lumped element {label!r} (resistance, lumped_series) "
+            f"was not mapped to a diaphragm cell")
+
+    raise ValueError(
+        f"TD grid: lumped element {label!r} ({kind_e}) has unsupported "
+        f"Z_model {zm!r}; supported models are 'helmholtz' and "
+        f"'perforate_seg' (and 'resistance' for lumped_series)")
+
+
+# ---------------------------------------------------------------------------
 # grid construction from the preset geometry
 # ---------------------------------------------------------------------------
 def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
@@ -449,8 +570,59 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
 
     connector_edges = []
     duct_edges = []
+    lump_ode_edges = []
     edge_pos = {id(e): i for i, e in enumerate(net.edges)}
+    edge_kind = {id(e): str(getattr(e, "kind", "duct") or "duct") for e in net.edges}
+
+    def _elname(e):
+        lab = str(getattr(e, "label", "") or "")
+        return lab or f"{getattr(e, 'a', '?')!r}->{getattr(e, 'b', '?')!r}"
+
+    def _is_lumped(e):
+        return edge_kind[id(e)] in ("lumped_shunt", "lumped_series")
+
+    def _series_res_R(e):
+        """A pure-resistance lumped_series edge is a zero-length diaphragm."""
+        return (edge_kind[id(e)] == "lumped_series"
+                and str(getattr(e, "Z_model", "")) == "resistance")
+
+    def _rac_of(e):
+        if _is_lumped(e):
+            pr = getattr(e, "Z_params", {}) or {}
+            try:
+                return float(pr["R"])
+            except KeyError:
+                raise ValueError(
+                    f"TD grid: lumped_series resistance element {_elname(e)!r} "
+                    f"is missing Z_params['R']") from None
+        return float(e.R_ac)
+
+    def _is_diaph(e):
+        if _is_lumped(e):
+            return _series_res_R(e) and _rac_of(e) > 0.0
+        return e.R_ac > 0.0 and e.length <= 1e-6
+
     for e in net.edges:
+        kd = edge_kind[id(e)]
+        if kd not in ("duct", "lumped_shunt", "lumped_series"):
+            raise ValueError(
+                f"TD grid: element {_elname(e)!r} has unsupported edge kind "
+                f"{kd!r}; the TD solver supports ordinary duct edges plus "
+                f"lumped_shunt / lumped_series (helmholtz, perforate_seg, "
+                f"resistance) lumped elements")
+        if kd == "lumped_shunt" or kd == "lumped_series":
+            if _is_diaph(e):
+                duct_edges.append(e)      # resistive series coupling: diaphragm
+            elif _series_res_R(e):
+                # zero / negative resistance: a perfect connector between nodes
+                if not getattr(e, "b", ""):
+                    raise ValueError(
+                        f"TD grid: lumped_series element {_elname(e)!r} has no "
+                        f"second node b")
+                connector_edges.append(e)
+            else:
+                lump_ode_edges.append(e)  # Helmholtz / perforate ODE branch
+            continue
         if e.R_ac > 0.0 and e.length <= 1e-6:
             duct_edges.append(e)          # diaphragm cell (does not merge nodes)
         elif e.length <= 1e-5:
@@ -458,7 +630,8 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
         else:
             duct_edges.append(e)
     for e in connector_edges:
-        union(idx[e.a], idx[e.b])
+        if getattr(e, "b", ""):
+            union(idx[e.a], idx[e.b])
 
     banks = [("A", 0)] if not full else [("A", 0), ("B", 1)]
 
@@ -487,6 +660,7 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
     cl_l = []                          # edge label per cell
     left_key, right_key = [], []
     l_l, r_l = [], []
+    lump_records = []
 
     for bank, bi in banks:
         root_of = {}
@@ -501,20 +675,51 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
             else:
                 root_of[nm] = nid(node_key(bank, rname))
         tail_ids = {root_of[nm] for nm in per_node_tails if nm in root_of}
+        # ---- Branch 5 lumped ODE branches for this bank -------------------
+        for e in lump_ode_edges:
+            lab = _elname(e)
+            kd = edge_kind[id(e)]
+            ka = root_of[e.a]
+            kb = -1
+            if kd == "lumped_series":
+                if not getattr(e, "b", ""):
+                    raise ValueError(
+                        f"TD grid: lumped_series element {lab!r} has no second "
+                        f"node b")
+                if e.b not in root_of:
+                    raise ValueError(
+                        f"TD grid: lumped_series element {lab!r} references "
+                        f"unknown node {e.b!r}")
+                kb = root_of[e.b]
+                if ka == kb:
+                    raise ValueError(
+                        f"TD grid: lumped_series element {lab!r} connects node "
+                        f"{e.a!r} to itself after zero-length connector merging; "
+                        f"use a lumped_shunt for a one-port branch")
+            elif getattr(e, "b", ""):
+                raise ValueError(
+                    f"TD grid: lumped_shunt element {lab!r} has a second node "
+                    f"{e.b!r}; a one-port shunt must leave b empty")
+            lk, M, R, C = _lumped_branch_params(e, cfg, p_amb, gamma, lab)
+            lump_records.append(dict(
+                bank=bank, bi=bi, edge_pos=edge_pos[id(e)], kind=lk,
+                node_a=ka, node_b=kb, M=float(M), R=float(R), C=float(C),
+                label=lab, Z_model=str(getattr(e, "Z_model", "")),
+                edge_kind=kd))
         # Zero-length resistive connectors (diaphragm cells) are represented
         # by a cell of fictitious length dx_dia.  That length is not part of
         # the network: take it back off the adjacent duct edge(s) so the
         # discretised acoustic path length equals sum(Leff).
         edge_corr = {}
-        if any(e.R_ac > 0.0 and e.length <= 1e-6 for e in duct_edges):
+        if any(_is_diaph(e) for e in duct_edges):
             node_adj = {}
             for e in duct_edges:
-                if e.R_ac > 0.0 and e.length <= 1e-6:
+                if _is_diaph(e):
                     continue
                 for nd in (root_of[e.a], root_of[e.b]):
                     node_adj.setdefault(nd, []).append(e)
             for de in duct_edges:
-                if not (de.R_ac > 0.0 and de.length <= 1e-6):
+                if not _is_diaph(de):
                     continue
                 best = None
                 for nd in (root_of[de.a], root_of[de.b]):
@@ -538,7 +743,7 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
             kb = root_of[e.b]
             if ka == kb:
                 continue
-            if e.R_ac > 0.0 and e.length <= 1e-6:
+            if _is_diaph(e):
                 Lc = cfg.dx_dia
                 d = e.diam
                 S = np.pi * d * d / 4.0
@@ -553,7 +758,7 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
                 cw_l.append(cfg.wall_rho_c * np.pi * d * cfg.wall_thick * Lc)
                 mdot_l.append(0.0)
                 isdia_l.append(True)
-                rac_l.append(e.R_ac)
+                rac_l.append(_rac_of(e))
                 ce_l.append(ei_e)
                 cx_l.append(0.5)
                 cb_l.append(bi)
@@ -644,15 +849,29 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
     t_geom = []
     wall_cell, wall_side = [], []
 
+    # nodes carrying lumped ODE branches: they must stay explicit junctions
+    # (never merged as a straight pipe, never a reflecting dead-end wall)
+    lump_nodes: dict[int, list] = {}
+    for rec in lump_records:
+        lump_nodes.setdefault(rec["node_a"], []).append(rec["label"])
+        if rec["node_b"] >= 0:
+            lump_nodes.setdefault(rec["node_b"], []).append(rec["label"])
+
     id_to_key = {v: k for k, v in node_ids.items()}
     n_prim = int(meta.get("n_prim", 3))
 
     for nid_, flist in faces.items():
         key = id_to_key[nid_]
+        has_lump = nid_ in lump_nodes
         if ":" in key:
             bank, nm = key.split(":", 1)
         else:
             bank, nm = "A", key
+        if has_lump and (nm in src_names or nm in per_node_tails):
+            raise ValueError(
+                f"TD grid: lumped element {lump_nodes[nid_][0]!r} is attached "
+                f"to boundary node {key!r} ({'valve face' if nm in src_names else 'tail end'}); "
+                f"move the lumped branch to an interior node")
         if nm in src_names and len(flist) == 1:
             cell, side = flist[0]
             v_cell.append(cell)
@@ -674,7 +893,8 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
                 t_geom.append(g_obs)
             continue
         # degree-2 straight join: one right-face cell and one left-face cell
-        if len(flist) == 2:
+        # (a node with a lumped element stays an explicit 0-D junction)
+        if len(flist) == 2 and not has_lump:
             a, b = flist
             if a[1] == +1 and b[1] == -1:
                 r[a[0]] = b[0]
@@ -684,16 +904,27 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
                 r[b[0]] = a[0]
                 l[a[0]] = b[0]
                 continue
-        if len(flist) == 1:
-            # dead end (single-bank symmetry plane, closed stub)
+        if len(flist) == 1 and not has_lump:
+            # dead end (single-bank symmetry plane, closed stub, quarter-wave
+            # stub): reflecting zero-flux wall u = 0
             cell, side = flist[0]
             wall_cell.append(cell)
             wall_side.append(side)
             continue
+        if has_lump and len(flist) == 0:
+            raise ValueError(
+                f"TD grid: lumped element {lump_nodes[nid_][0]!r} is attached "
+                f"to node {key!r} which has no connected duct branch")
         for cell, side in flist:
             jn_cell.append(cell)
             jn_side.append(side)
             jn_node.append(nid_)
+
+    for nd, labs in lump_nodes.items():
+        if nd not in faces:
+            raise ValueError(
+                f"TD grid: lumped element {labs[0]!r} is attached to node "
+                f"{id_to_key.get(nd, nd)!r} which has no connected duct branch")
 
     # ---- diaphragm cells borrow the local temperature / mean flow --------
     if np.any(is_dia):
@@ -753,6 +984,39 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
 
     mdot_mean = mdot.copy()
 
+    # ---- lumped ODE branch arrays -----------------------------------------
+    n_lump = len(lump_records)
+    if n_lump:
+        lump_M = np.array([r_["M"] for r_ in lump_records], float)
+        lump_R = np.array([r_["R"] for r_ in lump_records], float)
+        lump_C = np.array([r_["C"] for r_ in lump_records], float)
+        lump_node_a = np.array([r_["node_a"] for r_ in lump_records], int)
+        lump_node_b = np.array([r_["node_b"] for r_ in lump_records], int)
+        lump_kind = [r_["kind"] for r_ in lump_records]
+        lump_label = [r_["label"] for r_ in lump_records]
+        lump_S0 = np.zeros((n_lump, 2), float)
+        # shunt state s1 is the *absolute* cavity pressure; start it at
+        # ambient so the initial pressure difference is the local mean only
+        for i_, k_ in enumerate(lump_kind):
+            if k_ == "shunt":
+                lump_S0[i_, 1] = p_amb
+        for arr_ in (lump_M, lump_R):
+            if np.any(~np.isfinite(arr_)) or np.any(arr_ <= 0.0):
+                raise ValueError(
+                    "TD grid: non-positive or non-finite lumped branch "
+                    "inertance/resistance")
+        lump_info = [dict(r_) for r_ in lump_records]
+    else:
+        lump_M = np.zeros(0)
+        lump_R = np.zeros(0)
+        lump_C = np.zeros(0)
+        lump_node_a = np.zeros(0, int)
+        lump_node_b = np.zeros(0, int)
+        lump_kind = []
+        lump_label = []
+        lump_S0 = np.zeros((0, 2))
+        lump_info = []
+
     g = TDGrid(gamma=gamma, n=n, A=A, dx=dx, d=d, r_lin=r_lin,
                r_wall=r_wall, r_pack=r_pack,
                r_darcy=cfg.darcy / (2.0 * d),
@@ -769,6 +1033,10 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
                cell_edge=np.array(ce_l, int), cell_xi=np.array(cx_l, float),
                cell_bank=np.array(cb_l, int), cell_label=list(cl_l),
                p_amb=p_amb, T_amb=T_amb,
+               n_lump=n_lump, lump_M=lump_M, lump_R=lump_R, lump_C=lump_C,
+               lump_kind=lump_kind, lump_node_a=lump_node_a,
+               lump_node_b=lump_node_b, lump_label=lump_label,
+               lump_S0=lump_S0, lump_info=lump_info,
                meta={"meta": meta, "cfg": cfg, "op": op,
                      "banks": [b for b, _ in banks], "full": full})
     return g.finalize()
@@ -934,7 +1202,7 @@ def tail_face_state(g, rho, u, p, p_min=1.0):
 
 
 def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
-        stats=None):
+        stats=None, S=None, return_lump=False):
     """Semi-discrete right-hand side dU/dt (and dTw/dt).
 
     Parameters
@@ -1068,6 +1336,8 @@ def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
         _assign_faces(FL, FR, g.t_cell, g.t_side, Fm, Fp, Fe)
 
     # ---- 0-D junction nodes (linearised characteristics) -------------------
+    pJ_n = None
+    dS = None
     if g.jn_cell.size:
         jc = g.jn_cell
         js = g.jn_side
@@ -1082,7 +1352,31 @@ def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
         den = np.zeros(g.n_nodes)
         np.add.at(num, g.jn_node, Aj * rhoj * w)
         np.add.at(den, g.jn_node, Aj / cj)
-        pJ_n = np.where(den > 0.0, num / np.maximum(den, 1e-300), g.p_amb)
+        if g.n_lump:
+            # Lumped ODE branches draw/supply mass at their junction nodes.
+            # S = sum_j A_j rho_j u_f,j = num - p den is the net mass flow
+            # from the duct faces *into* the node, so continuity reads
+            # S - rho_node*qnet = 0 (qnet = net volume flow out of the node
+            # into lumped branches: +Q at a, -Q at b for a series branch).
+            S_ = g.lump_S0 if S is None else np.asarray(S, float)
+            Q_ = S_[:, 0]
+            qnet = np.zeros(g.n_nodes)
+            np.add.at(qnet, g.lump_node_a, Q_)
+            ser = g.lump_node_b >= 0
+            if np.any(ser):
+                np.add.at(qnet, g.lump_node_b[ser], -Q_[ser])
+            rnum = np.zeros(g.n_nodes)
+            rden = np.zeros(g.n_nodes)
+            np.add.at(rnum, g.jn_node, Aj * rhoj)
+            np.add.at(rden, g.jn_node, Aj)
+            rho_ref = float(ph.density(g.p_amb, g.T_amb))
+            rho_n = np.where(rden > 0.0, rnum / np.maximum(rden, 1e-300),
+                             rho_ref)
+            pJ_n = np.where(den > 0.0,
+                            (num - rho_n * qnet) / np.maximum(den, 1e-300),
+                            g.p_amb)
+        else:
+            pJ_n = np.where(den > 0.0, num / np.maximum(den, 1e-300), g.p_amb)
         pJ_n = np.maximum(pJ_n, p_min)
         pJ = pJ_n[g.jn_node]
         un_f = w - pJ / (rhoj * cj)
@@ -1112,6 +1406,21 @@ def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
                                  (gamma * ph.R_AIR / gm1) * 1.0))
         Fe = Fm * (gamma * ph.R_AIR / gm1) * Tmix[g.jn_node]
         _assign_faces(FL, FR, jc, js, Fm, Fp, Fe)
+
+        # ---- lumped ODE branch derivatives (advanced inside RK2) ----------
+        if g.n_lump:
+            dS = np.zeros_like(S_)
+            pa = pJ_n[g.lump_node_a]
+            v1 = S_[:, 1]
+            drive = pa - v1
+            if np.any(ser):
+                pb = pJ_n[g.lump_node_b[ser]]
+                drive = drive.copy()
+                drive[ser] = pa[ser] - pb - v1[ser]
+            dS[:, 0] = (drive - g.lump_R * Q_) / g.lump_M
+            fin = np.isfinite(g.lump_C)
+            if np.any(fin):
+                dS[fin, 1] = Q_[fin] / g.lump_C[fin]
 
     # ---- cell update ------------------------------------------------------
     A = g.A
@@ -1203,6 +1512,10 @@ def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
         PA = g.P / A
         dU[:, 2] -= PA * q
         dTw = (g.P * dx * (q + cfg.h_o * (g.T_amb - Tw))) / np.maximum(g.cw, 1e-30)
+    if return_lump:
+        if dS is None:
+            dS = np.zeros((g.n_lump, 2))
+        return dU, dTw, dS
     return dU, dTw
 
 
@@ -1228,12 +1541,110 @@ def enforce_floors(U, gamma, rho_min, p_min):
     return U, 0, 0
 
 
+def _lump_junction_info(g, U, cfg):
+    """Junction pressure/weights used by the lumped-branch integrator.
+
+    Returns ``(p0, wa, wb, rate)`` where ``p0`` is the duct-only 0-D junction
+    pressure (qnet = 0), ``wa``/``wb`` are rho_n/den at the a/b endpoints and
+    ``rate`` is the linear relaxation rate of each branch.  den = sum A/c is
+    the characteristic admittance of the duct faces meeting at a node.
+    """
+    gamma = float(g.gamma)
+    rho, u, p = primitives(U, gamma, 0.0, 3e-12)
+    jc = g.jn_cell
+    js = g.jn_side
+    rj = rho[jc]
+    pj = np.maximum(p[jc], cfg.p_floor_frac * g.p_amb)
+    cj = np.sqrt(gamma * pj / np.maximum(rj, 1e-30))
+    Aj = np.where(js < 0, g.Afl[jc], g.Afr[jc])
+    num = np.zeros(g.n_nodes)
+    den = np.zeros(g.n_nodes)
+    np.add.at(num, g.jn_node, Aj * rj * (js * u[jc] + pj / (rj * cj)))
+    np.add.at(den, g.jn_node, Aj / cj)
+    p0 = np.where(den > 0.0, num / np.maximum(den, 1e-300), g.p_amb)
+    rnum = np.zeros(g.n_nodes)
+    rden = np.zeros(g.n_nodes)
+    np.add.at(rnum, g.jn_node, Aj * rj)
+    np.add.at(rden, g.jn_node, Aj)
+    rho_ref = float(ph.density(g.p_amb, g.T_amb))
+    rho_n = np.where(rden > 0.0, rnum / np.maximum(rden, 1e-300), rho_ref)
+    ia = g.lump_node_a
+    wa = np.where(den[ia] > 0.0,
+                  rho_n[ia] / np.maximum(den[ia], 1e-300), 0.0)
+    nb = g.lump_node_b
+    ser = nb >= 0
+    wb = np.zeros(g.n_lump)
+    if np.any(ser):
+        ib = nb[ser]
+        wb[ser] = np.where(den[ib] > 0.0,
+                           rho_n[ib] / np.maximum(den[ib], 1e-300), 0.0)
+    rate = (g.lump_R + wa + wb) / np.maximum(g.lump_M, 1e-30)
+    return p0, wa, wb, rate
+
+
+def _lump_cn_solve(S, n_nodes, na, nb, M, R, C, p0, wa, wb, dt_vec):
+    """Core Crank-Nicolson lumped-state solve on local node indices.
+
+    ``dt_vec`` is a scalar or a per-branch (per-lump) array; batch_step passes
+    one dt per frame block.  Extracted so both the single-frame step() and the
+    stacked multi-frame batch_step() use the same algebra.
+    """
+    nl = len(M)
+    idx = np.arange(nl)
+    ser = np.asarray(nb) >= 0
+    L = np.zeros((int(n_nodes), nl))
+    ai = np.asarray(na, int)
+    bi = np.where(ser, np.asarray(nb, int), 0)
+    L[ai, idx] += 1.0
+    if np.any(ser):
+        L[bi[ser], idx[ser]] -= 1.0
+    B = np.asarray(wa)[:, None] * L[ai, :]
+    if np.any(ser):
+        B -= np.asarray(wb)[:, None] * L[bi, :]
+    P0 = np.asarray(p0)[ai].copy()
+    if np.any(ser):
+        P0[ser] -= np.asarray(p0)[bi[ser]]
+    M = np.asarray(M, float)
+    C = np.asarray(C, float)
+    R = np.asarray(R, float)
+    dt = np.broadcast_to(np.asarray(dt_vec, float), (nl,))
+    fin = np.isfinite(C) & (C > 0.0)
+    Qo = S[:, 0]
+    pc_o = S[:, 1]
+    A = np.diag(M / dt + 0.5 * R) + 0.5 * B
+    if np.any(fin):
+        fi = idx[fin]
+        A[fi, fi] += 0.25 * dt[fin] / C[fin]
+    rhs = (M / dt) * Qo - 0.5 * R * Qo - 0.5 * (B @ Qo) + P0
+    if np.any(fin):
+        rhs[fin] -= pc_o[fin] + 0.25 * dt[fin] * Qo[fin] / C[fin]
+    Qn = np.linalg.solve(A, rhs)
+    Sn = S.copy()
+    Sn[:, 0] = Qn
+    if np.any(fin):
+        Sn[fin, 1] = pc_o[fin] + 0.5 * dt[fin] * (Qo[fin] + Qn[fin]) / C[fin]
+    return Sn
+
+
+def _lump_implicit_stage(S, g, dt, p0, wa, wb):
+    """Crank-Nicolson update of all lumped-branch states on grid ``g``.
+
+    The junction feedback matrix B[i,j] = wa_i L[a_i,j] - wb_i L[b_i,j]
+    enforces p_node = p0 - rho_n qnet / den exactly at the end of the step,
+    which is what makes the stiff series perforate branches (M ~ 0.4,
+    R ~ 180, rho_n/den ~ 4e4) stable at the acoustic CFL dt ~ 1e-5 s.
+    """
+    return _lump_cn_solve(S, g.n_nodes, g.lump_node_a, g.lump_node_b,
+                          g.lump_M, g.lump_R, g.lump_C, p0, wa, wb, dt)
+
+
 def step(U, Tw, dt, g, mdot_ports=None, T_ports=None, cfg=None, t=0.0,
-         stats=None):
-    """One SSP-RK2 (Heun) step of the coupled (U, Tw) system.
+         stats=None, S=None, return_lump=False):
+    """One SSP-RK2 (Heun) step of the coupled (U, Tw[, S]) system.
 
     Returns (U_new, Tw_new, info) where info counts floor trips:
-    ``state_floor``, ``recon_floor``, ``update_floor``.
+    ``state_floor``, ``recon_floor``, ``update_floor``.  With
+    ``return_lump=True`` also returns the updated lumped-branch state S.
     """
     if cfg is None:
         cfg = g.meta.get("cfg") if isinstance(g.meta, dict) else None
@@ -1246,11 +1657,67 @@ def step(U, Tw, dt, g, mdot_ports=None, T_ports=None, cfg=None, t=0.0,
     p_min = cfg.p_floor_frac * g.p_amb
     rho_min = cfg.rho_floor_frac * float(ph.density(g.p_amb, g.T_amb))
 
+    if g.n_lump or return_lump:
+        if S is None:
+            S = g.lump_S0
+        S = np.asarray(S, float)
+        stiff_lump = False
+        if g.n_lump and g.jn_cell.size:
+            _p0, _wa, _wb, _rate = _lump_junction_info(g, U, cfg)
+            # SSP-RK2 explicit real-axis stability margin; when the stiff
+            # junction coupling would exceed it, integrate the lumped states
+            # with the implicit Euler stage and hold them at the stage value
+            # during the two acoustic RK2 sub-stages.  Non-stiff grids
+            # (pure Helmholtz/lumped shunt, graph stubs) keep the original
+            # explicit Heun update bit-for-bit.
+            stiff_lump = bool(np.max(_rate) * dt > 0.25)
+        if stiff_lump:
+            S_imp = _lump_implicit_stage(S, g, dt, _p0, _wa, _wb)
+            dU1, dTw1, _dS1 = rhs(U, g, mdot_ports, T_ports, Tw, cfg, t=t,
+                                  stats=info, S=S_imp, return_lump=True)
+            U1 = U + dt * dU1
+            Tw1 = Tw + dt * dTw1
+            U1, nr, np_ = enforce_floors(U1, gamma, rho_min, p_min)
+            dU2, dTw2, _dS2 = rhs(U1, g, mdot_ports, T_ports, Tw1, cfg,
+                                  t=t + dt, stats=info, S=S_imp,
+                                  return_lump=True)
+            U2 = 0.5 * (U + U1 + dt * dU2)
+            Tw2 = 0.5 * (Tw + Tw1 + dt * dTw2)
+            S2 = S_imp
+            U2, nr2, np2 = enforce_floors(U2, gamma, rho_min, p_min)
+            info["update_floor"] = nr + np_ + nr2 + np2
+            if stats is not None:
+                for k, v in info.items():
+                    stats[k] = stats.get(k, 0) + v
+                stats["steps"] = stats.get("steps", 0) + 1
+            if return_lump:
+                return U2, Tw2, info, S2
+            return U2, Tw2, info
+        dU1, dTw1, dS1 = rhs(U, g, mdot_ports, T_ports, Tw, cfg, t=t,
+                             stats=info, S=S, return_lump=True)
+        U1 = U + dt * dU1
+        Tw1 = Tw + dt * dTw1
+        U1, nr, np_ = enforce_floors(U1, gamma, rho_min, p_min)
+        S1 = S + dt * dS1
+        dU2, dTw2, dS2 = rhs(U1, g, mdot_ports, T_ports, Tw1, cfg, t=t + dt,
+                             stats=info, S=S1, return_lump=True)
+        U2 = 0.5 * (U + U1 + dt * dU2)
+        Tw2 = 0.5 * (Tw + Tw1 + dt * dTw2)
+        S2 = 0.5 * (S + S1 + dt * dS2)
+        U2, nr2, np2 = enforce_floors(U2, gamma, rho_min, p_min)
+        info["update_floor"] = nr + np_ + nr2 + np2
+        if stats is not None:
+            for k, v in info.items():
+                stats[k] = stats.get(k, 0) + v
+            stats["steps"] = stats.get("steps", 0) + 1
+        if return_lump:
+            return U2, Tw2, info, S2
+        return U2, Tw2, info
+
     dU1, dTw1 = rhs(U, g, mdot_ports, T_ports, Tw, cfg, t=t, stats=info)
     U1 = U + dt * dU1
     Tw1 = Tw + dt * dTw1
     U1, nr, np_ = enforce_floors(U1, gamma, rho_min, p_min)
-
     dU2, dTw2 = rhs(U1, g, mdot_ports, T_ports, Tw1, cfg, t=t + dt, stats=info)
     U2 = 0.5 * (U + U1 + dt * dU2)
     Tw2 = 0.5 * (Tw + Tw1 + dt * dTw2)
@@ -1260,6 +1727,8 @@ def step(U, Tw, dt, g, mdot_ports=None, T_ports=None, cfg=None, t=0.0,
         for k, v in info.items():
             stats[k] = stats.get(k, 0) + v
         stats["steps"] = stats.get("steps", 0) + 1
+    if return_lump:
+        return U2, Tw2, info, g.lump_S0.copy()
     return U2, Tw2, info
 
 
@@ -1279,8 +1748,15 @@ def dt_cfl(g, U=None, cfl=None, cfg=None):
         c = np.sqrt(g.gamma * np.maximum(p, 0.0) / np.maximum(rho, 1e-30))
         lam = np.abs(u) + c
     else:
-        lam = np.sqrt(g.gamma * ph.R_AIR * g.T0)
-    return float(np.min(cfl * g.dx / np.maximum(lam, 1e-12)))
+        rho = None
+        c = np.sqrt(g.gamma * ph.R_AIR * g.T0)
+        lam = c
+    dt = float(np.min(cfl * g.dx / np.maximum(lam, 1e-12)))
+    # Lumped ODE branches are integrated implicitly inside step() when their
+    # junction relaxation rate (R + rho_n/den_a [+ rho_n/den_b])/M times dt
+    # exceeds the explicit SSP-RK2 real-axis stability margin, so dt_cfl is
+    # the acoustic CFL only (no lumped stiffness cap here).
+    return dt
 
 
 def substeps(dt_sample, dt_max):
@@ -1289,15 +1765,28 @@ def substeps(dt_sample, dt_max):
 
 
 def advance(U, Tw, g, dt, n_steps, mdot_ports=None, T_ports=None, cfg=None,
-            t0=0.0, stats=None):
-    """Fixed-dt loop of :func:`step`; returns (U, Tw, t, stats)."""
+            t0=0.0, stats=None, S=None, return_lump=False):
+    """Fixed-dt loop of :func:`step`; returns (U, Tw, t, stats[, S])."""
     if stats is None:
         stats = {}
     t = float(t0)
+    if g.n_lump or return_lump:
+        if S is None:
+            S = g.lump_S0.copy()
+        S = np.asarray(S, float)
+        for _ in range(int(n_steps)):
+            U, Tw, _info, S = step(U, Tw, dt, g, mdot_ports, T_ports, cfg,
+                                   t=t, stats=stats, S=S, return_lump=True)
+            t += dt
+        if return_lump:
+            return U, Tw, t, stats, S
+        return U, Tw, t, stats
     for _ in range(int(n_steps)):
         U, Tw, _info = step(U, Tw, dt, g, mdot_ports, T_ports, cfg, t=t,
                             stats=stats)
         t += dt
+    if return_lump:
+        return U, Tw, t, stats, S
     return U, Tw, t, stats
 
 
@@ -1336,6 +1825,16 @@ def grid_stats(g):
             cells = g.jn_cell[g.jn_node == node]
             for c in cells[1:]:
                 union(int(cells[0]), int(c))
+    if getattr(g, "n_lump", 0) and g.jn_cell.size:
+        # cells on opposite sides of a lumped branch are flow-connected through
+        # that branch even though no duct face links them
+        ncell = {}
+        for node, c in zip(g.jn_node, g.jn_cell):
+            ncell.setdefault(int(node), int(c))
+        for a, b in zip(g.lump_node_a, g.lump_node_b):
+            a, b = int(a), int(b)
+            if a in ncell and b in ncell:
+                union(ncell[a], ncell[b])
     comps = len({find(i) for i in range(n)})
     return {
         "n_cells": int(n),
@@ -2030,7 +2529,7 @@ def valve_mass_flow(g, src, fs=48000.0, *, amplitude_scale=None, oversample=2,
 
 def harvest_cycle(g, U, Tw, mdot_fn=None, T_fn=None, n_per_cycle=128,
                   n_cycles=None, *, f_cycle=50.0, n_max=None, cfg=None, t0=0.0,
-                  min_cycles=2, tol=None, stats=None, verbose=False):
+                  min_cycles=2, tol=None, stats=None, verbose=False, S0=None):
     """Advance whole 720 deg cycles and project the tail state onto orders.
 
     One "sample" is a time slice of ``1/(f_cycle*n_per_cycle)``; each slice is
@@ -2081,6 +2580,9 @@ def harvest_cycle(g, U, Tw, mdot_fn=None, T_fn=None, n_per_cycle=128,
     dt_sl = T / n_per_cycle
     nm = (n_per_cycle // 2) if n_max is None else min(int(n_max), n_per_cycle // 2)
     Tw = np.array(g.Tw0 if Tw is None else Tw, float, copy=True)
+    S = None
+    if g.n_lump:
+        S = np.array(g.lump_S0 if S0 is None else S0, float, copy=True)
     p_s = np.empty((n_per_cycle, g.n_tail))
     m_s = np.empty((n_per_cycle, g.n_tail))
     uv_s = np.empty((n_per_cycle, g.n_tail))
@@ -2140,9 +2642,15 @@ def harvest_cycle(g, U, Tw, mdot_fn=None, T_fn=None, n_per_cycle=128,
             pv_s[j] = p[g.v_cell]
             dt_max = dt_cfl(g, U, cfg=cfg)
             kk = substeps(dt_sl, dt_max)
-            U, Tw, t_end, _ = advance(U, Tw, g, dt_sl / kk, kk,
-                                      mdot_ports=mdot_fn, T_ports=T_fn,
-                                      cfg=cfg, t0=t_cyc + j * dt_sl, stats=stats)
+            if g.n_lump:
+                U, Tw, t_end, _, S = advance(
+                    U, Tw, g, dt_sl / kk, kk, mdot_ports=mdot_fn,
+                    T_ports=T_fn, cfg=cfg, t0=t_cyc + j * dt_sl, stats=stats,
+                    S=S, return_lump=True)
+            else:
+                U, Tw, t_end, _ = advance(U, Tw, g, dt_sl / kk, kk,
+                                          mdot_ports=mdot_fn, T_ports=T_fn,
+                                          cfg=cfg, t0=t_cyc + j * dt_sl, stats=stats)
             cyc_steps += kk
         steps += cyc_steps
         t_arr = t_cyc + np.arange(n_per_cycle) * dt_sl
@@ -2193,6 +2701,8 @@ def harvest_cycle(g, U, Tw, mdot_fn=None, T_fn=None, n_per_cycle=128,
             "p_cycle": p_s, "m_cycle": m_s, "uv_cycle": uv_s,
             "pv_cycle": pv_s, "t_cycle": t_arr,
             "p_mean_cycle": p_cyc, "mom_mean_cycle": m_cyc}
+    if S is not None:
+        info["S"] = S
     return U, Tw, A_um, info
 
 
@@ -2228,6 +2738,41 @@ def tail_far_field_factors(freqs, g, sim=None, p_amb=None, T_amb=None,
     return H
 
 
+def td_direct_cycle_waveform(g, uv_cycle, f_cycle, fs=48000.0, sim=None,
+                             p_amb=None, T_amb=None, gamma=None):
+    """Far-field microphone waveform for one periodic cycle, directly from the
+    last-cycle tail-mouth volume-velocity samples ``uv_cycle`` (n_per, n_tail)
+    of :func:`harvest_cycle`.
+
+    Unlike the harmonic path this keeps every harmonic the TD sampling rate
+    resolved, i.e. orders 0..n_per_cycle//2 (Nyquist), and band-limits to that
+    Nyquist rather than to ``--fmax`` (so at 6000 rpm / n_per_cycle=256 the raw
+    band edge is 128*50 = 6.4 kHz).  The one-sided spectrum is zero-padded to
+    ``fs`` and inverse-transformed over the same cycle duration, then the
+    ambient-air monopole factor ``p = rho_amb (dQ/dt)/(4 pi r)`` (plus the
+    exterior/tail directivity factor, see :func:`tail_far_field_factors`) is
+    applied per harmonic before the inverse transform.  Returns
+    ``(waveform_one_cycle, band_edge_hz)``.
+    """
+    uv = np.asarray(uv_cycle, float)
+    if uv.ndim != 2 or uv.shape[0] < 4:
+        raise ValueError("td_direct_cycle_waveform: uv_cycle must be (n_per>=4, n_tail)")
+    N = uv.shape[0]
+    f_cycle = float(f_cycle)
+    X = np.fft.rfft(uv, axis=0)
+    freqs = np.arange(X.shape[0]) * f_cycle
+    H = tail_far_field_factors(freqs, g, sim=sim, p_amb=p_amb, T_amb=T_amb,
+                               gamma=gamma)
+    if H.shape[1] != uv.shape[1]:
+        raise ValueError(f"uv_cycle has {uv.shape[1]} tails, grid has {g.n_tail}")
+    Xf = np.sum(H * X, axis=1)
+    Xf[0] = 0.0
+    T = 1.0 / max(f_cycle, 1e-9)
+    M = max(8, int(round(float(fs) * T)))
+    out = np.fft.irfft(Xf, n=M) * (M / float(N))
+    return out, float(freqs[-1])
+
+
 def tail_far_field_harmonics(g, A_uvol, f_cycle, n_max=None, sim=None,
                              p_amb=None, T_amb=None, gamma=None):
     """Complex far-field mic pressure harmonics (n_max+1,) [Pa peak] from the
@@ -2246,3 +2791,389 @@ def tail_far_field_harmonics(g, A_uvol, f_cycle, n_max=None, sim=None,
     out[:m] = np.sum(H[:m].T * A_uvol[:, :m], axis=0)
     out[0] = 0.0
     return out
+
+
+# ---------------------------------------------------------------------------
+# Batched multi-frame march (Branch 4/5 scope addition A)
+# ---------------------------------------------------------------------------
+def batch_grid(grids):
+    """Stack F topologically identical TDGrids into one disjoint super-grid.
+
+    Cells, faces, junctions, valves, tails and lumped branches of frame f are
+    shifted by f*n0 / f*n_nodes0 etc., with no faces linking two frames, so the
+    ordinary :func:`rhs` evaluates all frames in one vectorised call.  Per-frame
+    thermophysical fields (r_lin, r_wall, r_pack, T0/Tw0, mdot_mean, lump
+    states) are concatenated along the cell/branch axis.  Geometry arrays and
+    index arrays must match exactly; otherwise ValueError tells the caller to
+    fall back to the per-frame march.
+    """
+    import copy
+    if not grids:
+        raise ValueError("batch_grid: empty grid list")
+    g0 = grids[0]
+    F = len(grids)
+    n0 = int(g0.n)
+    nn0 = int(g0.n_nodes)
+    ns0 = int(g0.n_src)
+    nt0 = int(g0.n_tail)
+    nl0 = int(g0.n_lump)
+    for i, g in enumerate(grids):
+        if (g.n != n0 or g.n_nodes != nn0 or g.n_src != ns0 or
+                g.n_tail != nt0 or g.n_lump != nl0):
+            raise ValueError(f"batch_grid: frame {i} layout differs "
+                             f"({g.n},{g.n_nodes},{g.n_src},{g.n_tail},{g.n_lump})")
+        if not (np.array_equal(g.l, g0.l) and np.array_equal(g.r, g0.r) and
+                np.array_equal(g.jn_node, g0.jn_node) and
+                np.array_equal(g.jn_cell, g0.jn_cell) and
+                np.array_equal(g.v_cell, g0.v_cell) and
+                np.array_equal(g.v_src, g0.v_src) and
+                np.array_equal(g.t_cell, g0.t_cell) and
+                np.array_equal(g.wall_cell, g0.wall_cell) and
+                np.array_equal(g.open_cell, g0.open_cell) and
+                np.array_equal(g.lump_node_a, g0.lump_node_a) and
+                np.array_equal(g.lump_node_b, g0.lump_node_b)):
+            raise ValueError(f"batch_grid: frame {i} topology differs from frame 0")
+        if not np.allclose(g.A, g0.A, rtol=0, atol=1e-15):
+            raise ValueError(f"batch_grid: frame {i} A differ from frame 0")
+        # Cell lengths dx may differ slightly between frames (the grid builder
+        # rescales end/edge corrections with the local gas state); batch_grid
+        # stores each frame's own dx in the stacked array, and rhs/finalize
+        # use the per-cell dx, so only topology + area must match.
+
+    def tile(a):
+        return np.concatenate([np.asarray(x, float) for x in a], axis=0)
+
+    def shift_idx(a, off):
+        out = np.concatenate([np.asarray(x, int) for x in a], axis=0).copy()
+        out[out >= 0] += off
+        return out
+
+    g = copy.copy(g0)
+    g.n = F * n0
+    g.n_nodes = F * nn0
+    g.n_lump = F * nl0
+    g.l = shift_idx([x.l for x in grids], 0)  # offset per frame below
+    l = np.concatenate([np.where(x.l >= 0, x.l + f * n0, -1)
+                        for f, x in enumerate(grids)]).astype(int)
+    r = np.concatenate([np.where(x.r >= 0, x.r + f * n0, -1)
+                        for f, x in enumerate(grids)]).astype(int)
+    g.l, g.r = l, r
+    g.A = tile([x.A for x in grids])
+    g.dx = tile([x.dx for x in grids])
+    g.d = tile([x.d for x in grids])
+    g.r_lin = tile([x.r_lin for x in grids])
+    g.r_wall = tile([x.r_wall for x in grids])
+    g.r_pack = tile([x.r_pack for x in grids])
+    g.r_darcy = tile([x.r_darcy for x in grids])
+    g.T0 = tile([x.T0 for x in grids])
+    g.Tw0 = tile([x.Tw0 for x in grids])
+    g.cw = tile([x.cw for x in grids])
+    g.mdot_mean = tile([x.mdot_mean for x in grids]) if g0.mdot_mean is not None else None
+    if g0.p_mean is not None and all(x.p_mean is not None for x in grids):
+        g.p_mean = tile([x.p_mean for x in grids])
+    if g0.mom_mean is not None and all(x.mom_mean is not None for x in grids):
+        g.mom_mean = tile([x.mom_mean for x in grids])
+    g.cell_edge = np.concatenate([np.asarray(x.cell_edge, int) for x in grids])
+    g.cell_xi = tile([x.cell_xi for x in grids])
+    g.cell_bank = np.concatenate([np.asarray(x.cell_bank, int) for x in grids])
+    g.cell_label = [s for x in grids for s in x.cell_label]
+    g.jn_cell = np.concatenate([x.jn_cell + f * n0 for f, x in enumerate(grids)]).astype(int)
+    g.jn_side = np.concatenate([np.asarray(x.jn_side, int) for x in grids])
+    g.jn_node = np.concatenate([x.jn_node + f * nn0 for f, x in enumerate(grids)]).astype(int)
+    g.v_cell = np.concatenate([x.v_cell + f * n0 for f, x in enumerate(grids)]).astype(int)
+    g.v_side = np.concatenate([np.asarray(x.v_side, int) for x in grids])
+    g.v_src = np.concatenate([x.v_src + f * ns0 for f, x in enumerate(grids)]).astype(int)
+    g.v_rho = tile([x.v_rho for x in grids])
+    g.v_p = tile([x.v_p for x in grids])
+    g.v_T = tile([x.v_T for x in grids])
+    g.t_cell = np.concatenate([x.t_cell + f * n0 for f, x in enumerate(grids)]).astype(int)
+    g.t_side = np.concatenate([np.asarray(x.t_side, int) for x in grids])
+    g.t_diam = tile([x.t_diam for x in grids])
+    g.t_umean = tile([x.t_umean for x in grids])
+    g.t_R = tile([x.t_R for x in grids])
+    g.t_geom = [d for x in grids for d in x.t_geom]
+    g.wall_cell = np.concatenate([x.wall_cell + f * n0 for f, x in enumerate(grids)]).astype(int)
+    g.wall_side = np.concatenate([np.asarray(x.wall_side, int) for x in grids])
+    g.open_cell = np.concatenate([x.open_cell + f * n0 for f, x in enumerate(grids)]).astype(int)
+    g.open_side = np.concatenate([np.asarray(x.open_side, int) for x in grids])
+    if nl0:
+        g.lump_M = tile([x.lump_M for x in grids])
+        g.lump_R = tile([x.lump_R for x in grids])
+        g.lump_C = tile([x.lump_C for x in grids])
+        g.lump_kind = [s for x in grids for s in x.lump_kind]
+        g.lump_node_a = np.concatenate([x.lump_node_a + f * nn0 for f, x in enumerate(grids)]).astype(int)
+        g.lump_node_b = np.concatenate([np.where(x.lump_node_b >= 0,
+                                                  x.lump_node_b + f * nn0, -1)
+                                        for f, x in enumerate(grids)]).astype(int)
+        g.lump_label = [s for x in grids for s in x.lump_label]
+        g.lump_S0 = np.concatenate([np.asarray(x.lump_S0, float).reshape(-1, 2)
+                                    for x in grids], axis=0)
+        g.lump_info = [d for x in grids for d in x.lump_info]
+    g.meta = dict(g0.meta) if isinstance(g0.meta, dict) else {}
+    g.meta["batch_frames"] = F
+    g.Tw = None
+    g.finalize()
+    return g
+
+
+def _batch_ports(fns, ts, n_src_f, default=0.0):
+    rows = []
+    for f, fn in enumerate(fns):
+        if fn is None:
+            rows.append(np.full(n_src_f, float(default)))
+        else:
+            a = np.asarray(fn(float(ts[f])), float)
+            if a.ndim == 0:
+                rows.append(np.full(n_src_f, float(a)))
+            else:
+                rows.append(a.reshape(n_src_f))
+    return np.concatenate(rows)
+
+
+def batch_step(U, Tw, S, g, dt_vec_f, mdot1, T1, mdot2, T2, cfg, stats=None,
+               n0=None, n_lump0=None):
+    """One Heun step of the stacked super-grid with a per-frame dt vector.
+
+    Frames with ``dt_vec_f[f] == 0`` are frozen (converged or past their slice
+    substep count).  The FK stage arrays mdot1/T1 and mdot2/T2 are evaluated by
+    the caller at each frame's own physical time, because the frames have
+    different firing periods and are not synchronised in physical time.
+    """
+    if n0 is None:
+        raise ValueError("batch_step: n0 (cells per frame) required")
+    if cfg is None:
+        cfg = TDConfig()
+    gamma = float(g.gamma)
+    p_min = cfg.p_floor_frac * g.p_amb
+    rho_min = cfg.rho_floor_frac * float(ph.density(g.p_amb, g.T_amb))
+    info = {"state_floor": 0, "recon_floor": 0, "update_floor": 0}
+    F = len(dt_vec_f)
+    dt_cell = np.repeat(np.asarray(dt_vec_f, float), n0)
+    dt_col = dt_cell[:, None]
+    has_lump = g.n_lump > 0
+    if has_lump and S is None:
+        S = g.lump_S0
+    dt_l = (np.repeat(np.asarray(dt_vec_f, float), n_lump0)
+            if has_lump else np.zeros(0))
+    stiff_lump = False
+    if has_lump and g.jn_cell.size:
+        _p0, _wa, _wb, _rate = _lump_junction_info(g, U, cfg)
+        stiff_lump = bool(np.max(_rate * dt_l) > 0.25)
+    if stiff_lump:
+        F = len(dt_vec_f)
+        nn0 = g.n_nodes // F
+        nl0 = n_lump0
+        parts = []
+        for f in range(F):
+            sl = slice(f * nl0, (f + 1) * nl0)
+            if dt_vec_f[f] <= 0.0:
+                parts.append(S[sl].copy())
+                continue
+            nn = slice(f * nn0, (f + 1) * nn0)
+            nb_f = np.where(g.lump_node_b[sl] >= 0,
+                            g.lump_node_b[sl] - f * nn0, -1)
+            parts.append(_lump_cn_solve(
+                S[sl], nn0, g.lump_node_a[sl] - f * nn0, nb_f,
+                g.lump_M[sl], g.lump_R[sl], g.lump_C[sl], _p0[nn],
+                _wa[sl], _wb[sl], dt_vec_f[f]))
+        S_imp = np.concatenate(parts, axis=0)
+        dU1, dTw1, _dS1 = rhs(U, g, mdot1, T1, Tw, cfg, t=0.0, stats=info,
+                              S=S_imp, return_lump=True)
+        U1 = U + dt_col * dU1
+        Tw1 = Tw + dt_cell * dTw1
+        U1, nr, np_ = enforce_floors(U1, gamma, rho_min, p_min)
+        dU2, dTw2, _dS2 = rhs(U1, g, mdot2, T2, Tw1, cfg, t=0.0, stats=info,
+                              S=S_imp, return_lump=True)
+        U2 = 0.5 * (U + U1 + dt_col * dU2)
+        Tw2 = 0.5 * (Tw + Tw1 + dt_cell * dTw2)
+        S2 = S_imp
+        U2, nr2, np2 = enforce_floors(U2, gamma, rho_min, p_min)
+    else:
+        dU1, dTw1, dS1 = rhs(U, g, mdot1, T1, Tw, cfg, t=0.0, stats=info,
+                             S=S, return_lump=True)
+        U1 = U + dt_col * dU1
+        Tw1 = Tw + dt_cell * dTw1
+        U1, nr, np_ = enforce_floors(U1, gamma, rho_min, p_min)
+        S1 = S + dt_l[:, None] * dS1 if has_lump else S
+        dU2, dTw2, dS2 = rhs(U1, g, mdot2, T2, Tw1, cfg, t=0.0, stats=info,
+                             S=S1, return_lump=True)
+        U2 = 0.5 * (U + U1 + dt_col * dU2)
+        Tw2 = 0.5 * (Tw + Tw1 + dt_cell * dTw2)
+        U2, nr2, np2 = enforce_floors(U2, gamma, rho_min, p_min)
+        S2 = 0.5 * (S + S1 + dt_l[:, None] * dS2) if has_lump else S
+    info["update_floor"] = nr + np_ + nr2 + np2
+    if stats is not None:
+        for k, v in info.items():
+            stats[k] = stats.get(k, 0) + v
+        stats["steps"] = stats.get("steps", 0) + 1
+    return U2, Tw2, S2, info
+
+
+def harvest_cycle_batch(grids, U0s, Tw0s, mdot_fns, T_fns, f_cycles, n_per_cycle=256,
+                        n_max=None, cfg=None, min_cycles=3, tol=None, S0s=None,
+                        verbose=False, stats=None):
+    """Per-frame periodic harvest with all frames marched together.
+
+    Frames share the grid topology but have their own firing period T_f and
+    their own CFL time step dt_f.  All frames take one harvest slice per outer
+    iteration on their own clock; within a slice frame f advances
+    ``k_f = ceil(dt_sl_f / dt_cfl_f)`` substeps of ``dt_sl_f / k_f`` and frames
+    that need fewer substeps are frozen (dt=0) for the remainder of that
+    slice.  This is the per-frame substep-mask option: it keeps every frame at
+    its own CFL limit (cost = max_f k_f rhs calls per slice, versus sum_f k_f
+    for sequential marching); frames that converge early are frozen for good
+    and keep their converged result.  Returns a list of per-frame info dicts
+    with the same keys harvest_cycle provides for the fields used by
+    td_frame/sweep.
+    """
+    import time as _time
+    F = len(grids)
+    if F == 0:
+        raise ValueError("harvest_cycle_batch: no frames")
+    if cfg is None:
+        cfg = TDConfig()
+    if tol is None:
+        tol = float(cfg.tol)
+    N = int(n_per_cycle)
+    if N < 4:
+        raise ValueError("harvest_cycle_batch: n_per_cycle must be >= 4")
+    g0 = grids[0]
+    n0, nt0, ns0, nl0 = int(g0.n), int(g0.n_tail), int(g0.n_src), int(g0.n_lump)
+    f_cycles = np.asarray(f_cycles, float)
+    dt_sl_f = 1.0 / f_cycles / N
+    T_f = 1.0 / f_cycles
+    nm = (N // 2) if n_max is None else min(int(n_max), N // 2)
+    gl = batch_grid(grids)
+    U = np.concatenate([np.asarray(u, float) for u in U0s], axis=0)
+    Tw = np.concatenate([np.asarray(t, float) for t in Tw0s], axis=0)
+    S = None
+    if nl0:
+        S = np.concatenate([np.asarray(g.lump_S0 if s is None else s, float).reshape(-1, 2)
+                            for g, s in zip(grids, (S0s or [None] * F))], axis=0)
+    if stats is None:
+        stats = {}
+    for kk in ("state_floor", "recon_floor", "update_floor", "steps"):
+        stats.setdefault(kk, 0)
+    k_max = max(int(cfg.cycles_max), int(min_cycles), 2)
+    p_s = np.empty((F, N, nt0))
+    m_s = np.empty((F, N, nt0))
+    uv_s = np.empty((F, N, nt0))
+    pv_s = np.empty((F, N, ns0))
+    a_tail = np.where(gl.t_side < 0, gl.Afl[gl.t_cell], gl.Afr[gl.t_cell])
+    active = np.ones(F, bool)
+    results = [None] * F
+    prev_p = [None] * F
+    prev_pv = [None] * F
+    prev_A = [None] * F
+    hist = [[] for _ in range(F)]
+    steps_f = np.zeros(F, int)
+    t_wall0 = _time.perf_counter()
+    for k in range(1, k_max + 1):
+        for j in range(N):
+            if not active.any():
+                break
+            rho, u, p = primitives(U, gl.gamma)
+            _rf, uf, _pf = tail_face_state(gl, rho, u, p,
+                                           p_min=cfg.p_floor_frac * gl.p_amb)
+            p_all = p[gl.t_cell].reshape(F, nt0)
+            uv_all = (uf * a_tail).reshape(F, nt0)
+            m_all = rho[gl.t_cell].reshape(F, nt0) * uv_all
+            pv_all = p[gl.v_cell].reshape(F, ns0)
+            lam = np.abs(u) + np.sqrt(gl.gamma * np.maximum(p, 0.0) /
+                                      np.maximum(rho, 1e-30))
+            lam_f = lam.reshape(F, n0)
+            dx_f = gl.dx.reshape(F, n0)
+            dt_max_f = np.min(cfg.cfl * dx_f / np.maximum(lam_f, 1e-12), axis=1)
+            kk_f = np.ceil(dt_sl_f / np.maximum(dt_max_f, 1e-30)).astype(int)
+            kk_f = np.maximum(kk_f, 1)
+            kk_f = np.where(active, kk_f, 1)
+            dt_step_f = dt_sl_f / kk_f
+            kk_max = int(kk_f.max())
+            t_sl = (k - 1) * T_f + j * dt_sl_f
+            for f in range(F):
+                if active[f]:
+                    p_s[f, j] = p_all[f]
+                    uv_s[f, j] = uv_all[f]
+                    m_s[f, j] = m_all[f]
+                    pv_s[f, j] = pv_all[f]
+            for ss in range(kk_max):
+                mask = active & (ss < kk_f)
+                if not mask.any():
+                    break
+                dt_vec = np.where(mask, dt_step_f, 0.0)
+                t1 = t_sl + ss * dt_step_f
+                t2 = t1 + dt_step_f
+                md1 = _batch_ports(mdot_fns, t1, ns0, default=0.0)
+                T1 = _batch_ports(T_fns, t1, ns0, default=float(gl.T_amb))
+                md2 = _batch_ports(mdot_fns, t2, ns0, default=0.0)
+                T2 = _batch_ports(T_fns, t2, ns0, default=float(gl.T_amb))
+                U, Tw, S, _inf = batch_step(U, Tw, S, gl, dt_vec, md1, T1,
+                                            md2, T2, cfg, stats=stats,
+                                            n0=n0, n_lump0=nl0)
+            steps_f[active] += kk_f[active]
+        t_arr = np.empty((F, N))
+        for f in range(F):
+            t_arr[f] = (k - 1) * T_f[f] + np.arange(N) * dt_sl_f[f]
+        any_active = False
+        for f in range(F):
+            if not active[f]:
+                continue
+            rho, u, p = primitives(U, gl.gamma)
+            A_um = extract_harmonics(m_s[f].T, t_arr[f], f_cycles[f], nm)
+            A_p = extract_harmonics(p_s[f].T, t_arr[f], f_cycles[f], nm)
+            A_uv = extract_harmonics(uv_s[f].T, t_arr[f], f_cycles[f], nm)
+            A_pv = extract_harmonics(pv_s[f].T, t_arr[f], f_cycles[f], nm)
+            rec = {"cycle": k, "steps": int(steps_f[f])}
+            res = res_v = None
+            dA_rel = np.full((nt0, nm + 1), np.nan)
+            dA_max = float("nan")
+            conv = False
+            if prev_p[f] is not None:
+                res = periodicity_residual(prev_p[f].T, p_s[f].T)
+                res_v = periodicity_residual(prev_pv[f].T, pv_s[f].T)
+                scale = max(float(np.max(np.abs(prev_A[f][:, 1:]))), 1e-30)
+                den = np.maximum(np.abs(A_um[:, 1:]), 1e-4 * scale)
+                dA_rel = np.full((nt0, nm + 1), 0.0)
+                dA_rel[:, 1:] = np.abs(A_um[:, 1:] - prev_A[f][:, 1:]) / den
+                dA_max = float(np.max(dA_rel[:, 1:])) if nm >= 1 else 0.0
+                rec["res_max"] = float(np.max(res))
+                rec["res_valve_max"] = float(np.max(res_v))
+                rec["dA_max"] = dA_max
+                conv = bool(rec["res_max"] <= tol and dA_max <= tol)
+            hist[f].append(rec)
+            prev_p[f], prev_pv[f], prev_A[f] = p_s[f].copy(), pv_s[f].copy(), A_um.copy()
+            done_now = conv and k >= max(int(min_cycles), 2)
+            if done_now:
+                active[f] = False
+            if done_now or k == k_max or active[f]:
+                results[f] = {
+                    "U": U[f * n0:(f + 1) * n0].copy(),
+                    "Tw": Tw[f * n0:(f + 1) * n0].copy(),
+                    "S": (S[f * nl0:(f + 1) * nl0].copy() if S is not None else None),
+                    "A_p": A_p, "A_uvol": A_uv, "A_valve_p": A_pv,
+                    "res": res, "res_valve": res_v, "dA_rel": dA_rel,
+                    "dA_max": dA_max, "cycles_run": int(k),
+                    "converged": bool(conv), "tol": float(tol),
+                    "steps": int(steps_f[f]), "wall_s": float(_time.perf_counter() - t_wall0),
+                    "f_cycle": float(f_cycles[f]), "n_per_cycle": N,
+                    "n_max": int(nm), "cycle_history": hist[f],
+                    "floors": {kk: int(stats.get(kk, 0)) for kk in
+                               ("state_floor", "recon_floor", "update_floor")},
+                    "p_cycle": p_s[f].copy(), "m_cycle": m_s[f].copy(),
+                    "uv_cycle": uv_s[f].copy(), "pv_cycle": pv_s[f].copy(),
+                    "t_cycle": t_arr[f].copy(),
+                }
+            if active[f]:
+                any_active = True
+        if verbose:
+            print(f"  batch cycle {k:2d}: active={int(active.sum())}/{F} "
+                  f"steps={int(steps_f.sum())}")
+        if not any_active:
+            break
+    # frames that never activated/ran? (should not happen) fill last
+    for f in range(F):
+        if results[f] is None:
+            results[f] = {"converged": False, "cycles_run": 0, "steps": 0,
+                          "f_cycle": float(f_cycles[f]), "n_per_cycle": N,
+                          "n_max": int(nm), "wall_s": float(_time.perf_counter() - t_wall0)}
+    return results

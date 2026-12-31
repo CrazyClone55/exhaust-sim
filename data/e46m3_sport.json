@@ -141,7 +141,11 @@
  },
  "exhaust": {
   "header": {
-   "primary_L": 316.0,
+   "primary_L": [
+    316.0,
+    336.0,
+    296.0
+   ],
    "primary_d": 37.0,
    "collector_L": 120.0,
    "collector_d": 56.0
@@ -178,7 +182,32 @@
    "body_d": 57.0,
    "loss_a": 4.0,
    "loss_p": 1.1,
-   "note": "recalibrated: shell is a 100 mm can around a 57 mm perforated straight-through core; bore set to pipe diameter so the 1-D expansion does not create a 300-450 Hz tilt (see docs/recalibration.md)"
+   "note": "Branch 5 topology: twin 57 mm perforated straight-through cores, one per bank, 230 mm long, in one shared 98 mm shell (1.8 dm3 intermediate silencer, BMW M exhaust-system document; the two Section-2 pipes run side by side through the single can). Per-bank cavity = (7500 - 2 x 2552)/2 = 1198 mm2, entered as a 3750 mm2 / 50 x 75 mm rectangle from which the builder subtracts one 57 mm core (-2552 mm2) -> 1198 mm2 (round 98 mm shell: 1220 mm2 per bank, -1.8%); this is the symmetric-mode share, both banks compressing the same volume. porosity 0.22 / hole_d 3 mm / wall 1 mm = [estimate] (perforation data unpublished). packing loss_a 4.0 / loss_p 1.1 = [fitted] (docs/recalibration.md) - the only fitted constants in this element. No helmholtz side branch: the stock intermediate silencer is a straight-through absorber with no discrete resonator chamber, and the 20.5 mm annular gap of the real can puts the cavity's radial quarter-wave above 4 kHz (c/4h = 4110 Hz at 293 K), so nothing in it is tuned into the 50-150 Hz band. Isolated TL probe at 690 K: 0.37 dB at 100 Hz, 0.74 dB at 150 Hz, 3.2 dB at 300 Hz, 10.1 dB at 600 Hz (a 230 mm plain pipe: 0.11 / 0.24 / 1.23 / 13.78 dB) - the element is essentially transparent below 200 Hz. In the stock network at 6000 rpm WOT, replacing it with a plain pipe (the resonator_delete preset) lowers order 3 by 2.3 dB, order 6 by 1.0 dB and total SPL 107.5 -> 105.6 (stock is 1.9 dB LOUDER without it); at 3000 rpm, where 150 Hz is the firing order, the resonator adds +0.6 dB SPL. The cause is the cavity compliance moving a system resonance, not absorption: the packing is entered as cavity propagation loss and buys at most 0.25 dB at 100-150 Hz (packing zeroed: 0.37 -> 0.22 dB at 100 Hz) - see research/e46m3_exhaust_internals.md S7.2. stages kept as the non-topology fallback.",
+   "topology": {
+    "in": "r_in",
+    "out": "r_out",
+    "elements": [
+     {
+      "type": "perforated",
+      "a": "r_in",
+      "b": "r_out",
+      "L": 230.0,
+      "d": 57.0,
+      "nseg": 3,
+      "porosity": 0.22,
+      "hole_d": 3.0,
+      "wall_mm": 1.0,
+      "cavity": {
+       "width": 50.0,
+       "height": 75.0
+      },
+      "packing": {
+       "loss_a": 4.0,
+       "loss_p": 1.1
+      }
+     }
+    ]
+   }
   },
   "mid_rear": {
    "L": 700.0,
@@ -199,7 +228,53 @@
      "loss_a": 3.0,
      "loss_p": 1.2
     }
-   ]
+   ],
+   "note": "Branch 5 topology: Supersprint/Eisenmann-style single flow-through can 1200 x 210 x 180 mm, no chambers and no baffles (Supersprint: 'flow through resonated ... no chambers or baffles'; bimmerforums: aftermarket 'two perforated pipes all the way through, no crossover no baffles'): 120 mm inlet stub, perforated core 960 mm at 60.5 mm bore, cavity 210 x 180 (half-can 18900 mm2 minus core), packing loss_a 3.0 / loss_p 1.2 = [fitted] 'less packing' estimate; porosity 0.22 / hole_d 3 mm / wall 1 mm [estimate]; 120 mm outlet stub. No side branch -> no helmholtz element (lumped perforate-cavity resonance ~1.5 kHz). stages kept as the non-topology fallback. See research/e46m3_exhaust_internals.md.",
+   "topology": {
+    "in": "m_in",
+    "out": "m_out",
+    "elements": [
+     {
+      "type": "duct",
+      "a": "m_in",
+      "b": "q1",
+      "L": 120.0,
+      "d": 60.5,
+      "nseg": 1,
+      "loss_a": 0.05,
+      "loss_p": 1.2
+     },
+     {
+      "type": "perforated",
+      "a": "q1",
+      "b": "q2",
+      "L": 960.0,
+      "d": 60.5,
+      "nseg": 4,
+      "porosity": 0.22,
+      "hole_d": 3.0,
+      "wall_mm": 1.0,
+      "cavity": {
+       "width": 210.0,
+       "height": 180.0
+      },
+      "packing": {
+       "loss_a": 3.0,
+       "loss_p": 1.2
+      }
+     },
+     {
+      "type": "duct",
+      "a": "q2",
+      "b": "m_out",
+      "L": 120.0,
+      "d": 60.5,
+      "nseg": 1,
+      "loss_a": 0.05,
+      "loss_p": 1.2
+     }
+    ]
+   }
   },
   "tailpipe": {
    "L": 160.0,
@@ -267,28 +342,31 @@
   "final_drive": 3.62,
   "note": "Getrag 420G 6MT, E46 M3 (bmwmregistry.com FAQ E46 M3)"
  },
- "_notes": "Supersprint/Eisenmann-style sport system: stock headers and US cats retained, then twin 63.5 mm (2.5 in) mandrel-bent Section 1/2 tubing with the stock 1.8 dm3 intermediate resonator kept, into a thinner-wall (0.8 mm) 1200 x 210 x 180 mm (~45 dm3, +8% on the 42 dm3 stock can) rear silencer with larger chambers and a lower-loss absorber stage (less packing), exiting through 83 mm Eisenmann-style tips in the stock 2-per-side layout. Model result at 6000 rpm WOT: 111.6 dB SPL / 104.7 dBA, about +6 dB SPL / +6 dBA over stock (106.0 / 98.9); n6 +5.6 dB, n9 +7.3, n12 +7.8. Expect a fuller, louder tone than the cat-back with a stronger 3-5 kHz rasp, more mid-range resonance near 4500 rpm, and a small drone band around 2.5k rpm.",
+ "_notes": "Supersprint/Eisenmann-style sport system: stock headers and US cats retained, then twin 63.5 mm (2.5 in) mandrel-bent Section 1/2 tubing with the stock 1.8 dm3 intermediate resonator kept, into a thinner-wall (0.8 mm) 1200 x 210 x 180 mm (~45 dm3, +8% on the 42 dm3 stock can) rear silencer with larger chambers and a lower-loss absorber stage (less packing), exiting through 83 mm Eisenmann-style tips in the stock 2-per-side layout. Branch 5 topology: resonator = stock twin-core perforated can (50 x 75 mm per-bank cavity entry, no side branch); rear can = packed straight-through, 120 mm entry duct + one perforated core 960 mm x 60.5 mm (porosity 0.22) inside a 210 x 180 mm half-can (18900 mm2 -> 15.4 L per bank after the core) + 120 mm exit duct, no baffles and no helmholtz/quarter-wave branch because the sport can is a straight-through absorption design. Fitted constants: packing loss_a 3.0 / loss_p 1.2 (lighter than stock 4.8), duct loss_a 0.05 routing. Model result at 6000 rpm WOT: 112.2 dB SPL / 105.1 dBA (+4.7 dB SPL / +7.9 dBA over stock 107.5 / 97.2) (order 6 (300 Hz) +9.4 dB, order 3 (150 Hz) -10.0 dB); octaves 125 Hz -10.0, 250 Hz +9.4, 500 Hz -1.2, 1000 Hz -5.2, 2000 Hz -9.1, 4000 Hz +17.8. Expect a fuller, louder tone than the cat-back with a stronger 3-5 kHz rasp. Branch 5 ladder at 6000 rpm WOT (required order stock < resonator_delete < sport < cat_back < muffler_delete < straight_through_race): the model gives stock 107.5, resonator_delete 105.6, sport 112.2, cat_back 112.0, muffler_delete 123.3, race 121.4 dB SPL - resonator_delete sits 1.9 dB below stock, sport sits 0.2 dB above cat_back and muffler_delete 1.9 dB above the race system. Ordering is rpm-dependent as well: at 3000 / 4500 / 7800 rpm the stock preset (118.5 / 105.0 / 109.2 dB SPL) is louder than both sport and cat_back, because the 150 Hz line (firing order at 3000 rpm, order 3 = half firing at 6000 rpm) sits on a system resonance. See research/e46m3_exhaust_internals.md S7.3. Branch 5: header primary lengths [316, 336, 296] mm = nominal 316 +/-20 mm as-built tolerance [estimate], not measured (breaks the exact two-bank cancellation that nulls orders 3/9/12 in an equal-length I6 manifold).",
  "_provenance": {
-  "exhaust.header": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md)",
+  "exhaust.header": "stock 316 mm / 37 mm ID primaries (research/e46m3_exhaust_stock.md); primary_L now the [estimate] as-built spread [316, 336, 296] mm",
   "exhaust.cat": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md) (Sport backbox leaves stock US headers/cats in place)",
   "exhaust.section1.d": "63.5 mm OD tube [advertised: Supersprint stepped front pipe 2x2.5in https://ind-distribution.com/products/supersprint-bmw-e46-m3-stepped-front-pipe-for-63-5mm-headers; Rogue CALIENTE 'tubing increased to 63.5mm' https://www.rogueengineering.com/Rogue-Engineering-E46-M3-Diablo-CALIENTE-Exhaust-_p_399.html]; 60.5 mm ID assumes 1.5 mm wall (same as measured US header wall 1.5 mm, research/e46m3_exhaust_stock.md S3)",
   "exhaust.section1.L": "stock 350 mm retained (no published aftermarket Section 1 length)",
   "exhaust.hpipe": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md); d matches the 60.5 mm bore of the 63.5 mm tube",
   "exhaust.mid_front": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md); d 60.5 as above",
-  "exhaust.resonator": "stock 1.8 dm3 intermediate resonator retained unchanged (body 100 mm x 230 mm; https://unofficialbmw.com/images/BMW_M3_Exhaust_System.pdf); many sport backbox systems keep the stock centre section",
+  "exhaust.resonator": "stock 1.8 dm3 intermediate resonator (BMW 18107832313), now modelled as a Branch 5 topology (perforated straight-through, no discrete side branch)",
   "exhaust.mid_rear": "stock 700 mm; d 60.5",
   "exhaust.muffler.envelope": "assumed: 1200 x 210 x 180 mm (~45 dm3) 'larger chamber' sport can; no vendor publishes LxWxH (research/e46m3_exhaust_aftermarket.md S2), stock 40-42 dm3 envelope reference https://unofficialbmw.com/images/BMW_M3_Exhaust_System.pdf",
   "exhaust.muffler.wall": "0.8 mm assumed for a thinner-wall aftermarket stainless can (stock-class sheet 1.0-1.5 mm, thickness unpublished; research/e46m3_exhaust_aftermarket.md S7 gap 3)",
   "exhaust.muffler.stages": "assumed: one packed absorber path over the full 1200 mm can, loss_a 3.0 vs stock 4.8 (less packing); the chamber/absorber/chamber stages were dropped because chamber expansion stages create a 400 Hz transmission zero in the 1-D model (same reason as the stock rebuild, docs/recalibration.md)",
   "exhaust.tailpipe.d": "63.5 mm tube, 60.5 mm ID (same wall assumption as above)",
   "exhaust.tailpipe.tip_d": "83 mm tips [advertised: Eisenmann Sport 83 mm tips https://www.bimmerworld.com/Exhaust/BMW-Eisenmann-Exhaust/Eisenmann-Sport-Exhaust-83mm-Tips-E46-M3.html]; 100 mm tips were not found in the research notes, so the sourced 83 mm size is used",
-  "exhaust.tailpipe.layout": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md) (2 per side, stock y_tip/z_tip/y_pitch)"
+  "exhaust.tailpipe.layout": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md) (2 per side, stock y_tip/z_tip/y_pitch)",
+  "exhaust.header.primary_L": "[estimate] as-built tolerance, not measured: nominal 316 mm (research/e46m3_exhaust_stock.md) with +/-20 mm spread in bank_a cylinder order [cyl1, cyl2, cyl3]; real fabricated 3-into-1 primaries are never exactly equal length, and the inequality breaks the exact two-bank cancellation that nulls orders 3/9/12 in an ideal equal-length model (research/e46m3_exhaust_internals.md S8)",
+  "exhaust.resonator.topology": "perforated core 57 x 230 mm in a 98 mm shell, cavity 100 x 75 mm rect, porosity 0.22 / hole 3 mm / wall 1 mm [estimate] (hole data unpublished); packing loss_a 4.0 / loss_p 1.1 [fitted] from docs/recalibration.md. Body 1.8 dm3 and straight-through type: https://unofficialbmw.com/images/BMW_M3_Exhaust_System.pdf; no helmholtz branch per that document and the nam3forum 'no helmholtz resonator' thread (research/e46m3_exhaust_internals.md S3).",
+  "exhaust.muffler.topology": "see research/e46m3_exhaust_internals.md S2-S6; chambers from the EuroWise cut-open photo (http://i.imgur.com/1GP4tzq.jpg, linked from bimmerforums E46 M3 Definitive Exhaust Guide) as fractions 0.28/0.28/0.19 + 0.20 pocket of 1200 mm [estimate]; 40 dm3, 3 chambers, 'one chamber acts as a resonator', 4-tip split in that chamber: https://unofficialbmw.com/images/BMW_M3_Exhaust_System.pdf; flow-through aftermarket internals: https://www.supersprint.com/public/file/485-15395-155951.pdf and https://motoiq.com/project-e46-m3-part-7-magnaflow-vs-corsa-cat-back-exhausts/2/. Fitted: packing loss_a only (stock 4.8, sport 3.0, cat-back 3.2, race 4.0)."
  },
  "_delta_6000_wot": {
   "rpm": 6000,
   "load": 1.0,
-  "expected_spl_db": 111.6,
-  "expected_dba": 104.7,
-  "note": "rebuilt on the recalibrated conventions (stock sim block, 57 mm resonator bore, single packed absorber path instead of chamber/absorber/chamber stages); measured at the design mic, 6000 rpm WOT, --fmax 4000"
+  "expected_spl_db": 112.2,
+  "expected_dba": 105.1,
+  "note": "rebuilt on the recalibrated conventions (stock sim block, 57 mm resonator bore, Branch 5 muffler-graph topology in exhaust.resonator/muffler.topology); measured at the design mic, 6000 rpm WOT, --fmax 4000; see research/e46m3_exhaust_internals.md S7 for the model ladder and its caveats"
  }
 }

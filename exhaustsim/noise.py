@@ -17,33 +17,40 @@ CALIBRATION (BMW E46 M3 stock preset, data/e46m3_stock.json)
   (Tw = T_amb + T_wall_frac (T_port - T_amb), T_wall_frac = 0.85,
   L_cool = 4 m), rho = P_ATM/(R T_tip), U_mean = 2*mdot_bank/(rho*A_tot)
   (both banks, 4 tips of 60 mm), U_pk = 2.5 U_mean (148 m/s at 6000 rpm WOT,
-  161 m/s at 7000 rpm WOT), f_pk = 0.2 U_mean/D, half-space radiation at
-  r = sim["mic"]["dist"] = 1 m.
+  161 m/s at 7000 rpm WOT), f_pk = 0.2 U_mean/D.  Broadband radiation uses
+  the same free-field 4*pi monopole convention and the same per-tip observer
+  geometry as the tonal path (see "Radiation convention" below): each tip's
+  slant distance r, the ground-image / mouth-directivity factor
+  exterior.tail_factor power-averaged over the noise spectrum, and ambient
+  air (rho_amb, c_amb) in the far field.
 * Rendered levels, 1.2 s steady schedule, fs 48 kHz, f_max 7000 Hz
   (spl / dBA at 1 m; broadband is the noise-only signal, total = tonal+noise
   power sum):
 
       rpm/load    tonal SPL  broadband  total SPL | tonal dBA  bcast dBA  total dBA
-      870/0.00        78.1     -75.3       78.1  |      62.0     -99.5       62.0
-      3000/0.25       88.6      27.2       88.6  |      80.2       3.0       80.2
-      3000/1.00      102.1      64.8      102.1  |      91.1      45.6       91.1
-      6000/1.00      106.0      92.8      106.2  |      98.9      81.7       99.0
-      7000/1.00      106.1      96.1      106.5  |     100.3      85.8      100.5
-      8000/0.00       91.8      28.9       91.8  |      87.6       4.6       87.6
-      8000/1.00      103.3      97.1      104.2  |      98.8      86.9       99.0
+      870/0.00        78.1     -75.1       78.1  |      62.0     -99.3       62.0
+      3000/0.25       88.6      27.4       88.6  |      80.2       3.2       80.2
+      3000/1.00      102.1      64.9      102.1  |      91.1      45.7       91.1
+      6000/1.00      106.0      92.5      106.2  |      98.9      81.4       99.0
+      7000/1.00      106.1      95.7      106.5  |     100.3      85.4      100.5
+      8000/0.00       91.8      29.1       91.8  |      87.6       4.8       87.6
+      8000/1.00      103.3      96.7      104.2  |      98.8      86.5       99.0
 
   The broadband SPL column is unchanged by the spectrum fix below (the
   calibration matches p_rms, so only the spectral tilt and with it the
-  A-weighted column moved: the broadband's dBA fell 90.0 -> 81.7 at 6000 rpm
-  WOT, 93.7 -> 85.8 at 7000, 94.8 -> 86.9 at 8000, part load 57.4 -> 45.6).
+  A-weighted column moved: the broadband's dBA fell 90.0 -> 81.4 at 6000 rpm
+  WOT, 93.7 -> 85.4 at 7000, 94.8 -> 86.5 at 8000, part load 57.4 -> 45.7).
+  (The broadband column here also includes the finding-C radiation-convention
+  correction: -0.31 dB at 6000 rpm WOT, -0.41 at 7000, -0.43 at 8000,
+  +0.13 at 3000 part load, +0.22 at idle.)
 
-  So at WOT the broadband sits 13.3 dB below the tonal at 6000 rpm and
-  10.1 dB below at 7000 rpm, at idle it is inaudible (total dBA = 62.0,
+  So at WOT the broadband sits 13.5 dB below the tonal at 6000 rpm and
+  10.4 dB below at 7000 rpm, at idle it is inaudible (total dBA = 62.0,
   unchanged from tonal only), and on the 8000 rpm overrun it is 63 dB below
   the tonal.  The 8th-power velocity law makes the broadband rise 3.3 dB
   from 6000 to 7000 rpm while the tonal stays flat, so a single K cannot
   hold one constant gap across the rev range: at 8000 rpm WOT the broadband
-  is only ~6 dB below the tonal, and at part load (3000/0.25) it is 61 dB
+  is only ~6.6 dB below the tonal, and at part load (3000/0.25) it is 61 dB
   below.  The preset K is fitted to the 6000-7000 rpm WOT window.
 
 NOTES / CAVEATS
@@ -68,9 +75,35 @@ NOTES / CAVEATS
   firing-frequency sideband structure a real exhaust shows.  The modulation has
   unit mean square, so the calibrated broadband level is unchanged.
 * No duct attenuation is applied to the noise: it is assumed generated at the
-  tip and radiated as a monopole (W / (2*pi*r^2), ambient rho*c), so the
-  muffler/cat only shape the tonal orders.  Upstream turbulence noise that
-  the pack absorbs is not modelled.
+  tip and radiated as a monopole, so the muffler/cat only shape the tonal
+  orders.  Upstream turbulence noise that the pack absorbs is not modelled.
+* RADIATION CONVENTION (review finding C): both the tonal and broadband paths
+  use the free-field 4*pi monopole Green's function at the slant distance to
+  each tip, times the same exterior.tail_factor (coherent ground-image
+  reflection + mouth directivity when enabled).  This is the physically right
+  side of the convention pair: an unflanged tailpipe end radiates into full
+  space with low-ka radiation resistance R = (ka)^2/4 (physics.
+  radiation_impedance_norm), and the 4*pi far pressure follows from acoustic
+  power W as p_rms^2 = rho_amb c_amb W / (4 pi r^2).  The old 2*pi "half
+  space" form belongs to a flanged piston in an infinite baffle
+  (R = (ka)^2/2, power into a hemisphere) and was inconsistent with the
+  unflanged pipe and with the explicit ground-image term already applied to
+  the tones.  Broadband contributions from the 4 tips and their image paths
+  are incoherent (independent turbulence), so the model power-sums
+  |tail_factor|^2 / r^2 over the per-tip observer geometry,
+  frequency-weighted by the noise spectrum, instead of applying a constant
+  +3 dB offset.  That makes the level scale with mic position (distance and
+  offset), ground on/off, and directivity on/off exactly as the tonal path
+  does.  At the stock 6000 rpm WOT preset the ground/directivity power gain
+  (+4.8 dB) nearly cancels the 4*pi-vs-2*pi and per-tip distance changes
+  (-3.0 dB and -2.1 dB to the effective 1.272 m), so the calibrated broadband
+  level moves by only -0.31 dB there (94.97 -> 94.66 dB target) while the
+  scaling with geometry is now correct.
+* The 4*pi-to-pressure conversion does NOT use the pipe radiation reactance
+  as a narrowband mouth coupling: W is already the radiated acoustic power
+  of the turbulent jet, not an internal node pressure driving a mouth volume
+  velocity.  The low-ka unflanged resistance R=(ka)^2/4 is the convention
+  that links the tonal monopole factor to this free-space power relation.
 * At WOT the broadband is still only ~6 dB under the tonal at 8000 rpm (the
   calibrated gap is 14 dB at 6000): the noise reads as a low roar, not hiss.
 * Spectrum: Strouhal-shaped amplitude q/(1+q^2)^2 / (1+(f/8000)^4),
@@ -86,9 +119,9 @@ NOTES / CAVEATS
   6000 rpm WOT the octave bands are below the tonal orders throughout the mid
   and high range (noise 78.6 vs tonal 81.8 dB in 0.4-0.8 kHz; 64.7 vs 77.1 in
   0.8-1.6 kHz; 50.7 vs 58.0 in 1.6-3.2 kHz; 35.1 vs 36.9 in 3.2-6.4 kHz), the
-  broadband's A-weighted level drops from 90.0 to 81.7 dBA at 6000 rpm WOT
-  (85.8 dBA at 7000) with the overall SPL calibration unchanged (92.8 dB SPL
-  at 6000 rpm WOT), and the A-weighted energy of the mix above 1.5 kHz falls
+  broadband's A-weighted level drops from 90.0 to 81.4 dBA at 6000 rpm WOT
+  (85.4 dBA at 7000) with the overall SPL still calibrated to the measured
+  gap (92.5 dB SPL at 6000 rpm WOT), and the A-weighted energy of the mix above 1.5 kHz falls
   to -38.5 dB relative to the total (-19.7 dB before).  See
   tests/test_noise.py::test_broadband_high_frequency_roll_off and
   test_broadband_does_not_dominate_mid_high_bands.
@@ -124,12 +157,126 @@ def noise_shape_amplitude(f, f_pk):
     return np.where(f < 25.0, 0.0, a)
 
 
+# 1/3-octave band centres used both for the broadband A-weighting (audio.py)
+# and for power-averaging the radiation factor over the noise spectrum.
+NOISE_BANDS = (25.0, 31.5, 40.0, 50.0, 63.0, 80.0, 100.0, 125.0, 160.0, 200.0,
+               250.0, 315.0, 400.0, 500.0, 630.0, 800.0, 1000.0, 1250.0,
+               1600.0, 2000.0, 2500.0, 3150.0, 4000.0, 5000.0, 6300.0, 8000.0,
+               10000.0, 12500.0, 16000.0, 20000.0)
+
+
+def _shape_power(f, f_pk):
+    """Vectorised ``noise_shape_amplitude(f, f_pk)**2`` over an f_pk array."""
+    f = np.asarray(f, float)
+    fp = np.clip(np.asarray(f_pk, float), 40.0, 6000.0)
+    q = f / np.maximum(fp, 1.0)
+    a = q / (1.0 + q ** 2) ** SHAPE_POW / (1.0 + (f / F_HI_HZ) ** 4)
+    return np.where(f < 25.0, 0.0, a * a)
+
+
+def _band_power_weights(f_pk):
+    """Noise power per 1/3-octave band, shape (len(f_pk), len(NOISE_BANDS)).
+
+    Same 5-point integration across each band (k = 2^(1/6)) that
+    audio.noise_aweight_offset uses, so the spectral weighting is consistent
+    with the A-weighted level.  Overall normalisation cancels in the factor.
+    """
+    f_pk = np.atleast_1d(np.asarray(f_pk, float))
+    centers = np.asarray(NOISE_BANDS, float)
+    k = 2.0 ** (1.0 / 6.0)
+    wgt = np.zeros((f_pk.size, centers.size))
+    for bi, fc in enumerate(centers):
+        lo, hi = fc / k, fc * k
+        fpts = lo * (hi / lo) ** (np.arange(5) / 4.0)
+        acc = np.zeros(f_pk.size)
+        for ff in fpts:
+            acc += _shape_power(ff, f_pk)
+        wgt[:, bi] = acc / 5.0 * (hi - lo)
+    return wgt
+
+
+def _tail_observers(sim: dict, tp: dict):
+    """Per-tip observer geometry, identical to geometry.build_network's tail list.
+
+    geometry._tail_geom is nested inside build_network, so this repeats the
+    exact closed form (same defaults and same two entries per tip: the physical
+    bank at +y and the mirrored bank at -y).  tests/test_noise.py checks these
+    distances against geometry.build_network so the two cannot drift silently.
+    """
+    mic = sim.get("mic", {}) or {}
+    d_mic = float(mic.get("dist", 1.0))
+    y_mic = float(mic.get("offset", 0.0))
+    z_mic = float(mic.get("height", 0.35))
+    n_tips = int(tp.get("n_per_side", 1))
+    y_tips = float(tp.get("y_tip", 0.35))
+    z_tip = float(tp.get("z_tip", z_mic))
+    pitch = float(tp.get("y_pitch", 0.12))
+    diam = float(tp.get("tip_d", tp.get("d", 60.0))) * 1e-3
+
+    def geom(y_src):
+        dy = y_src - y_mic
+        dz = z_tip - z_mic
+        up = z_tip + z_mic
+        r1 = float(np.sqrt(d_mic ** 2 + dy ** 2 + dz ** 2))
+        r2 = float(np.sqrt(d_mic ** 2 + dy ** 2 + up ** 2))
+        return {"r": r1, "r2": r2, "cos_g": float(up / r2),
+                "cos_d1": float(d_mic / r1), "cos_d2": float(d_mic / r2)}
+
+    out = []
+    for i in range(n_tips):
+        y_i = y_tips + (i - (n_tips - 1) / 2.0) * pitch
+        out.append(dict(diam=diam, side=+1, rad=True, y=y_i, **geom(y_i)))
+        out.append(dict(diam=diam, side=-1, rad=False, y=y_i, **geom(-y_i)))
+    return out
+
+
+def broadband_radiation_factor(sim: dict, tp: dict, f_pk, c_amb: float | None = None):
+    """Spectral power-average of |tail_factor|^2 / r^2 over the broadband tips.
+
+    Returns F (one value per f_pk entry) such that
+
+        p_rms^2 = rho_amb c_amb W / (4 pi) * F
+
+    where F = mean_j( <|ext_j(f)|^2>_noise / r_j^2 ), j over the physical tips
+    (both banks), and the angle brackets are the noise-spectrum power average
+    over NOISE_BANDS.  Both the free-field 4*pi monopole and exterior.tail_factor
+    are the conventions of network.tail_far_field_factor, so the broadband
+    level inherits the tonal observer geometry, distance, ground image and
+    mouth directivity instead of a hard-coded 2*pi/r_mic.
+    """
+    from . import exterior as ext
+
+    obs = _tail_observers(sim, tp)
+    if not obs:
+        return np.zeros_like(np.atleast_1d(np.asarray(f_pk, float)))
+    if c_amb is None:
+        T_amb = float(sim.get("T_amb_K", ph.T_AMB))
+        c_amb = float(np.sqrt(ph.GAMMA * ph.R_AIR * T_amb))
+    centers = np.asarray(NOISE_BANDS, float)
+    ext2 = np.empty((len(obs), centers.size))
+    for j, t in enumerate(obs):
+        e = ext.tail_factor(centers, t, sim, c_amb)
+        ext2[j] = np.abs(e) ** 2
+    wgt = _band_power_weights(f_pk)
+    r2 = np.array([max(float(t["r"]), 1e-6) ** 2 for t in obs])
+    m = ext2 / r2[:, None]
+    f = (wgt @ m.T) / np.maximum(wgt.sum(axis=1), 1e-30)[:, None]
+    return f.mean(axis=1)
+
+
 def _exhaust_path_length(ex: dict) -> float:
     """Approximate gas path length [m] from the port to the tip."""
     MM = 1e-3
     L = 0.0
     hd = ex.get("header", {})
-    L += hd.get("primary_L", 0.0) * MM + hd.get("collector_L", 0.0) * MM
+    raw = hd.get("primary_L", 0.0)
+    if isinstance(raw, (list, tuple)):
+        # per-primary runner lengths (Branch 4 asymmetry): the downstream path
+        # starts at the longest runner, same as geometry.build_network.
+        L += (max(float(x) for x in raw) if len(raw) else 0.0) * MM
+    else:
+        L += float(raw) * MM
+    L += hd.get("collector_L", 0.0) * MM
     for k in ("cat", "section1", "mid_front", "resonator", "mid_rear"):
         c = ex.get(k, {})
         if c.get("L", 0.0) > 0 and not (k == "cat" and not c.get("enabled", True)
@@ -172,21 +319,22 @@ def flow_state(fd: FrameData, params: dict):
     U_pk = PULSE_FACTOR * U_mean
     K = float(sim.get("noise_k", 0.0075)) * 10 ** (float(sim.get("noise_gain_db", 0.0)) / 10.0)
     W = K * rho_tip * U_pk ** 8 * d_tip ** 2 / c_tip ** 5
-    r_mic = float(sim.get("mic", {}).get("dist", 1.0))
-    r_mic = max(r_mic, 0.3)
     T_amb = float(sim.get("T_amb_K", ph.T_AMB))
     rho_amb = ph.P_ATM / (ph.R_AIR * T_amb)
     c_amb = float(np.sqrt(ph.GAMMA * ph.R_AIR * T_amb))
-    # hemisphere-ish radiation: I = W / (2 pi r^2), p = sqrt(rho c I)
-    p_rms = np.sqrt(np.maximum(rho_amb * c_amb * W / (2 * np.pi * r_mic ** 2), 0.0))
     # Broadband mixing noise is emitted by the quasi-steady turbulent jet over
     # the whole cycle, so its Strouhal peak follows the cycle-mean exit velocity
     # (the pulsation factor is already carried by the U_pk^8 power law above);
     # scaling f_pk with U_pk instead put the peak at ~500 Hz at 6000 rpm WOT,
     # i.e. right in the 0.5-1.5 kHz hiss region (see the module docstring).
     f_pk = STROUHAL * U_mean / d_tip
+    # Free-field 4*pi monopole at each tip's observer distance, with the same
+    # exterior.tail_factor (ground image + directivity) power-averaged over the
+    # noise spectrum and incoherently summed over the tips (review finding C).
+    rad_f = broadband_radiation_factor(sim, tp, f_pk, c_amb=c_amb)
+    p_rms = np.sqrt(np.maximum(rho_amb * c_amb * W / (4 * np.pi) * rad_f, 0.0))
     return dict(U=U_mean, T_tip=T_tip, rho=rho_tip, c=c_tip, A=A_tot, D=d_tip,
-                p_rms=p_rms, f_pk=f_pk)
+                p_rms=p_rms, f_pk=f_pk, rad_factor=rad_f)
 
 
 def pulse_modulation(fd: FrameData, fs: int, n_samp: int, exponent: float = 1.0):

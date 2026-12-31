@@ -1,6 +1,6 @@
 {
  "name": "BMW E46 M3 (S54B32) - US-spec stock, research-backed",
- "provenance": "research/e46m3_exhaust_stock.md + research/s54b32_engine.md (values tagged [spec]/[measured]/[estimate])",
+ "provenance": "research/e46m3_exhaust_stock.md + research/s54b32_engine.md (values tagged [spec]/[measured]/[estimate]) + research/e46m3_exhaust_internals.md (Branch 5 resonator/muffler topologies; header primary_L = [316, 336, 296] mm = 316 +/-20 mm as-built spread [estimate], not measured)",
  "engine": {
   "cylinders": 6,
   "bore_mm": 87.0,
@@ -141,7 +141,11 @@
  },
  "exhaust": {
   "header": {
-   "primary_L": 316.0,
+   "primary_L": [
+    316.0,
+    336.0,
+    296.0
+   ],
    "primary_d": 37.0,
    "collector_L": 120.0,
    "collector_d": 56.0
@@ -178,7 +182,32 @@
    "body_d": 57.0,
    "loss_a": 4.0,
    "loss_p": 1.1,
-   "note": "recalibrated: shell is a 100 mm can around a 57 mm perforated straight-through core; bore set to pipe diameter so the 1-D expansion does not create a 300-450 Hz tilt (see docs/recalibration.md)"
+   "note": "Branch 5 topology: twin 57 mm perforated straight-through cores, one per bank, 230 mm long, in one shared 98 mm shell (1.8 dm3 intermediate silencer, BMW M exhaust-system document; the two Section-2 pipes run side by side through the single can). Per-bank cavity = (7500 - 2 x 2552)/2 = 1198 mm2, entered as a 3750 mm2 / 50 x 75 mm rectangle from which the builder subtracts one 57 mm core (-2552 mm2) -> 1198 mm2 (round 98 mm shell: 1220 mm2 per bank, -1.8%); this is the symmetric-mode share, both banks compressing the same volume. porosity 0.22 / hole_d 3 mm / wall 1 mm = [estimate] (perforation data unpublished). packing loss_a 4.0 / loss_p 1.1 = [fitted] (docs/recalibration.md) - the only fitted constants in this element. No helmholtz side branch: the stock intermediate silencer is a straight-through absorber with no discrete resonator chamber, and the 20.5 mm annular gap of the real can puts the cavity's radial quarter-wave above 4 kHz (c/4h = 4110 Hz at 293 K), so nothing in it is tuned into the 50-150 Hz band. Isolated TL probe at 690 K: 0.37 dB at 100 Hz, 0.74 dB at 150 Hz, 3.2 dB at 300 Hz, 10.1 dB at 600 Hz (a 230 mm plain pipe: 0.11 / 0.24 / 1.23 / 13.78 dB) - the element is essentially transparent below 200 Hz. In the stock network at 6000 rpm WOT, replacing it with a plain pipe (the resonator_delete preset) lowers order 3 by 2.3 dB, order 6 by 1.0 dB and total SPL 107.5 -> 105.6 (stock is 1.9 dB LOUDER without it); at 3000 rpm, where 150 Hz is the firing order, the resonator adds +0.6 dB SPL. The cause is the cavity compliance moving a system resonance, not absorption: the packing is entered as cavity propagation loss and buys at most 0.25 dB at 100-150 Hz (packing zeroed: 0.37 -> 0.22 dB at 100 Hz) - see research/e46m3_exhaust_internals.md S7.2. stages kept as the non-topology fallback.",
+   "topology": {
+    "in": "r_in",
+    "out": "r_out",
+    "elements": [
+     {
+      "type": "perforated",
+      "a": "r_in",
+      "b": "r_out",
+      "L": 230.0,
+      "d": 57.0,
+      "nseg": 3,
+      "porosity": 0.22,
+      "hole_d": 3.0,
+      "wall_mm": 1.0,
+      "cavity": {
+       "width": 50.0,
+       "height": 75.0
+      },
+      "packing": {
+       "loss_a": 4.0,
+       "loss_p": 1.1
+      }
+     }
+    ]
+   }
   },
   "mid_rear": {
    "L": 700.0,
@@ -206,7 +235,72 @@
      "loss_p": 1.2
     }
    ],
-   "note": "recalibrated on the passive network: the 40 L can is modelled as one packed absorbing path (chamber expansion stages created a 400 Hz transmission zero = -34 dB at 8000 rpm n6). loss_a=5.0 gives the broadband dissipation of the perforated-tube pack"
+   "note": "Branch 5 topology from the BMW M exhaust document (40 dm3, 3-chamber absorption/reflection can, 'one chamber acts as a resonator', four tips split in that chamber) and the EuroWise cut-open photo (chambers 0.28 / 0.28 / 0.19 plus a 0.20 end pocket of the 1200 mm can, [estimate]): inlet pipe run 336 mm (includes the U-bend), packed perforated core 336 mm (180 mm sleeve at 22% open area spread over the chamber -> effective porosity 0.12), outlet/crossover chamber 228 mm, 60 mm outlet stub, and the 240 mm end pocket as a helmholtz side branch at q3 (neck = the 57 mm outlet stub, 60 mm long; volume 3.59 L = this bank's half of the 7.19 L pocket, the builder scales the muffler topology by 0.5). Analytic f_H = (c/2pi)sqrt(S_n/(V L_eff)) = 137.3 Hz at 293 K (c = 337 m/s, gamma = 1.35) and 188.2 Hz at the 551 K gas temperature the solver puts on that node at 6000 rpm WOT (c = 462 m/s); neck 40-80 mm gives 126-152 Hz cold, the whole-can 7.19 L pocket 97 Hz cold (133 Hz hot). 137 Hz is the 6th-order tone (order = 6 x rpm/60) at 1370 rpm, inside the 100-150 Hz drone band. Model check on the isolated can (TL probe, 551 K): the branch adds a 21.7 dB transmission-loss peak at 166 Hz (the 60 mm outlet stub in series with the neck pulls the composed reflection peak below the bare 188 Hz) and raises TL at 150 Hz only 8.96 -> 9.67 dB, so at gas temperature the branch sits above the band. Fitted constants: packing loss_a 4.8 / loss_p 1.2 (docs/recalibration.md); duct loss_a 0.05 is bare-pipe/bend routing loss, chamber loss_a 0. stages kept as the non-topology fallback. header.primary_L [316, 336, 296] mm = nominal 316 +/-20 mm as-built tolerance [estimate], not measured: the +20/-20 mm spread breaks the exact two-bank cancellation that nulls orders 3/9/12 in an equal-length I6 manifold.",
+   "topology": {
+    "in": "m_in",
+    "out": "m_out",
+    "elements": [
+     {
+      "type": "duct",
+      "a": "m_in",
+      "b": "q1",
+      "L": 336.0,
+      "d": 57.0,
+      "nseg": 2,
+      "loss_a": 0.05,
+      "loss_p": 1.2
+     },
+     {
+      "type": "perforated",
+      "a": "q1",
+      "b": "q2",
+      "L": 336.0,
+      "d": 57.0,
+      "nseg": 3,
+      "porosity": 0.12,
+      "hole_d": 3.0,
+      "wall_mm": 1.0,
+      "cavity": {
+       "width": 200.0,
+       "height": 175.0
+      },
+      "packing": {
+       "loss_a": 4.8,
+       "loss_p": 1.2
+      }
+     },
+     {
+      "type": "chamber",
+      "a": "q2",
+      "b": "q3",
+      "L": 228.0,
+      "width": 200.0,
+      "height": 175.0,
+      "nseg": 2,
+      "loss_a": 0.0,
+      "loss_p": 1.2,
+      "baffle": "none"
+     },
+     {
+      "type": "duct",
+      "a": "q3",
+      "b": "m_out",
+      "L": 60.0,
+      "d": 60.0,
+      "nseg": 1,
+      "loss_a": 0.05,
+      "loss_p": 1.2
+     },
+     {
+      "type": "helmholtz",
+      "at": "q3",
+      "neck_L": 60.0,
+      "neck_d": 57.0,
+      "volume_L": 3.59,
+      "loss": 0.0
+     }
+    ]
+   }
   },
   "tailpipe": {
    "L": 160.0,

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import os
+import sys as _sys
+import time
 import numpy as np
 
 from . import physics as ph
@@ -134,6 +136,9 @@ class FrameData:
     flow_reps: float = 0.0   # firing intervals per 720 deg cycle (= n_cyl)
     # diagnostics of the time-domain solver path (solver="td"); None for linear
     td_info: dict = None
+    # per-frame direct-audio data (solver="td" and TDOptions.direct_audio):
+    # list of dicts with the far-field one-cycle waveform at fs and its band edge
+    td_direct: list = None
 
 
 def _flow_pulse_from_cycle(mdot_cycle, n_cyl):
@@ -196,22 +201,39 @@ def _frame_transfer_single(params, eng: EngineParams, rpm, load, n_max):
     if amp is not None:
         phasor = phasor * np.asarray(amp, float)[None, :]
     G = {}
+    per_primary = False
     for mode in ("sym", "anti"):
         net, src_nodes, tails, meta = build_network(params, op, mode=mode)
         H = compute_response(net, freqs, src_nodes, tails, grounded=meta["grounded"],
                              sim=sim)
-        Ht = H.mean(axis=1)                                      # unit single-source response
         if mode == "sym":
             signs = np.ones(len(tails))
         else:
             signs = np.array([t["side"] for t in tails], float)
-        G[mode] = (Ht * signs).sum(axis=1)                      # (nf,)
+        # Keep the per-primary transfer H (nf, nsrc, ntail): each primary runner
+        # carries its own source with its own firing phase, so the bank/modality
+        # weights must be applied AFTER summing the tails, per primary, not to
+        # the source-averaged response.  With symmetric primaries all columns of
+        # G are identical and this reduces to the old mean(axis=1) formula, which
+        # we keep bit-exact below (the legacy-only preset hash pins it).
+        Ht = H.mean(axis=1)
+        G_avg = (Ht * signs).sum(axis=1)
+        Gp = np.einsum("fit,t->fi", H, signs)                    # (nf, nsrc)
+        G[mode] = (G_avg, Gp)
+        hm = meta.get("header", {})
+        if hm.get("asym", False) or len(np.unique(hm.get("primary_L_mm", [1.0]))) > 1 \
+                or len(np.unique(hm.get("primary_d_mm", [1.0]))) > 1:
+            per_primary = True
+        if amp is not None and len(np.unique(np.asarray(amp, float))) > 1:
+            per_primary = True
 
-    # modal source weights from the two bank phasor sums.  Bank B is the same
+    # modal source weights from the two bank phasors.  Bank B is the same
     # construction at its own firing-order positions (source.bank_source returns
     # them as tdc_b_deg/cyl_amp_b); it is 120 deg crank from bank A only when
     # the banks are perfect mirror images.  Falls back to +120 deg when the
-    # caller did not supply bank B.
+    # caller did not supply bank B.  For asymmetric primaries the weights are
+    # applied per source node, matching network.field_at_cells(mode="both"):
+    # sym gets 0.5*(qa+qb), anti gets 0.5*(qa-qb), evaluated per source node.
     tdc_b = src.get("tdc_b_deg")
     if tdc_b is None:
         tdc_b = [float(t) + 720.0 / (2.0 * len(tdc)) for t in tdc]
@@ -219,13 +241,24 @@ def _frame_transfer_single(params, eng: EngineParams, rpm, load, n_max):
     phasor_b = np.exp(-1j * 2 * np.pi * np.outer(ns, tdc_b) / 720.0)
     if amp_b is not None:
         phasor_b = phasor_b * np.asarray(amp_b, float)[None, :]
-    SA = phasor.sum(axis=1)
-    SB = phasor_b.sum(axis=1)
-    w_sym = 0.5 * (SA + SB)
-    w_anti = 0.5 * (SA - SB)
 
     out = np.zeros(n_max + 1, complex)
-    out[1:] = U[1:n_max + 1] * (w_sym * G["sym"] + w_anti * G["anti"])
+    if not per_primary:
+        SA = phasor.sum(axis=1)
+        SB = phasor_b.sum(axis=1)
+        w_sym = 0.5 * (SA + SB)
+        w_anti = 0.5 * (SA - SB)
+        out[1:] = U[1:n_max + 1] * (w_sym * G["sym"][0] + w_anti * G["anti"][0])
+    else:
+        n_src = G["sym"][1].shape[1]
+        if phasor.shape[1] != n_src:
+            raise ValueError(f"network has {n_src} primary source nodes but source "
+                             f"model has {phasor.shape[1]} cylinder phasors")
+        q_sym = 0.5 * (phasor + phasor_b)
+        q_anti = 0.5 * (phasor - phasor_b)
+        G_both = ((G["sym"][1] * q_sym).sum(axis=1)
+                  + (G["anti"][1] * q_anti).sum(axis=1))            # (nf,)
+        out[1:] = U[1:n_max + 1] * G_both
     intk = _intake_frame(params, eng, rpm, load, n_max, src=src)
     if np.any(intk):
         out = out + intk
@@ -280,7 +313,7 @@ class TDOptions:
     dx: float = 0.06           # m target cell length
     dx_dia: float = 0.012      # m fictitious length of a 0-length R_ac element
     cfl: float = 0.45
-    n_per_cycle: int = 64      # samples recorded per 720 deg cycle
+    n_per_cycle: int = 256     # samples recorded per 720 deg cycle (Nyquist order 128)
     cycles: int = 8            # max 720 deg cycles harvested per operating point
     min_cycles: int = 3
     tol: float = 1e-3          # periodicity / harmonic-change tolerance
@@ -300,6 +333,21 @@ class TDOptions:
     # 6.0, null orders ~0.19 Pa); with the reference frozen it converges, but
     # the parity at n=3 is then worse (+38.9 deg vs +16.8 deg for the drag form).
     loss_split: bool = False
+    # direct-audio readout: store the full-band (TD Nyquist) last-cycle
+    # far-field waveform per operating point instead of only n_max harmonics
+    direct_audio: bool = False
+    # extra broadband gain on the TD path only [dB]; the linear path never
+    # uses this.  Fitted at 6000 rpm WOT (stock, default TD grid, 4 cycles):
+    # TD tonal 100.8 dB SPL / 91.2 dBA vs linear tonal 107.5 dB SPL / 97.2 dBA,
+    # while both add the same flow noise 94.7 dB SPL / 83.5 dBA.  The linear
+    # path has noise 13.0 dB below its note; the TD path only 6.1 dB below, so
+    # the TD jet hiss is 6.9 dB relatively too loud.  -6.9 dB matches the
+    # linear tonal-to-noise ratio (before: total 101.7 dB SPL / 91.9 dBA;
+    # after: noise 87.8 dB SPL / 76.6 dBA, total ~101.0 dB SPL / 91.0 dBA).
+    noise_gain_db: float = -6.9
+    # batch all unique operating points into one super-grid (multi-frame sweep);
+    # False forces the legacy sequential per-frame march (used for benchmarks)
+    batch: bool = True
 
 
 def _dA_low_orders(hinfo, n_lo=6):
@@ -393,8 +441,10 @@ def td_frame(params, eng: EngineParams, rpm, load, n_max, tdopts=None, state=Non
     if state is not None and opts.warm and state.get("key") == key:
         U0 = np.array(state["U"], float, copy=True)
         Tw0 = np.array(state["Tw"], float, copy=True)
+        S0 = state.get("S")
         warm_from = "state"
     else:
+        S0 = None
         src_s = dict(src)
         if amplitude_scale is not None:
             src_s["U_single"] = src["U_single"] * float(amplitude_scale)
@@ -424,8 +474,14 @@ def td_frame(params, eng: EngineParams, rpm, load, n_max, tdopts=None, state=Non
                                           n_max=int(n_max), cfg=cfg,
                                           min_cycles=int(opts.min_cycles),
                                           tol=float(opts.tol), stats=stats,
-                                          verbose=bool(verbose))
+                                          verbose=bool(verbose), S0=S0)
     A = td.tail_far_field_harmonics(g, hinfo["A_uvol"], f_cycle, int(n_max), sim=sim)
+    if getattr(opts, "direct_audio", False):
+        wave, band_hz = td.td_direct_cycle_waveform(
+            g, hinfo["uv_cycle"], f_cycle, fs=48000.0, sim=sim)
+        info["direct"] = {"wave": wave, "f_cycle": f_cycle,
+                          "band_hz": band_hz,
+                          "sample_rate": float(len(wave)) / (1.0 / f_cycle)}
     info.update({"warm_from": warm_from,
                  "n_cycles": int(hinfo["cycles_run"]),
                  "converged": bool(hinfo["converged"]),
@@ -439,7 +495,169 @@ def td_frame(params, eng: EngineParams, rpm, load, n_max, tdopts=None, state=Non
                  "floors": dict(hinfo["floors"]),
                  "mdot_scale": float(w["scale"])})
     state = {"U": U, "Tw": Tw, "key": key, "rpm": float(rpm), "load": float(load)}
+    if "S" in hinfo:
+        state["S"] = np.array(hinfo["S"], float, copy=True)
     return A, state, info
+
+
+
+
+def _td_prep_point(params, eng: EngineParams, rpm, load, n_max, opts):
+    """Build one frame's TD grid and linear-field warm start (no march).
+
+    Shared by the batched multi-frame path; mirrors the preparation steps of
+    :func:`td_frame`.
+    """
+    from . import td, network
+    src = bank_source(eng, rpm, load)
+    sim = params.get("sim", {})
+    T_amb = sim.get("T_amb_K", ph.T_AMB)
+    L_cool = cooling_length(sim, src["mdot_bank"])
+    op = OpPoint(rpm=float(rpm), load=float(load), mdot_bank=src["mdot_bank"],
+                 T_port=src["T_port"], T_amb=T_amb, L_cool=L_cool,
+                 wall_frac=float(sim.get("T_wall_frac", 0.0)))
+    f_cycle = float(rpm) / 120.0
+    f_ref = float(opts.f_ref) if opts.f_ref else 6.0 * f_cycle
+    cfg = td.TDConfig(dx=float(opts.dx), dx_dia=float(opts.dx_dia),
+                      cfl=float(opts.cfl), tol=float(opts.tol),
+                      cycles_min=int(opts.min_cycles), cycles_max=int(opts.cycles),
+                      f_ref=f_ref, loss_split=bool(opts.loss_split))
+    g = td.build_td_grid(params, op, cfg=cfg, full=True)
+    n_warm = int(min(max(int(n_max), 6), 24))
+    orders = list(range(0, n_warm + 1))
+
+    def _cells(idx):
+        return [{"edge": int(g.cell_edge[i]), "xi": float(g.cell_xi[i]),
+                 "A": float(g.A[i]), "T0": float(g.T0[i]),
+                 "mdot": float(g.mdot_mean[i])} for i in idx]
+
+    field = [network.field_at_cells(params, op, _cells(np.flatnonzero(g.cell_bank == 0)),
+                                    order_list=orders, mode="both", bank="A",
+                                    source=src, T_amb=T_amb),
+             network.field_at_cells(params, op, _cells(np.flatnonzero(g.cell_bank == 1)),
+                                    order_list=orders, mode="both", bank="B",
+                                    source=src, T_amb=T_amb)]
+    wstats = {}
+    U0 = td.init_from_field(g, field, op=op, stats=wstats)
+    Tw0 = np.array(g.Tw0, float, copy=True)
+    w = td.valve_mass_flow(g, src, f_cycle=f_cycle)
+    return {"g": g, "cfg": cfg, "op": op, "src": src, "f_cycle": f_cycle,
+            "U0": U0, "Tw0": Tw0, "S0": None, "w": w, "warm": wstats,
+            "n_max": int(n_max)}
+
+
+def _render_td_batch(params, eng: EngineParams, sched, f_max, tdopts, keys, pos,
+                     pts, verbose=True):
+    """Batched multi-frame TD render (scope addition A).
+
+    All unique operating points are stacked into one disjoint super-grid (see
+    :func:`td.batch_grid`) and marched together by
+    :func:`td.harvest_cycle_batch`: one vectorised rhs per substep for all
+    frames, each frame at its own CFL dt, frozen when it converges.  The
+    single-frame path in :func:`_render_td` is untouched.
+    """
+    from . import td, backend as bk
+    tf = sched["t"]
+    rpm_f = sched["rpm"].astype(float)
+    load_f = np.clip(sched["load"].astype(float), 0.0, 1.5)
+    f_cycle_f = np.maximum(rpm_f, 100.0) / 120.0
+    n_global = int(np.ceil(f_max / f_cycle_f.min())) + 1
+    n_fr = len(tf)
+    n_max_fr = np.minimum(n_global, np.floor(f_max / f_cycle_f).astype(int))
+    n_cyl = int(getattr(eng, "n_cyl", 6))
+    opts = tdopts if tdopts is not None else TDOptions()
+    preps = [_td_prep_point(params, eng, pts[k][0], pts[k][1], pts[k][2], opts)
+             for k in keys]
+    nmax_b = int(max(p["n_max"] for p in preps))
+    t0 = time.time()
+    hinfos = td.harvest_cycle_batch(
+        [p["g"] for p in preps], [p["U0"] for p in preps],
+        [p["Tw0"] for p in preps], [p["w"]["mdot_fn"] for p in preps],
+        [p["w"]["T_fn"] for p in preps],
+        [p["f_cycle"] for p in preps], int(opts.n_per_cycle), n_max=nmax_b,
+        cfg=preps[0]["cfg"], min_cycles=int(opts.min_cycles), tol=float(opts.tol),
+        S0s=[p["S0"] for p in preps], verbose=False)
+    wall_batch = time.time() - t0
+    sim = params.get("sim", {})
+    A_list = []
+    st_list = []
+    info_list = []
+    for p, hi in zip(preps, hinfos):
+        g = p["g"]
+        nm = p["n_max"]
+        A = td.tail_far_field_harmonics(g, hi["A_uvol"], p["f_cycle"], int(nm), sim=sim)
+        inf = {"grid_n": int(g.n), "n_tail": int(g.n_tail), "dx": float(opts.dx),
+               "dx_dia": float(opts.dx_dia), "f_cycle": p["f_cycle"],
+               "dt_cfl": float(td.dt_cfl(g, cfg=p["cfg"])),
+               "warm_from": "linear-field", "warm": p["warm"],
+               "n_cycles": int(hi["cycles_run"]), "converged": bool(hi["converged"]),
+               "steps": int(hi["steps"]), "wall_s": float(hi["wall_s"]),
+               "res": None if hi.get("res") is None else float(np.max(np.asarray(hi["res"], float))),
+               "res_valve": None if hi.get("res_valve") is None else float(np.max(np.asarray(hi["res_valve"], float))),
+               "dA_max": None if hi.get("dA_max") is None or not np.isfinite(hi["dA_max"]) else float(hi["dA_max"]),
+               "dA_lo": _dA_low_orders(hi, 6),
+               "dA_orders": _dA_per_order(hi, 12),
+               "floors": dict(hi.get("floors", {})), "mdot_scale": 1.0,
+               "batch": True}
+        if getattr(opts, "direct_audio", False):
+            wave, band_hz = td.td_direct_cycle_waveform(
+                g, hi["uv_cycle"], p["f_cycle"], fs=48000.0, sim=sim)
+            inf["direct"] = {"wave": wave, "f_cycle": p["f_cycle"],
+                             "band_hz": band_hz,
+                             "sample_rate": float(len(wave)) / (1.0 / p["f_cycle"])}
+        A_list.append(A)
+        st_list.append({"U": hi["U"], "Tw": hi["Tw"],
+                        "key": _td_grid_key(g), "rpm": float(p["op"].rpm),
+                        "load": float(p["op"].load),
+                        **({"S": hi["S"]} if hi.get("S") is not None else {})})
+        info_list.append(inf)
+    A = np.zeros((n_fr, n_global + 1), complex)
+    mdot_b = np.zeros(n_fr)
+    T_port_b = np.zeros(n_fr)
+    flow_rows = []
+    direct_rows = []
+    per_frame = []
+    # map frame -> point index using keys list order
+    kpos = {k: j for j, k in enumerate(keys)}
+    for i in range(n_fr):
+        k = (round(float(rpm_f[i]), 1), round(float(load_f[i]), 3))
+        j = kpos[k]
+        nm = int(n_max_fr[i])
+        A[i, :nm + 1] = A_list[j][:nm + 1]
+        src = preps[j]["src"]
+        mdot_b[i] = src["mdot_bank"]
+        T_port_b[i] = src["T_port"]
+        flow_rows.append(_flow_pulse_from_cycle(src["mdot_cycle"], n_cyl)[0])
+        if "direct" in info_list[j]:
+            direct_rows.append(info_list[j]["direct"])
+        inf = info_list[j]
+        if verbose:
+            import sys as _sys
+            res_txt = "None" if inf.get("res") is None else f"{inf['res']:.2e}"
+            print(f"[td frame {i + 1}/{n_fr}] rpm={rpm_f[i]:.0f} load={load_f[i]:.2f}"
+                  f" n={inf['grid_n']} cycles={inf['n_cycles']}"
+                  f" residual={res_txt} conv={inf['converged']}"
+                  f" elapsed={inf['wall_s']:.2f}s (batched)", file=_sys.stderr, flush=True)
+    for j, k in enumerate(keys):
+        inf = info_list[j]
+        per_frame.append({"frame": j, "rpm": float(preps[j]["op"].rpm),
+                          "load": float(preps[j]["op"].load),
+                          "grid_n": inf["grid_n"], "n_cycles": inf["n_cycles"],
+                          "steps": inf["steps"], "converged": inf["converged"],
+                          "res": inf["res"], "res_valve": inf["res_valve"],
+                          "dA_max": inf["dA_max"], "warm_from": inf["warm_from"],
+                          "floors": inf["floors"], "wall_s": inf["wall_s"]})
+    td_info = {"kernel": bk.td_backend_name(None), "batched": True,
+               "batch_frames": len(keys), "wall_batch_s": float(wall_batch),
+               "unique_points": len(keys), "wall_s": float(sum(i["wall_s"] for i in info_list)),
+               "frames": n_fr, "points": per_frame,
+               "cycles_max": int(opts.cycles), "tol": float(opts.tol)}
+    return FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
+                     n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
+                     mdot_bank=mdot_b, T_port=T_port_b,
+                     flow_pulse=np.array(flow_rows), flow_reps=float(n_cyl),
+                     td_info=td_info,
+                     td_direct=(direct_rows if direct_rows else None))
 
 
 def _render_td(params, eng: EngineParams, sched, f_max, verbose=True, tdopts=None):
@@ -464,6 +682,27 @@ def _render_td(params, eng: EngineParams, sched, f_max, verbose=True, tdopts=Non
     n_fr = len(tf)
     n_max_fr = np.minimum(n_global, np.floor(f_max / f_cycle_f).astype(int))
     n_cyl = int(getattr(eng, "n_cyl", 6))
+    opts_b = tdopts if tdopts is not None else TDOptions()
+    if (n_fr > 1 and getattr(opts_b, "batch", True)
+            and os.environ.get("EXHAUSTSIM_TD_BATCH", "1") != "0"):
+        pts = {}
+        for i in range(n_fr):
+            k = (round(float(rpm_f[i]), 1), round(float(load_f[i]), 3))
+            nm_i = int(n_max_fr[i])
+            if k in pts:
+                pts[k][2] = max(pts[k][2], nm_i)
+            else:
+                pts[k] = [float(rpm_f[i]), float(load_f[i]), nm_i]
+        if len(pts) > 1:
+            keys = list(pts)
+            try:
+                return _render_td_batch(params, eng, sched, f_max, tdopts,
+                                        keys, None, pts, verbose=verbose)
+            except ValueError as exc:
+                if "batch_grid" not in str(exc):
+                    raise
+                import sys as _sys
+                print(f"  td batch fallback to sequential: {exc}", file=_sys.stderr, flush=True)
 
     A = np.zeros((n_fr, n_global + 1), complex)
     mdot_b = np.zeros(n_fr)
@@ -473,6 +712,8 @@ def _render_td(params, eng: EngineParams, sched, f_max, verbose=True, tdopts=Non
     state = None
     t_all = 0.0
     per_frame = []
+    direct_by_key = {}
+    direct_rows = []
     for i in range(n_fr):
         nm = int(n_max_fr[i])
         k = (round(float(rpm_f[i]), 1), round(float(load_f[i]), 3))
@@ -488,6 +729,8 @@ def _render_td(params, eng: EngineParams, sched, f_max, verbose=True, tdopts=Non
             A_i, st, inf = td_frame(params, eng, rpm_f[i], load_f[i], nm, tdopts,
                                     state=st_use, verbose=False)
             cache[k] = (A_i, st, inf)
+            if "direct" in inf:
+                direct_by_key[k] = inf["direct"]
             state = st
             t_all += inf["wall_s"]
             per_frame.append({"frame": i, "rpm": float(rpm_f[i]),
@@ -498,10 +741,16 @@ def _render_td(params, eng: EngineParams, sched, f_max, verbose=True, tdopts=Non
                               "warm_from": inf["warm_from"],
                               "floors": inf["floors"], "wall_s": inf["wall_s"]})
             if verbose:
-                print(f"  td frame {i + 1}/{n_fr}: {rpm_f[i]:.0f} rpm, load {load_f[i]:.2f}"
-                      f"  n={inf['grid_n']} cycles={inf['n_cycles']}"
-                      f" conv={inf['converged']} {inf['wall_s']:.1f}s")
+                import sys as _sys
+                import time as _time
+                res_txt = "None" if inf.get("res") is None else f"{inf['res']:.2e}"
+                print(f"[td frame {i + 1}/{n_fr}] rpm={rpm_f[i]:.0f} load={load_f[i]:.2f}"
+                      f" n={inf['grid_n']} cycles={inf['n_cycles']}"
+                      f" residual={res_txt} conv={inf['converged']}"
+                      f" elapsed={inf['wall_s']:.2f}s", file=_sys.stderr, flush=True)
         A[i, :nm + 1] = A_i[:nm + 1]
+        if direct_by_key:
+            direct_rows.append(direct_by_key.get(k))
         src = bank_source(eng, rpm_f[i], load_f[i])
         mdot_b[i] = src["mdot_bank"]
         T_port_b[i] = src["T_port"]
@@ -518,7 +767,8 @@ def _render_td(params, eng: EngineParams, sched, f_max, verbose=True, tdopts=Non
                      n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
                      mdot_bank=mdot_b, T_port=T_port_b,
                      flow_pulse=np.array(flow_rows), flow_reps=float(n_cyl),
-                     td_info=td_info)
+                     td_info=td_info,
+                     td_direct=(direct_rows if direct_rows else None))
 
 
 def _render_batched(params, eng: EngineParams, sched, f_max, verbose=True):
@@ -702,4 +952,54 @@ def synthesize(fd: FrameData, fs=48000, f_max=7000.0, prune_db=-90.0, verbose=Tr
         if use_jit:
             env = env * amp_s * (z_k ** n)[cyc_idx]
         out += np.real(env * np.exp(1j * n * Phi))
+    return out
+
+
+def synthesize_direct(fd: FrameData, fs=48000, f_max=7000.0, verbose=False):
+    """Assemble audio directly from the TD last-cycle tail-pressure waveforms.
+
+    Each frame carries the far-field one-cycle waveform computed by
+    :func:`td.td_direct_cycle_waveform` from the full TD harmonic content up to
+    the simulation Nyquist (``n_per_cycle/2 * f_cycle``, e.g. 6.4 kHz at
+    6000 rpm with n_per_cycle=256), already including the ambient-air monopole
+    and exterior tail factors.  Frames are held as steady periodic waveforms
+    selected piecewise-constant on the schedule frames and sampled with a
+    continuous integrated cycle phase, so there is no harmonic-domain frame
+    interpolation, no dispersion average and no order truncation below the TD
+    Nyquist.  Above the TD Nyquist the waveform carries no energy; the output
+    is written at ``fs`` so it shares the harmonic path's WAV format.
+    """
+    if fd.td_direct is None:
+        raise ValueError("synthesize_direct: FrameData has no TD direct waveforms "
+                         "(render with solver='td' and TDOptions.direct_audio=True)")
+    duration = float(fd.t[-1])
+    n_samp = int(round(duration * fs)) + 1
+    ts = np.arange(n_samp) / fs
+    fcyc = np.interp(ts, fd.t, fd.f_cycle)
+    dt = 1.0 / fs
+    Phi = 2.0 * np.pi * np.cumsum(fcyc) * dt
+    Phi -= Phi[0]
+    n_fr = len(fd.t)
+    idx = np.clip(np.searchsorted(fd.t, ts, side="right") - 1, 0, n_fr - 1)
+    Phi_fr = np.interp(fd.t, ts, Phi)
+    out = np.zeros(n_samp)
+    for i in range(n_fr):
+        d = fd.td_direct[i] if i < len(fd.td_direct) else None
+        if not d:
+            continue
+        m = idx == i
+        if not np.any(m):
+            continue
+        wave = np.asarray(d["wave"], float)
+        M = wave.size
+        if M < 2:
+            continue
+        phase = (Phi[m] - Phi_fr[i]) / (2.0 * np.pi)
+        pos = np.mod(phase, 1.0) * M
+        j0 = np.floor(pos).astype(np.int64) % M
+        j1 = (j0 + 1) % M
+        w = pos - np.floor(pos)
+        out[m] = wave[j0] * (1.0 - w) + wave[j1] * w
+    if verbose:
+        print(f"  direct TD audio: {n_samp} samples from {n_fr} frame cycle waveform(s)")
     return out

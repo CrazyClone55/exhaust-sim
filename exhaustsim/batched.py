@@ -75,6 +75,10 @@ class _NumpyOps:
     def solve(self, Y, b):
         return np.linalg.solve(Y, b[..., None])[..., 0]
 
+    def solve_many(self, Y, B4):
+        """Solve Y (..., n, n) against several RHS columns B4 (..., n, k)."""
+        return np.linalg.solve(Y, B4)
+
     def to_numpy(self, x):
         return np.asarray(x)
 
@@ -176,6 +180,9 @@ class _TorchOps(_NumpyOps):
 
     def solve(self, Y, b):
         return self.torch.linalg.solve(Y, b.unsqueeze(-1)).squeeze(-1)
+
+    def solve_many(self, Y, B4):
+        return self.torch.linalg.solve(Y, B4)
 
     def to_numpy(self, x):
         return x.detach().cpu().numpy()
@@ -305,7 +312,9 @@ def _signature(net, src_nodes, tails, grounded, sim=None):
     return (
         net.n_nodes,
         tuple(int(s) for s in src_nodes),
-        tuple((e.a, e.b, int(max(1, e.nseg)),
+        tuple((e.a, e.b, str(e.kind), str(e.Z_model),
+               tuple(sorted((str(k), float(v)) for k, v in (e.Z_params or {}).items())),
+               int(max(1, e.nseg)),
                bool(e.R_ac > 0 and e.length <= 1e-6)) for e in net.edges),
         tuple(str(g) for g in (grounded or ())),
         tuple((int(t["node"]), float(t["diam"]), float(t["r"]),
@@ -324,8 +333,65 @@ def _nf_bucket(nf: int, ladder: float = 1.6) -> int:
 # ---------------------------------------------------------------------------
 # One topology-consistent batch of frames in one mode
 # ---------------------------------------------------------------------------
+def _lumped_z_batched(X, edges, js, T_all, fB, p=ph.P_ATM, gamma=ph.GAMMA):
+    """Complex series impedance Z(f) of Branch 5 lumped edges, batched.
+
+    ``js``     : indices into ``edges`` (all with kind lumped_shunt/series)
+    ``T_all``  : (B, n_edges) local gas temperature (``Edge.T_in``)
+    ``fB``     : (B, 1, nf) harmonic frequencies
+    returns Z  : (B, len(js), nf) complex, same closed forms as
+                 :func:`network.lumped_impedance` / physics helpers.
+    """
+    B = int(T_all.shape[0])
+    nf = int(fB.shape[2])
+    Z = X.zeros_c((B, len(js), nf))
+    groups = {}
+    for q, j in enumerate(js):
+        e = edges[j]
+        key = (str(e.Z_model),
+               tuple(sorted((str(k), float(v))
+                            for k, v in (e.Z_params or {}).items())))
+        groups.setdefault(key, []).append(q)
+    w = 2.0 * X.pi * fB                                   # (B, 1, nf)
+    w_safe = X.where(w > 0.0, w, 1.0)
+    for (model, pkey), qs in groups.items():
+        pr = dict(pkey)
+        # per-frame temperature of the edges in this parameter group: (B,G,1)
+        Tq = X.reshape(T_all[:, [int(js[q]) for q in qs]], (B, len(qs), 1))
+        if model == "resistance":
+            Zg = X.zeros_c((B, len(qs), nf)) + float(pr["R"])
+        else:
+            rho = X.density(p, Tq)
+            c = X.c_sound(Tq, gamma)
+            mu = X.viscous(Tq)
+            if model == "helmholtz":
+                a_n = 0.5 * float(pr["neck_d"])
+                S_n = X.pi * a_n * a_n
+                L_eff = float(pr["neck_L"]) + ph.HELMHOLTZ_END_CORR * a_n
+                M = rho * L_eff / S_n
+                C = float(pr["volume_L"]) / (rho * c * c)
+                R = (X.sqrt(2.0 * rho * mu * w) * L_eff / (S_n * a_n)
+                     + float(pr.get("loss", 0.0)) * rho * c / S_n)
+                Zg = R + X.I * w * M + 1.0 / (X.I * w_safe * C)
+            elif model == "perforate_seg":
+                a_h = 0.5 * float(pr["hole_d"])
+                L_eff = (float(pr["wall_m"])
+                         + ph.PERFORATE_END_CORR * float(pr["hole_d"]))
+                R = (X.sqrt(2.0 * rho * mu * w) * L_eff / a_h
+                     + float(pr.get("loss", 0.0)) * rho * c)
+                z_p = (R + X.I * w * rho * L_eff) / float(pr["porosity"])
+                Zg = z_p / (X.pi * float(pr["d_core"]) * float(pr["seg_len"]))
+            else:
+                raise ValueError(f"unknown lumped Z_model {model!r}")
+            # f = 0 is not solved; mirror lumped_impedance's open limit
+            Zg = X.where(w > 0.0, Zg, X.zeros_c((B, len(qs), nf)) + 1e30)
+        for q in qs:
+            Z[:, q, :] = Zg[:, qs.index(q), :]
+    return Z
+
+
 def _eval_group(nets, src_nodes, tails, grounded, freqs, backend=None, mode="sym",
-                sim=None):
+                sim=None, per_source=False):
     """Radiated transfer G (B, nf) for a group of frames sharing a topology.
 
     ``freqs`` : (B, nf) -- each frame carries its own harmonic frequencies.
@@ -339,9 +405,18 @@ def _eval_group(nets, src_nodes, tails, grounded, freqs, backend=None, mode="sym
     nn = net0.n_nodes
     ne = len(net0.edges)
     ia = np.array([net0.node_index[e.a] for e in net0.edges], int)
-    ib = np.array([net0.node_index[e.b] for e in net0.edges], int)
+    # Branch 5: a one-port lumped shunt (e.b == "") has no second node; its
+    # far end is the pressure reference (ground), so the b index is the node
+    # itself and only the (a, a) diagonal stamp is applied below.
+    ib = np.array([net0.node_index[e.b] if e.b else net0.node_index[e.a]
+                   for e in net0.edges], int)
+    kind = [str(e.kind) for e in net0.edges]
+    is_lump_shunt = np.array([k == "lumped_shunt" for k in kind])
+    is_lump_series = np.array([k == "lumped_series" for k in kind])
+    is_lump = is_lump_shunt | is_lump_series
     nseg = np.array([int(max(1, e.nseg)) for e in net0.edges], int)
-    is_res = np.array([bool(e.R_ac > 0 and e.length <= 1e-6) for e in net0.edges])
+    is_res = np.array([bool((not is_lump[j]) and e.R_ac > 0 and e.length <= 1e-6)
+                       for j, e in enumerate(net0.edges)])
 
     # one host->device block for all per-edge attributes: (B, E, 8)
     attr = np.empty((B, ne, 8), float)
@@ -372,7 +447,28 @@ def _eval_group(nets, src_nodes, tails, grounded, freqs, backend=None, mode="sym
         Y[:, :, b, b] += g
 
     fB = X.asarray(freqs)[:, None, :]                    # (B, 1, nf)
-    duct = np.where(~is_res)[0]
+
+    # Branch 5 lumped one-port shunts (Helmholtz side branches) and two-port
+    # series impedances (perforate wall coupling, baffle/bend resistance).
+    # Z(f) is evaluated for every frame of the batch (per-frame local gas
+    # temperature) and every harmonic at once, then stamped:
+    #   series: [[g, -g], [-g, g]] on nodes (a, b)
+    #   shunt : g on (a, a) only (far end closed / p = 0 reference)
+    lump_js = list(np.where(is_lump)[0])
+    if lump_js:
+        T_all = X.reshape(A[:, :, 2], (B, ne))
+        Zl = _lumped_z_batched(X, net0.edges, lump_js, T_all, fB)
+        for q, j in enumerate(lump_js):
+            g = 1.0 / Zl[:, q, :]                        # (B, nf)
+            a = int(ia[j])
+            Y[:, :, a, a] += g
+            if is_lump_series[j]:
+                b = int(ib[j])
+                Y[:, :, a, b] -= g
+                Y[:, :, b, a] -= g
+                Y[:, :, b, b] += g
+
+    duct = np.where((~is_res) & (~is_lump))[0]
     for mseg in np.unique(nseg[duct]):
         idxs = duct[nseg[duct] == mseg]
         Eg = len(idxs)
@@ -468,17 +564,29 @@ def _eval_group(nets, src_nodes, tails, grounded, freqs, backend=None, mode="sym
         tail_fac.append(fac)
 
     ns = len(src_nodes)
-    rhs = X.zeros_c((B, nf, nn))
-    rhs[:, :, list(src_nodes)] = 1.0 / ns
-    P = X.solve(Y, rhs)                                   # (B, nf, nn)
+    if per_source:
+        # One RHS column per primary source: asymmetric headers make the
+        # per-primary transfer differ, so the bank/modal weights must be
+        # applied AFTER the tail sum per primary (same as sweep._frame_transfer).
+        rhs = X.zeros_c((B, nf, nn, ns))
+        for s, sn in enumerate(src_nodes):
+            rhs[:, :, int(sn), s] = 1.0
+        P = X.solve_many(Y, rhs)                          # (B, nf, nn, ns)
+    else:
+        rhs = X.zeros_c((B, nf, nn))
+        rhs[:, :, list(src_nodes)] = 1.0 / ns
+        P = X.solve(Y, rhs)                               # (B, nf, nn)
 
-    G = X.zeros_c((B, nf))
+    G = X.zeros_c((B, nf, ns)) if per_source else X.zeros_c((B, nf))
     for j, t in enumerate(tails):
         # sym mode: both banks radiate in phase, every tail counts +1.
         # anti mode: bank B radiates in antiphase, so each tail is weighted by
         # its bank side (identical to _frame_transfer_single).
         sign = 1.0 if mode == "sym" else float(t.get("side", 1.0))
-        G = G + sign * tail_fac[j] * P[:, :, t["node"]]
+        if per_source:
+            G = G + sign * tail_fac[j][:, :, None] * P[:, :, t["node"], :]
+        else:
+            G = G + sign * tail_fac[j] * P[:, :, t["node"]]
     return X.to_numpy(G)
 
 
@@ -529,9 +637,10 @@ def transfer_batch(params, eng, rpms, loads, n_maxs, src, backend=None, verbose=
         ph_b = np.exp(-1j * 2 * np.pi * np.outer(ns, np.asarray(tdc_b_, float)) / 720.0)
         if amp_b_ is not None:
             ph_b = ph_b * np.asarray(amp_b_, float)[None, :]
-        SA = ph_a.sum(axis=1)
-        SB = ph_b.sum(axis=1)
-        out = (0.5 * (SA + SB), 0.5 * (SA - SB))
+        # Per-primary modal weights (nf, ns): symmetric primaries give the
+        # same column everywhere, which reduces to the old sum-over-sources
+        # formula; asymmetric headers need the per-primary columns separately.
+        out = (0.5 * (ph_a + ph_b), 0.5 * (ph_a - ph_b))
         w_cache[nf] = out
         return out
 
@@ -562,11 +671,11 @@ def transfer_batch(params, eng, rpms, loads, n_maxs, src, backend=None, verbose=
             Gs = _eval_group([specs[i]["sym"][0] for i in chunk],
                              specs[chunk[0]]["sym"][1], specs[chunk[0]]["sym"][2],
                              specs[chunk[0]]["sym"][3], freqs, backend=backend, mode="sym",
-                             sim=sim)
+                             sim=sim, per_source=True)
             Ga = _eval_group([specs[i]["anti"][0] for i in chunk],
                              specs[chunk[0]]["anti"][1], specs[chunk[0]]["anti"][2],
                              specs[chunk[0]]["anti"][3], freqs, backend=backend, mode="anti",
-                             sim=sim)
+                             sim=sim, per_source=True)
             w_sym, w_anti = weights(nf_g)
             if verbose and c0 == 0:
                 print(f"  batch: {len(idxs)} frames, {nf_g} harmonics, {nn} nodes "
@@ -575,8 +684,9 @@ def transfer_batch(params, eng, rpms, loads, n_maxs, src, backend=None, verbose=
                 avail = min(int(n_maxs[i]), max_coef)
                 A = np.zeros(int(n_maxs[i]) + 1, complex)
                 if avail > 0:
-                    A[1:avail + 1] = U[i, 1:avail + 1] * (w_sym[:avail] * Gs[q, :avail]
-                                                          + w_anti[:avail] * Ga[q, :avail])
+                    g_sym = (w_sym[:avail] * Gs[q, :avail, :]).sum(axis=1)
+                    g_anti = (w_anti[:avail] * Ga[q, :avail, :]).sum(axis=1)
+                    A[1:avail + 1] = U[i, 1:avail + 1] * (g_sym + g_anti)
                 out[i] = A
     # intake tract: coherent sum at the mic (zeros when ``sim.intake.on`` is off)
     if ((sim.get("intake") or {}).get("on", False)):

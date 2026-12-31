@@ -75,7 +75,7 @@ H junction → mid_front → resonator → mid_rear → muffler stages → 2 tai
 | Component | Key | Value | Unit | Source | Tag |
 |---|---|---|---|---|---|
 | Primaries per bank | (count) | 3 | – | "six individual primary pipes of identical length"; 3-into-1 per bank [stk 1] | spec |
-| Primary length | `header.primary_L` | 316 | mm | ~246 mm runner + ~70 mm exhaust port, owner scan of US headers [stk 10] | measured |
+| Primary length | `header.primary_L` | [316, 336, 296] mm (bank_a order; 316 nominal ±20) | mm | ~246 mm runner + ~70 mm exhaust port, owner scan of US headers [stk 10] → 316 mm nominal. **Branch 5:** the 3-element list is the as-built unequal-length spread (±20 mm in this preset), tagged **estimate**, not measured — real 3-into-1 headers are never perfectly equal, and the spread breaks the exact two-bank cancellation that nulls orders 3/9/12. Scalar 316 is identical to `[316, 316, 316]`; see §10 | measured (nominal) / estimate (spread) |
 | Primary ID | `header.primary_d` | 37 | mm | 40 mm OD, 1.5 mm wall → 37 mm ID [stk 10]. BMW gives "A wall thickness of only 1 mm" for the hydro-formed stainless manifold [stk 1][stk 29] — that is the ECE header; the US cat-in-header part measured 1.5 mm, and the preset keeps the US measurement | measured (1.5 mm) / conflict with the 1 mm OEM figure |
 | Collector length | `header.collector_L` | 120 | mm | **assumed**. No stock collector length published; research only notes the US cat is bonded ~30-60 mm behind the collector [stk 12] | assumed |
 | Collector ID | `header.collector_d` | 56 | mm | **assumed**. Collector outlet Ø is an explicit gap [stk §12 item 1]; aftermarket 59-63.5 mm and a PipeMax design target of 64-70 mm bracket this number [stk 10][eng 15]. Still no source after the 2026-12-30 pass | assumed |
@@ -215,6 +215,16 @@ Exhaust system (`research/e46m3_exhaust_stock.md`):
 31. NA M3 Forums, "M3 Weight Data Thread" (owner weighings, 2020-11-16: headers 18.5 lb, section 1 14 lb, section 2 20.5 lb, muffler 53.15 lb, Dinan muffler 44.05 lb) — https://nam3forum.com/forums/forum/main-forum/e46-2001-2006/67786-m3-weight-data-thread
 32. Supersprint, "Exhaust Anatomy — step on the gas" (0.3-0.4 bar measured upstream of the primary cats, E92 M3 S65, 6000 rpm — different engine, magnitude cross-check only) — https://www.supersprint.com/public/file/485-15395-155951.pdf
 
+Branch 5 additions (muffler internals; full table with per-number tags in
+`research/e46m3_exhaust_internals.md` §1):
+
+33. e90post, "DIY: OEM exhaust mod" (E46 M3 muffler cut open: fibre glass packing, short perforated stubs wrapped in steel wool, long perforated pipes) — https://www.e90post.com/forums/showthread.php?t=982010
+34. ZPost, "OEM ///M mufflers gutted" (S54 twin can: long-strand fibre glass, spot-welded baffles, long perforated pipe, Y-split) — https://www.zpost.com/forums/showthread.php?t=755714
+35. PistonHeads, "E46 M3 Exhaust" (stock perforated pipes with lagging behind the perforations) — https://www.pistonheads.com/gassing/topic.asp?t=1511082
+36. MotoIQ, "Project E46 M3 Part 7 — Magnaflow vs Corsa cat-backs" (Magnaflow straight perforated flow-through with gradual bends, mesh + acoustic mat; Corsa RSC tuned reflective side chambers) — https://motoiq.com/project-e46-m3-part-7-magnaflow-vs-corsa-cat-back-exhausts/2/
+37. LSX Magazine, "A Look Inside Corsa's Patented RSC Exhaust Technology" (tuned closed side chamber reflecting the drone frequency 180° out of phase) — https://www.lsxmag.com/tech-stories/exhaust/a-look-inside-corsas-patented-rsc-exhaust-technology/
+38. Nam3forum, "Exhaust realization" (no Helmholtz resonator in the stock E46 system per teardowns) — https://nam3forum.com/forums/forum/main-forum/e46-2001-2006/364588-exhaust-realization/page3
+
 Engine (`research/s54b32_engine.md`):
 
 1. BMW S54B32 training module — https://bmwtuning.co/wp-content/uploads/2023/09/S54B32TrainingModule.pdf (mirror read 2026-12-28: https://www.billswebspace.com/MS54B32TrainingModule.pdf — valve 35/30.5 mm, lift 12/12 mm, spread 70-130° / 83-128°, exhaust clearance 0.28-0.33 mm, default stop = exhaust advanced 83°)
@@ -253,7 +263,11 @@ arrive.
    partitions at all: `muffler.stages` is two absorber halves (0.5 / 0.5) on a 57 mm bore
    with `loss_a` 4.8 Np/m, so **the 40 L volume's area expansion is not represented** — only
    its dissipation is. A measured insertion-loss curve for the stock can would be the datum
-   needed to separate absorption from expansion.
+   needed to separate absorption from expansion. **Branch 5 update:** the E46 presets now carry
+   the internal partitions as `muffler.topology` (chambers 336 / 336 / 228 mm + 240 mm end
+   pocket, perforated core 336 mm, Helmholtz pocket 3.59 L per bank — photo-derived
+   `[estimate]`), so the 40 L expansion is represented; the partition positions remain
+   unresolved estimates, see §10 and `research/e46m3_exhaust_internals.md` §2.
 4. Tailpipe pair centre-to-centre spacing and protrusion (gap 7 in [stk §12]); preset uses
    pitch 0.14 m, y_tip 0.68 m, length 160 mm. Still unsourced after the 2026-12-30 pass; the tip OD is bracketed at 63-70 mm only (E36 63 mm [stk 19], CSL 65 mm [stk 18], 70 mm direct-replacement tip [stk 30]).
 5. Section 1 length: research says ~800-1100 mm for the assembly, including a resonator on
@@ -265,7 +279,11 @@ arrive.
    `idle_load_floor` and `fuel_ratio` are assumptions.
 8. Low-frequency behaviour of the rear silencer (Helmholtz action of the "crossover
    chamber" and the "effective tailpipe length ... matched to the silencer volume"
-   [stk 1]) is not representable in the current uniform-duct stage chain. No source shows the two flows *mixing* inside the can: the "crossover chamber" of [stk 7] is, per BMW, a resonator/divider chamber with 180°/360° turns [stk 15].
+   [stk 1]) is not representable in the current uniform-duct stage chain. **Branch 5 update:**
+   it is now modelled — the pocket behind the outlet chamber is a `helmholtz` side branch on the
+   outlet node (analytic f_H 137.3 Hz at 293 K, 188.2 Hz at the 551 K gas temperature at
+   6000 rpm WOT), see §10 and internals.md §7.1–§7.2. Measured notch data for the stock can is
+   still the gap. No source shows the two flows *mixing* inside the can: the "crossover chamber" of [stk 7] is, per BMW, a resonator/divider chamber with 180°/360° turns [stk 15].
 9. Back-pressure vs rpm. BMW publishes one system figure (300 mbar at 8000 rpm [stk 1]) and
    Dinan one (1.1 psi at 7900 rpm [stk 15]); they differ 4×, the tap point is unpublished in
    both, and no curve exists. The preset uses the Dinan value scaled by load; switching to
@@ -299,3 +317,53 @@ silently dropped: the S4 has no compressor/intercooler model and a constant `T_i
 the 350Z has no measured muffler internals (absorptive `loss_a` follows the E46 convention),
 and both use the E46-fitted `sim.noise_k` and the inline-six source model with a two-bank
 split.
+
+---
+
+## 10. Branch 5 muffler-graph topology (E46 presets only)
+
+The six E46 presets carry an optional `topology` block under `exhaust.resonator` and
+`exhaust.muffler` (schema in `docs/research/branch5_muffler_networks.md` §1:
+`{in, out, elements[]}`, elements `duct` / `perforated` / `chamber` / `helmholtz`, lengths mm,
+volumes L, diameters **inner**). When present, the builder uses the graph instead of the
+`stages` / `body_d` bore chain, so those keys are now the non-topology fallback only. The
+graphs are one bank of the symmetric system: `area_scale` = 1.0 for the resonator (the
+preset value is already the per-bank share) and 0.5 for the rear can (the preset volume is
+half of the shared 40 dm³ can).
+
+Geometry, tags and the per-number sources are in `research/e46m3_exhaust_internals.md` §2–§5;
+the measured model response (6000 rpm WOT ladder, TL probes, analytic side-branch
+frequencies) is in its §7. Summary:
+
+| Preset | `exhaust.resonator.topology` | `exhaust.muffler.topology` |
+|---|---|---|
+| `e46m3_stock` | perforated core 57 × 230 mm, φ 0.22, hole 3 / wall 1, cavity 50 × 75 mm (per-bank share of the 98 mm shell), packing 4.0 / 1.1 | duct 336 / 57 → perforated 336 / 57 (φ 0.12, packing 4.8 / 1.2, cavity 200 × 175) → chamber 228 (baffle none, loss 0) → duct 60 / 60; `helmholtz` at q3, neck 57 × 60 mm, V 3.59 L |
+| `e46m3_resonator_delete` | `enabled` false, no topology | same as stock |
+| `e46m3_muffler_delete` | same as stock | `enabled` false, no topology |
+| `e46m3_sport` | same as stock | duct 120 / 60.5 → perforated 960 / 60.5 (φ 0.22, packing 3.0 / 1.2, cavity 210 × 180) → duct 120 / 60.5 |
+| `e46m3_cat_back` | `enabled` false | duct 120 / 57 → perforated 960 / 57 (φ 0.22, packing 3.2 / 1.2, cavity 200 × 175) → duct 120 / 60 |
+| `e46m3_straight_through_race` | `enabled` false | duct 80 / 60.5 → perforated 440 / 60.5 (φ 0.25, packing 4.0 / 1.2, cavity 180 × 130) → duct 80 / 60.5 |
+
+Tags for these graphs:
+
+| Item | Value | Tag | Source |
+|---|---|---|---|
+| Rear can 40 dm³, 3 chambers, one chamber acting as resonator, 4 tips split there | qualitative layout | spec | BMW M document [stk 1] |
+| Chamber lengths 336 / 336 / 228 mm + 240 mm end pocket, 180 mm perforated sleeve, pipe runs | fractions of the 1200 mm can | estimate | EuroWise cut-open photo [stk 26] |
+| Perforation 3 mm holes, 22 % open area, 1 mm wall (→ 0.12 effective porosity over the 336 mm chamber) | estimate | typical practice + the sleeve appearance in [stk 26], "small holes" [stk 33] |
+| Packing present in the stock can (Advantex glass) | spec | [stk 1]; teardown reports [stk 33][stk 34][stk 35] |
+| Intermediate silencer 1.8 dm³, straight-through, no discrete side branch | spec | [stk 1]; no-Helmholtz teardown statement [stk 38] |
+| Resonator core 57 mm bore × 230 mm, cavity 0.276 L per bank (symmetric-mode share) | spec (volume) / estimate (split) | [stk 1][stk 27], arithmetic in internals.md §3 |
+| Sport / cat-back / race cans: straight-through perforated core + packing, no chambers, no baffles | vendor | Supersprint [stk 32], Bimmerforums guide [stk 7], MotoIQ [stk 36] |
+| Corsa RSC tuned side chamber | vendor, dimensions unpublished → not modelled | [stk 36][stk 37] |
+| Aftermarket can envelopes 210 × 180, 200 × 175, 180 × 130 mm | assumed | `research/e46m3_exhaust_aftermarket.md` |
+| Helmholtz side branch (stock can): neck 57 × 60 mm, V 3.59 L → analytic f_H 137.3 Hz at 293 K, 188.2 Hz at 551 K | estimate (photo geometry), analytic (frequency) | internals.md §2.3, §7.1 |
+| Packing `loss_a` 4.0 / 4.8 / 3.0 / 3.2 / 4.0 Np/m, `loss_p` 1.1 / 1.2 | **fitted**, high-frequency (≥ 400 Hz) term only | `docs/recalibration.md` |
+| Duct `loss_a` 0.05 Np/m, chamber `loss_a` 0 | assumed routing loss, not fitted | this branch (§6 of internals.md) |
+| Header `primary_L` [316, 336, 296] mm, ±20 mm spread | estimate (as-built tolerance), not measured | §2 table above, internals.md §8 |
+
+No constant was tuned to a target spectrum: low-frequency (50–150 Hz) behaviour is set by the
+chamber volumes, the perforated-core cavity areas and the Helmholtz branch; the fitted packing
+`loss_a` only acts above the 400 Hz knee. Model results with these graphs (6000 rpm WOT: stock
+107.5 dB SPL / 97.2 dBA; the full ladder, the rpm dependence and the three order inversions
+against the required ladder) are recorded in `research/e46m3_exhaust_internals.md` §7.3.

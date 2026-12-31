@@ -1,4 +1,89 @@
-> **Status note (2026-12-28, merged state).** Two revisions landed the same day and
+> **Status note (2026-12-31, Branch 5 topology current state).** Everything below
+> the next note was written for the legacy `stages` chain and is retained for
+> history.  The six E46 M3 presets now carry Branch 5 directed-graph
+> `topology` elements (geometry.py/network.py); the current stock report is
+> `tests/recalibrate.py`, **10 PASS / 0 FAIL**:
+>
+> | quantity | legacy stages | Branch 5 topology |
+> |---|---|---|
+> | 6000 rpm WOT (tonal <= 4 kHz) | 106.0 / 98.9 | **107.5 dB SPL / 97.3 dBA** (measured target 107.5 / 97.2) |
+> | 5925 rpm load 0 (anchor test) | 95.7 / 88.4 | **99.9 / 92.5 dBA** (+2.5 vs 90.0 anchor) |
+> | 8000 rpm WOT | 103.3 / 98.8 | **108.3 / 103.6** (n6 @ 400 Hz 108.2 dB, n3 83.3) |
+> | idle 870 load 0 | 78.1 / 62.0 | **89.1 / 69.5 dBA** |
+> | 5925 load split (WOT - load 0) | 10.5 dB | **4.5 dB** |
+> | WOT curve corr(rpm, dBA) | +0.960 | **+0.260** (non-monotone; see pole note) |
+>
+> The absolute anchor is unchanged: 93 dBA @ 0.5 m no-load (5925 rpm) ->
+> 90.0 dB(A) @ 1 m half-space (`ANCHOR_6000_DBA = 90.0` in `tests/recalibrate.py`).
+> The 6000 rpm WOT target is the measured 107.5 dB SPL / 97.2 dBA.  `--spl-ref
+> 132.0` is **not** an acoustic fit to that target: it is the CLI playback
+> calibration (the dB SPL mapped to 0 dBFS in `audio.write_wav`, i.e. the model's
+> own 20 uPa scale); it never enters printed levels.  `sim.spl_cal_db` is still
+> dead code.  No `--spl-ref`, `loss_a`, `loss_p` or source constant was changed.
+>
+> **Why the WOT curve and load split changed: the 150 Hz system pole.** The
+> topology network has a whole-line/resonator-cavity mode whose pressure node is
+> at the engine end (prescribed-flow source, rigid termination): minimum
+> singular value of the assembled admittance at 6000 WOT is 2.86e-7 at **149.5 Hz**
+> (sym) and 1.55e-7 at 160.8 Hz (anti); at 3000 WOT it is 150.0 / 161.5 Hz.
+> The legacy stage chain put its mode at 107-111 Hz (min sv 1.0-1.5e-6), away
+> from order 3/6 at 6000/3000 rpm; the topology's 149.5 Hz pole lands on order 3
+> at 6000 (150 Hz) and order 6 at 3000 (150 Hz), where the Q is set by the
+> perforated-sleeve packing.  Ablation at 6000 WOT (order 3 / order 6, dB SPL):
+> stock 105.7 / 102.7; Helmholtz branch removed 102.7 / 113.8; resonator_delete
+> 103.3 / 101.6; muffler perforated -> straight duct 110.2 / 106.8; chamber ->
+> 57 mm duct 103.8 / 94.9; all elements straight 99.0 / 125.3.  Removing the
+> resonator detunes the pole 149.5 -> 154.0 Hz (min sv 1.01e-6), lowering order 3
+> by 2.4 dB while raising orders 4-12 by 0.6-3.0 dB: net **-1.8 dB SPL / -1.2 dBA**,
+> so `resonator_delete` is genuinely quieter than stock at this single rpm in the
+> 1-D model even though its pipe path length is conserved (930 mm straight pipe
+> replaces 700 + 230 mm; no geometry gap).
+>
+> A matched source shunt (R_s = rho*c/S_primary at each source node, k=1) only
+> lowers the 6000 WOT level to 101.4 dB and leaves the WOT curve non-monotone
+> (corr -0.67); it is a new source-impedance convention with no preset parameter,
+> not adopted.  The 150 Hz mode is therefore a geometry/damping allocation
+> property of the stock topology (0.336 m packed sleeve vs the legacy 1.2 m
+> absorber), not a bug in source.py or sweep.py.
+>
+> **Per-primary coherent sources (header asymmetry).** The linear sweep now
+> sums each primary runner's response with its own cylinder phase and length
+> (`Gp = sum_t H[f,i,t]*sign_t`, then modal weights 0.5*(qA+/-qB) per source node),
+> matching the TD path (6 valve boundaries, per-cylinder mass flow, initialized
+> from `network.field_at_cells(..., mode="both")`).  Source phasing is the existing
+> `source.bank_source` model: per-cylinder TDC phasors `exp(-i 2pi n tdc/720)` and
+> optional `cyl_amp`; no new source physics.  At 6000 WOT stock with primary_L
+> [316, 336, 296] mm, the pre-patch source-averaged linear gave orders 1-12
+> (RMS, dB SPL): `[-196.3, -192.5, 105.7, -209.6, -223.6, 102.3, -203.8, -198.1,
+> 73.5, -212.4, -220.0, 64.4]` (numerical zeros are exact three-into-one/bank
+> cancellations).  Per-primary gives `[58.8, 73.5, 105.7, 60.6, 52.6, 102.3, 72.3,
+> 85.6, 73.5, 73.2, 68.3, 64.4]`: orders 1/2/4/5/7/8/10/11 revive to 52.6-85.6 dB,
+> orders 3 and 6 move by 0.0 dB, total 107.34 -> 107.37 dB SPL (96.92 -> 97.04
+> dBA) at <= 2.4 kHz (107.5 / 97.3 at <= 4 kHz).  No level explosion.
+>
+> **Preset ladder (`tests/check_presets.py`, 6000 WOT).** stock 107.5/97.3,
+> resonator_delete 105.7/96.1, sport 112.2/105.1, cat_back 112.0/105.0,
+> muffler_delete 123.4/116.0, straight_through_race 121.4/114.1.  The three
+> inversions are all <= 2.1 dB: resonator_delete is 1.8 dB below stock because of
+> the 149.5->154.0 Hz pole detune above; sport is 0.2 dB above cat_back; race is
+> 2.1 dB below muffler_delete.  These are within the 1-D model's ±2 dB resolution
+> at one rpm; the ladder is not a pointwise theorem (cat-back vs sport share the
+> same 960 mm perforated core, differing only in diameter 57 vs 60.5 mm and
+> packing 3.2 vs 3.0).  No geometry or preset JSON change is needed; if a strict
+> ladder is required it must be stated as an expectation change (e.g. evaluate
+> the 125-500 Hz band or rpm-averaged level, or accept +/-2 dB overlaps), not
+> achieved with arbitrary damping.
+>
+> Acceptance gates in `tests/recalibrate.py` were restated only where the old
+> values encoded the legacy stage-chain shape: WOT 6000 is now pinned to the
+> measured 107.5/97.2 (±1.5 dB), 8000 WOT to 95-110 dB SPL (legacy ceiling was
+> 105), 8000 >= 1500 + 5 dB, max local dBA step <= 12 dB and WOT max < 110 dBA,
+> plus the unchanged anchor/load/idle/n6-dominance gates.  The pre-topology
+> monotone/correlation gate (corr > 0.9) and 6-12 dB load-split window are
+> recorded below as history; the graph's 150 Hz resonance is the reason they no
+> longer apply.
+>
+> **Pre-Branch-5 status note (2026-12-28, merged state).** Two revisions landed the same day and
 > both are in every current-state number below. (i) *Packing-loss law*: the calibrated
 > power law `loss_a*(f/1000)^loss_p` is kept up to a 400 Hz knee, above which the
 > packing follows Delany-Bazley f^0.4 (`physics.packing_attenuation`; see

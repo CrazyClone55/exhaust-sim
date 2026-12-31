@@ -36,6 +36,10 @@ class Edge:
     R_ac: float = 0.0             # series acoustic resistance [Pa s/m^3] (length 0)
     R_ser: float = 0.0            # lumped series resistance at mid-length [Pa s/m^3]
                                   # (mean-flow dissipation on a duct with length > 0)
+    # --- Branch 5 lumped elements (only when kind != "duct") -----------------
+    kind: str = "duct"            # "duct" | "lumped_shunt" | "lumped_series"
+    Z_model: str = ""             # "helmholtz" | "perforate_seg" | "resistance"
+    Z_params: dict = field(default_factory=dict)
 
     @property
     def area(self):
@@ -56,7 +60,8 @@ class AcousticNetwork:
 
     def add(self, e: Edge):
         self.node(e.a)
-        self.node(e.b)
+        if e.b:                     # one-port lumped shunt has no second node
+            self.node(e.b)
         self.edges.append(e)
 
     @property
@@ -64,7 +69,9 @@ class AcousticNetwork:
         return len(self.node_names)
 
     def edge_index(self) -> list[tuple[int, int]]:
-        return [(self.node_index[e.a], self.node_index[e.b]) for e in self.edges]
+        return [(self.node_index[e.a],
+                 self.node_index[e.b] if e.b else self.node_index[e.a])
+                for e in self.edges]
 
 
 def _seg_matrix(T, d, mdot, f, L, loss_a, loss_p, p, gamma):
@@ -133,8 +140,52 @@ def _edge_segments(e: Edge, f, p=ph.P_ATM, gamma=ph.GAMMA):
             "M": Ms}
 
 
+def lumped_impedance(e: Edge, f, p=ph.P_ATM, gamma=ph.GAMMA):
+    """Complex series impedance Z(f) [Pa s/m^3] of a Branch 5 lumped edge.
+
+    Supported ``e.Z_model`` values:
+      * ``"helmholtz"``    -- :func:`exhaustsim.physics.helmholtz_impedance`,
+                              params neck_L, neck_d, volume_L, loss (SI).
+      * ``"perforate_seg"``-- :func:`exhaustsim.physics.perforate_segment_impedance`,
+                              params d_core, seg_len, porosity, hole_d, wall_m, loss.
+      * ``"resistance"``   -- frequency-independent linear resistance R [Pa s/m^3]
+                              (baffle-turn / junction loss, params R).
+
+    The local gas temperature is ``e.T_in`` (lumped elements are isothermal at
+    their node/branch temperature).  Returns a complex array shaped like ``f``.
+    """
+    f = np.asarray(f, float)
+    pr = e.Z_params or {}
+    T = float(e.T_in)
+    if e.Z_model == "helmholtz":
+        return ph.helmholtz_impedance(
+            f, T, neck_L=pr["neck_L"], neck_d=pr["neck_d"],
+            volume_L=pr["volume_L"], loss=float(pr.get("loss", 0.0)),
+            p=p, gamma=gamma)
+    if e.Z_model == "perforate_seg":
+        return ph.perforate_segment_impedance(
+            f, T, d_core=pr["d_core"], seg_len=pr["seg_len"],
+            porosity=pr["porosity"], hole_d=pr["hole_d"], wall_m=pr["wall_m"],
+            loss=float(pr.get("loss", 0.0)), p=p, gamma=gamma)
+    if e.Z_model == "resistance":
+        Z = np.full(f.shape, complex(float(pr["R"]), 0.0))
+        return Z
+    raise ValueError(f"unknown lumped Z_model {e.Z_model!r} (edge {e.label or e.a!r})")
+
+
+def _series_impedance_matrix(f, Z):
+    """Two-port of a series impedance: [p_a, U_a] = [[1, Z], [0, 1]] [p_b, U_b]."""
+    M = np.zeros((f.size, 2, 2), complex)
+    M[:, 0, 0] = 1.0
+    M[:, 1, 1] = 1.0
+    M[:, 0, 1] = Z
+    return M
+
+
 def edge_transfer_matrix(e: Edge, f, p=ph.P_ATM, gamma=ph.GAMMA):
     nf = f.size
+    if e.kind in ("lumped_shunt", "lumped_series"):
+        return _series_impedance_matrix(f, lumped_impedance(e, f, p, gamma))
     seg = _edge_segments(e, f, p, gamma)
     T = np.zeros((nf, 2, 2), complex)
     T[:, 0, 0] = 1.0
@@ -150,6 +201,21 @@ def edge_transfer_matrix(e: Edge, f, p=ph.P_ATM, gamma=ph.GAMMA):
 def edge_admittance(e: Edge, f, p=ph.P_ATM, gamma=ph.GAMMA):
     """Y (nf,2,2): [U_a; U_b] = Y [p_a; p_b], U positive leaving the nodes."""
     nf = f.size
+    if e.kind in ("lumped_shunt", "lumped_series"):
+        Z = lumped_impedance(e, f, p, gamma)
+        Y = np.zeros((nf, 2, 2), complex)
+        g = 1.0 / Z
+        if e.kind == "lumped_series":
+            # two-terminal series impedance between nodes a and b
+            Y[:, 0, 0] = g
+            Y[:, 0, 1] = -g
+            Y[:, 1, 0] = -g
+            Y[:, 1, 1] = g
+        else:
+            # one-port shunt to the pressure reference p = 0; the nodal
+            # assembly adds only Y[0,0] at node a (b is empty / unused).
+            Y[:, 0, 0] = g
+        return Y
     if e.R_ac > 0 and e.length <= 1e-6:
         # pure acoustic resistance (flow loss at a junction): linearised
         # dp = K*rho*U*u  ->  R_ac = K*mdot/S^2   [Pa s / m^3]
@@ -362,6 +428,17 @@ def edge_field(e: Edge, f, xi, p_a, p_b, p=ph.P_ATM, gamma=ph.GAMMA, seg=None):
     p_b = np.asarray(p_b, complex).reshape(nf, -1)
     if xi < 0.0 or xi > 1.0:
         raise ValueError(f"xi must lie in [0, 1], got {xi}")
+    if e.kind in ("lumped_shunt", "lumped_series"):
+        # A lumped impedance has no duct interior; interpolate pressure and
+        # return the constant series volume velocity (shunt: far end at p=0).
+        Z = lumped_impedance(e, f, p, gamma)[:, None]
+        if e.kind == "lumped_shunt":
+            p_xi = p_a * (1.0 - xi)
+            U_xi = p_a / Z
+        else:
+            p_xi = p_a + xi * (p_b - p_a)
+            U_xi = (p_a - p_b) / Z
+        return p_xi, U_xi
     if e.R_ac > 0 and e.length <= 1e-6:
         p_xi = p_a + xi * (p_b - p_a)
         U_xi = (p_a - p_b) / e.R_ac
@@ -450,6 +527,11 @@ def field_at_cells(params, op, cells, order_list=None, *, n_max=40,
         from the neighbouring duct (~1100 K at WOT) while the default here is
         ``(T_in+T_out)/2`` of the connector edge (550 K); pass ``T0``
         explicitly for those cells (or take it from the grid).
+
+        Branch 5 lumped elements (``Edge.kind`` = ``lumped_shunt`` /
+        ``lumped_series``: Helmholtz, perforate coupling, baffle loss) have
+        no 1-D duct interior and are **skipped**: their requested cells keep
+        ``p = U = u = 0``.  They are ODE states in the TD grid, not cells.
     order_list : optional int array of harmonic orders n.  Order 0 is accepted
         and returned as zero (the linear model drops the DC source).  Default:
         ``0..n_max``.
@@ -581,6 +663,7 @@ def field_at_cells(params, op, cells, order_list=None, *, n_max=40,
     As = np.empty(n_cells)
     T0s = np.empty(n_cells)
     mdots = np.empty(n_cells)
+    is_lumped = np.zeros(n_cells, bool)
     for c, cd in enumerate(cells):
         ei = _resolve_edge_index(net, cd["edge"])
         e = net.edges[ei]
@@ -592,6 +675,7 @@ def field_at_cells(params, op, cells, order_list=None, *, n_max=40,
         As[c] = float(cd.get("A", e.area))
         T0s[c] = float(cd.get("T0", e.T_in + (e.T_out - e.T_in) * xi))
         mdots[c] = float(cd.get("mdot", e.mdot))
+        is_lumped[c] = e.kind != "duct"
 
     # ---- harmonic source vectors and node pressures ------------------------
     act_idx = np.flatnonzero(orders > 0)
@@ -625,7 +709,8 @@ def field_at_cells(params, op, cells, order_list=None, *, n_max=40,
         # ---- sample the field at the cells, grouped per edge ---------------
         by_edge: dict[int, list[int]] = {}
         for c in range(n_cells):
-            by_edge.setdefault(int(e_idx[c]), []).append(c)
+            if not is_lumped[c]:
+                by_edge.setdefault(int(e_idx[c]), []).append(c)
         for ei, clist in by_edge.items():
             e = net.edges[ei]
             ia = net.node_index[e.a]

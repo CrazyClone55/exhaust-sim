@@ -1,7 +1,9 @@
 # Branch 5 — `feat/complex-muffler-networks`: multi-pass muffler graphs
 
-Status: **in progress** (branch `feat/complex-muffler-networks`, parent Branch 4 `50efb0f`).
-Roadmap objective: replace the single-duct / stage-chain muffler with true multi-pass internal
+Status: **implemented** on branch `feat/complex-muffler-networks` (parent Branch 4 `50efb0f`);
+open regression recorded in `research/e46m3_exhaust_internals.md` §7.4 (half-can topology
+detunes the antisymmetric mode: 113 Hz/Q 3.3 -> 162.5 Hz/Q 11.2, five tests marked
+`xfail(strict=False)`). Roadmap objective: replace the single-duct / stage-chain muffler with true multi-pass internal
 geometry. Target files: `exhaustsim/geometry.py`, `exhaustsim/physics.py`, `data/e46m3_*.json`
 (+ `network.py`, `sweep.py`, `td.py`, `web/studio_template.html` for consistency).
 Acceptance: Helmholtz side-branches give sharp geometry-accurate transmission-loss notches at

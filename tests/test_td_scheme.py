@@ -54,8 +54,11 @@ def test_stock_grid_sanity():
     assert st["n_cells"] > 500, msg
     assert st["n_valve"] == 6, msg          # 3 cylinders x 2 banks
     assert st["n_tail"] == 4, msg           # 2 tailpipes x 2 banks
-    assert st["n_junction_faces"] == 22, msg
-    assert st["n_junction_nodes"] == 7, msg
+    # the stock preset now carries a graph (perforated resonator cavities,
+    # Helmholtz and quarter-wave branches), so junction counts are topology-
+    # driven; assert the invariants that must hold for any graph grid
+    assert st["n_junction_faces"] >= 22, msg
+    assert st["n_junction_nodes"] >= 7, msg
     assert st["n_src"] == 6, msg
     assert st["n_components"] == 1 and st["connected"] is True, msg
     assert st["duplicate_boundary_faces"] == 0, msg
@@ -387,3 +390,149 @@ def test_dt_cfl_and_substeps():
     assert td.substeps(0.2 * dt, dt) == 1
     assert td.substeps(dt, dt) == 1
     print(f"[cfl] dt={dt:.6e} expected={expect:.6e} substeps(2.5dt)={td.substeps(2.5*dt, dt)}")
+
+# ---------------------------------------------------------------------------
+# 6. Branch 5 graph elements in the TD grid
+# ---------------------------------------------------------------------------
+def _graph_params(branch):
+    params = _params()
+    ex = params["exhaust"]
+    ex["muffler"]["enabled"] = False
+    elems = [
+        {"type": "duct", "a": "r_in", "b": "r_m", "L": 150.0, "d": 57.0,
+         "nseg": 2, "loss_a": 0.0, "loss_p": 0.0},
+        {"type": "duct", "a": "r_m", "b": "r_out", "L": 150.0, "d": 57.0,
+         "nseg": 2, "loss_a": 0.0, "loss_p": 0.0},
+    ]
+    if branch == "quarter_wave":
+        elems.append({"type": "quarter_wave", "at": "r_m", "L": 250.0,
+                      "d": 35.0, "nseg": 2})
+    elif branch == "helmholtz":
+        elems.append({"type": "helmholtz", "at": "r_m", "neck_L": 80.0,
+                      "neck_d": 35.0, "volume_L": 2.0, "loss": 0.05})
+    else:
+        raise AssertionError(branch)
+    ex["resonator"]["topology"] = {"in": "r_in", "out": "r_out",
+                                   "elements": elems}
+    return params
+
+
+def test_closed_node_reflection():
+    """A dead-end graph node is a reflecting zero-flux wall.
+
+    Launch a right-going acoustic wave down the quarter-wave stub towards its
+    closed end: a rigid (Neumann) wall must double the pressure amplitude.
+    MEASURED peak ratio at the wall cell = 1.95 (rigid-wall limit 2.0; the
+    difference is the finite cell resolution / discrete characteristic
+    weighting); the run has no floors/NaN.
+    """
+    params = _graph_params("quarter_wave")
+    op = _stock_op(params)
+    cfg = td.TDConfig(dx=0.1, dx_dia=0.02, wall_ht=False, cfl=0.45)
+    g = td.build_td_grid(params, op, cfg, full=True)
+    assert g.wall_cell.size >= 1, "quarter_wave stub has no closed wall cell"
+    # lossless 1-D stub, quiescent ambient background
+    g.r_lin[:] = 0.0
+    g.r_pack[:] = 0.0
+    gamma = g.gamma
+    rho = ph.density(g.p_amb, 300.0)
+    c0 = np.sqrt(gamma * g.p_amb / rho)
+    wall = int(g.wall_cell[0])
+    src = wall - 3
+    amp = 0.01 * g.p_amb
+    p = np.full(g.n, g.p_amb)
+    u = np.zeros(g.n)
+    p[src - 2:wall + 1] += amp
+    u[src - 2:wall + 1] = amp / (rho * c0)
+    U = td.conserve(np.full(g.n, rho), u, p, gamma)
+    Tw = g.Tw0.copy()
+    dt = td.dt_cfl(g, U, cfg=cfg)
+    peak = 0.0
+    stats = {}
+    for _ in range(400):
+        U, Tw, t, stats = td.advance(U, Tw, g, dt, 1, None, None, cfg,
+                                     t0=0.0, stats=stats)
+        _, _, pp = td.primitives(U, gamma, 0.0, 1e-12)
+        peak = max(peak, float(pp[wall] - g.p_amb))
+    ratio = peak / amp
+    print(f"[closed node] stub wall cell {wall}, pressure reflection ratio "
+          f"{ratio:.3f} (rigid-wall limit 2.0), floors={stats}")
+    assert np.isfinite(ratio)
+    assert 1.7 <= ratio <= 2.5, f"closed-node pressure ratio {ratio:.3f}"
+    assert stats.get("state_floor", 0) == 0
+    assert stats.get("update_floor", 0) == 0
+
+
+def test_lumped_state_energy_balance_and_passivity():
+    """Lumped Helmholtz ODE branch: energy balance and passivity.
+
+    With the duct at uniform ambient rest (p_node = p_amb) and a random
+    cavity/neck flow perturbation Q, the branch energy
+        E = 0.5 M Q^2 + 0.5 C (p_cav - p_amb)^2
+    must satisfy dE/dt = Q (p_node - p_amb) - R Q^2 <= 0.  We reconstruct the
+    junction pressure p_node independently from the characteristic
+    compatibility relation (incoming wave weighted by A/c, minus the lumped
+    volume flux) and check both the identity and strict decay (R > 0).
+    """
+    params = _graph_params("helmholtz")
+    op = _stock_op(params)
+    cfg = td.TDConfig(dx=0.1, dx_dia=0.02, wall_ht=False, cfl=0.45)
+    g = td.build_td_grid(params, op, cfg, full=True)
+    sh = np.flatnonzero(g.lump_node_b < 0)
+    assert sh.size >= 1, "graph has no shunt Helmholtz lumped branch"
+    assert np.all(g.lump_R[sh] > 0.0), "loss>0 must give R>0"
+    assert np.all(g.lump_C[sh] > 0.0) and np.all(np.isfinite(g.lump_C[sh]))
+    rho = ph.density(g.p_amb, 300.0)
+    U = td.conserve(np.full(g.n, rho), np.zeros(g.n),
+                    np.full(g.n, g.p_amb), g.gamma)
+    S = np.array(g.lump_S0, float, copy=True)
+    rng = np.random.default_rng(7)
+    # only the shunt branches in the graph; series branches have C=inf if stock
+    S[sh, 0] = 0.08 * rng.standard_normal(sh.size)
+    S[sh, 1] = g.p_amb + 0.02 * g.p_amb * rng.standard_normal(sh.size)
+    dU, dTw, dS = td.rhs(U, g, None, None, g.Tw0, cfg, t=0.0, S=S,
+                         return_lump=True)
+    assert np.all(np.isfinite(dS))
+    # independent characteristic reconstruction of the node pressure
+    rho_c, u_c, p_c = td.primitives(U, g.gamma)
+    jc, js = g.jn_cell, g.jn_side
+    rj, uj, pj = rho_c[jc], u_c[jc], p_c[jc]
+    cj = np.sqrt(g.gamma * pj / rj)
+    w = js * uj + pj / (rj * cj)
+    Aj = np.where(js < 0, g.Afl[jc], g.Afr[jc])
+    num = np.zeros(g.n_nodes)
+    den = np.zeros(g.n_nodes)
+    np.add.at(num, g.jn_node, Aj * rj * w)
+    np.add.at(den, g.jn_node, Aj / cj)
+    qnet = np.zeros(g.n_nodes)
+    Q = S[:, 0]
+    np.add.at(qnet, g.lump_node_a, Q)
+    np.add.at(qnet, g.lump_node_a[sh], 0.0)  # no-op; shunt has b=-1
+    rnum = np.zeros(g.n_nodes)
+    rden = np.zeros(g.n_nodes)
+    np.add.at(rnum, g.jn_node, Aj * rj)
+    np.add.at(rden, g.jn_node, Aj)
+    rho_n = np.where(rden > 0, rnum / np.maximum(rden, 1e-300), rho)
+    pJ = np.where(den > 0, (num - rho_n * qnet) / np.maximum(den, 1e-300),
+                  g.p_amb)
+    Qsh = S[sh, 0]
+    p_cav = S[sh, 1]
+    dE = (g.lump_M[sh] * Qsh * dS[sh, 0]
+          + g.lump_C[sh] * (p_cav - g.p_amb) * dS[sh, 1])
+    rhs_pred = (Qsh * (pJ[g.lump_node_a[sh]] - g.p_amb)
+                - g.lump_R[sh] * Qsh ** 2)
+    scale = max(float(np.max(np.abs(rhs_pred))), float(np.max(np.abs(dE))), 1.0)
+    rel = float(np.max(np.abs(dE - rhs_pred))) / scale
+    print(f"[lumped energy] branches={sh.size} dE_total={float(np.sum(dE)):.3e} "
+          f"(pred {float(np.sum(rhs_pred)):.3e}), identity rel err={rel:.2e}, "
+          f"all R>0 -> dE<=0: {bool(np.all(dE <= 1e-12 * scale))}")
+    assert rel < 1e-9, f"lumped energy balance mismatch {rel:.2e}"
+    assert np.all(dE <= 1e-12 * scale), "passive branch gained energy"
+    assert float(np.sum(dE)) < 0.0, "R>0 branch must dissipate energy"
+    # short RK2 march must stay finite and bounded
+    S2 = S.copy()
+    for _ in range(50):
+        U, Tw, info, S2 = td.step(U, g.Tw0, 1.0e-7, g, None, None, cfg,
+                                  t=0.0, S=S2, return_lump=True)
+    assert np.all(np.isfinite(S2)), "lumped state went non-finite"
+

@@ -209,6 +209,32 @@ class TorchGrid:
         self.open_split = (_side_split(g.open_cell, g.open_side, dev)
                            if self.has_open else None)
 
+        # Branch 5 lumped ODE branches (empty arrays when g.n_lump == 0)
+        self.n_lump = int(getattr(g, "n_lump", 0) or 0)
+        self.has_lump = self.n_lump > 0
+        if self.has_lump:
+            self.lump_M = f(g.lump_M)
+            self.lump_R = f(g.lump_R)
+            self.lump_C = f(g.lump_C)
+            self.lump_Cfin = torch.isfinite(self.lump_C)
+            self.lump_Csafe = torch.where(
+                self.lump_Cfin, self.lump_C,
+                torch.full_like(self.lump_C, 1.0))
+            self.lump_na = i(g.lump_node_a)
+            nb = np.asarray(g.lump_node_b, int)
+            self.lump_ser = i(nb >= 0)
+            self.has_lump_ser = bool(np.any(nb >= 0))
+            self.lump_nb = i(np.where(nb >= 0, nb, 0))
+            self.lump_ser_idx = i(np.nonzero(nb >= 0)[0])
+            self.lump_S0 = f(g.lump_S0)
+        else:
+            self.lump_M = self.lump_R = self.lump_C = None
+            self.lump_Cfin = self.lump_Csafe = None
+            self.lump_na = self.lump_nb = self.lump_ser_idx = None
+            self.lump_ser = None
+            self.has_lump_ser = False
+            self.lump_S0 = None
+
         # face areas of valve faces (static)
         if self.has_v:
             sel = torch.where(self.v_side < 0, self.Afl[self.v_cell],
@@ -418,7 +444,7 @@ def conserve(rho, u, p, gamma):
 # right-hand side
 # ---------------------------------------------------------------------------
 def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
-        stats=None, device=None):
+        stats=None, device=None, S=None, return_lump=False):
     """Semi-discrete dU/dt (and dTw/dt); torch mirror of :func:`td.rhs`.
 
     Same argument meanings as td.rhs.  ``U``, ``Tw``, ``mdot_ports``,
@@ -550,6 +576,7 @@ def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
         _assign(FL, FR, tg.t_split, Fm, Fp, Fe)
 
     # ---- 0-D junction nodes ----------------------------------------------
+    dS = None
     if tg.has_jn:
         jc = tg.jn_cell
         js = tg.jn_side
@@ -564,9 +591,29 @@ def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
         den = torch.zeros(tg.n_nodes, dtype=dt_, device=dev)
         num.index_add_(0, tg.jn_node, Aj * rhoj * w)
         den.index_add_(0, tg.jn_node, Aj / cj)
-        pJ_n = torch.where(den > 0.0,
-                           num / torch.clamp(den, min=1e-300),
-                           torch.full_like(den, tg.p_amb))
+        if tg.has_lump:
+            S_ = (tg.lump_S0 if S is None else _state_tensor(S, tg))
+            Q_ = S_[:, 0]
+            qnet = torch.zeros(tg.n_nodes, dtype=dt_, device=dev)
+            qnet.index_add_(0, tg.lump_na, Q_)
+            if tg.has_lump_ser:
+                si = tg.lump_ser_idx
+                qnet.index_add_(0, tg.lump_nb[si], -Q_[si])
+            rnum = torch.zeros(tg.n_nodes, dtype=dt_, device=dev)
+            rden = torch.zeros(tg.n_nodes, dtype=dt_, device=dev)
+            rnum.index_add_(0, tg.jn_node, Aj * rhoj)
+            rden.index_add_(0, tg.jn_node, Aj)
+            rho_ref = float(ph.density(tg.p_amb, tg.T_amb))
+            rho_n = torch.where(
+                rden > 0.0, rnum / torch.clamp(rden, min=1e-300),
+                torch.full_like(rden, rho_ref))
+            pJ_n = torch.where(
+                den > 0.0, (num - rho_n * qnet) / torch.clamp(den, min=1e-300),
+                torch.full_like(den, tg.p_amb))
+        else:
+            pJ_n = torch.where(den > 0.0,
+                               num / torch.clamp(den, min=1e-300),
+                               torch.full_like(den, tg.p_amb))
         pJ_n = torch.clamp(pJ_n, min=p_min)
         pJ = pJ_n[tg.jn_node]
         un_f = w - pJ / (rhoj * cj)
@@ -593,6 +640,21 @@ def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
                                        torch.full_like(mp, Tbase)))
         Fe = Fm * (gamma * ph.R_AIR / gm1) * Tmix[tg.jn_node]
         _assign(FL, FR, tg.jn_split, Fm, Fp, Fe)
+
+        if tg.has_lump:
+            dS = torch.zeros_like(S_)
+            pa = pJ_n[tg.lump_na]
+            v1 = S_[:, 1]
+            drive = pa - v1
+            if tg.has_lump_ser:
+                si = tg.lump_ser_idx
+                pb = pJ_n[tg.lump_nb[si]]
+                drive = drive.clone()
+                drive[si] = pa[si] - pb - v1[si]
+            dS[:, 0] = (drive - tg.lump_R * Q_) / tg.lump_M
+            if bool(tg.lump_Cfin.any().item()):
+                dS[:, 1] = torch.where(tg.lump_Cfin, Q_ / tg.lump_Csafe,
+                                       torch.zeros_like(Q_))
 
     # ---- cell update ------------------------------------------------------
     A = tg.A
@@ -649,6 +711,10 @@ def rhs(U, g, mdot_ports=None, T_ports=None, Tw=None, cfg=None, t=0.0,
         q = h * (Tgas - Tw)
         dU[:, 2] = dU[:, 2] - tg.PA * q
         dTw = (tg.P * tg.dx * (q + cfg.h_o * (tg.T_amb - Tw))) / tg.cw
+    if return_lump:
+        if dS is None:
+            dS = torch.zeros((tg.n_lump, 2), dtype=dt_, device=dev)
+        return dU, dTw, dS
     return dU, dTw
 
 
@@ -676,8 +742,87 @@ def enforce_floors(U, gamma, rho_min, p_min):
     return U, 0, 0
 
 
+def _lump_junction_info(U, tg, cfg):
+    """Torch mirror of td._lump_junction_info: p0, wa, wb, rate."""
+    gamma = tg.gamma
+    rho, u, p = primitives(U, gamma, p_min=cfg.p_floor_frac * tg.p_amb)
+    jc, js = tg.jn_cell, tg.jn_side
+    rj = rho[jc]
+    pj = torch.clamp(p[jc], min=cfg.p_floor_frac * tg.p_amb)
+    cj = torch.sqrt(gamma * pj / torch.clamp(rj, min=1e-30))
+    Aj = torch.where(js < 0, tg.Afl[jc], tg.Afr[jc])
+    w = js * u[jc] + pj / (rj * cj)
+    num = torch.zeros(tg.n_nodes, dtype=tg.dtype, device=tg.device)
+    den = torch.zeros(tg.n_nodes, dtype=tg.dtype, device=tg.device)
+    num.index_add_(0, tg.jn_node, Aj * rj * w)
+    den.index_add_(0, tg.jn_node, Aj / torch.clamp(cj, min=1e-30))
+    p0 = torch.where(den > 0.0, num / torch.clamp(den, min=1e-300),
+                     torch.full_like(den, tg.p_amb))
+    rnum = torch.zeros(tg.n_nodes, dtype=tg.dtype, device=tg.device)
+    rden = torch.zeros(tg.n_nodes, dtype=tg.dtype, device=tg.device)
+    rnum.index_add_(0, tg.jn_node, Aj * rj)
+    rden.index_add_(0, tg.jn_node, Aj)
+    rho_ref = float(ph.density(tg.p_amb, tg.T_amb))
+    rho_n = torch.where(rden > 0.0, rnum / torch.clamp(rden, min=1e-300),
+                        torch.full_like(rden, rho_ref))
+    ia = tg.lump_na
+    wa = torch.where(den[ia] > 0.0,
+                     rho_n[ia] / torch.clamp(den[ia], min=1e-300),
+                     torch.zeros_like(den[ia]))
+    wb = torch.zeros(tg.n_lump, dtype=tg.dtype, device=tg.device)
+    if tg.has_lump_ser:
+        si = tg.lump_ser_idx
+        ib = tg.lump_nb[si]
+        wb[si] = torch.where(den[ib] > 0.0,
+                             rho_n[ib] / torch.clamp(den[ib], min=1e-300),
+                             torch.zeros_like(den[ib]))
+    rate = (tg.lump_R + wa + wb) / torch.clamp(tg.lump_M, min=1e-30)
+    return p0, wa, wb, rate
+
+
+def _lump_cn_solve(S, tg, dt, p0, wa, wb):
+    """Torch mirror of td._lump_cn_solve (Crank-Nicolson lumped states)."""
+    nl = tg.n_lump
+    idx = torch.arange(nl, dtype=torch.long, device=tg.device)
+    na = tg.lump_na
+    L = torch.zeros((tg.n_nodes, nl), dtype=tg.dtype, device=tg.device)
+    L.index_put_((na, idx), torch.ones_like(idx, dtype=tg.dtype), accumulate=True)
+    if tg.has_lump_ser:
+        si = tg.lump_ser_idx
+        L.index_put_((tg.lump_nb[si], si),
+                     torch.full_like(si, -1.0, dtype=tg.dtype), accumulate=True)
+    bi = tg.lump_nb
+    B = wa[:, None] * L[na, :] - wb[:, None] * L[bi, :]
+    P0 = p0[na].clone()
+    if tg.has_lump_ser:
+        si = tg.lump_ser_idx
+        P0[si] = P0[si] - p0[bi[si]]
+    M = tg.lump_M
+    R = tg.lump_R
+    C = tg.lump_Csafe
+    fin = tg.lump_Cfin
+    Qo = S[:, 0]
+    pc_o = S[:, 1]
+    dtv = torch.full_like(M, float(dt))
+    A = torch.diag(M / dtv + 0.5 * R) + 0.5 * B
+    if bool(fin.any().item()):
+        fi = torch.nonzero(fin, as_tuple=False).reshape(-1)
+        A[fi, fi] = A[fi, fi] + 0.25 * dt / C[fi]
+    rhs = (M / dtv) * Qo - 0.5 * R * Qo - 0.5 * (B @ Qo) + P0
+    if bool(fin.any().item()):
+        rhs = rhs - torch.where(fin, pc_o + 0.25 * dt * Qo / C,
+                                torch.zeros_like(rhs))
+    Qn = torch.linalg.solve(A, rhs)
+    Sn = S.clone()
+    Sn[:, 0] = Qn
+    if bool(fin.any().item()):
+        pc_new = pc_o + 0.5 * dt * (Qo + Qn) / C
+        Sn[:, 1] = torch.where(fin, pc_new, pc_o)
+    return Sn
+
+
 def step(U, Tw, dt, g, mdot_ports=None, T_ports=None, cfg=None, t=0.0,
-         stats=None, device=None):
+         stats=None, device=None, S=None, return_lump=False):
     """One SSP-RK2 (Heun) step; torch mirror of :func:`td.step`."""
     _require_torch()
     tg = to_device(g, device=device)
@@ -693,6 +838,50 @@ def step(U, Tw, dt, g, mdot_ports=None, T_ports=None, cfg=None, t=0.0,
     rho_min = float(cfg.rho_floor_frac * float(ph.density(tg.p_amb, tg.T_amb)))
     dt = float(dt)
 
+    if tg.has_lump or return_lump:
+        if S is None:
+            S = tg.lump_S0
+        S = _state_tensor(S, tg)
+        stiff_lump = False
+        if tg.has_lump and tg.has_jn:
+            _p0, _wa, _wb, _rate = _lump_junction_info(U, tg, cfg)
+            stiff_lump = bool(float(torch.max(_rate).item()) * dt > 0.25)
+        if stiff_lump:
+            S_imp = _lump_cn_solve(S, tg, dt, _p0, _wa, _wb)
+            dU1, dTw1, _dS1 = rhs(U, tg, mdot_ports, T_ports, Tw, cfg, t=t,
+                                  stats=info, S=S_imp, return_lump=True)
+            U1 = U + dt * dU1
+            Tw1 = Tw + dt * dTw1
+            U1, nr, np_ = enforce_floors(U1, gamma, rho_min, p_min)
+            dU2, dTw2, _dS2 = rhs(U1, tg, mdot_ports, T_ports, Tw1, cfg,
+                                  t=t + dt, stats=info, S=S_imp,
+                                  return_lump=True)
+            U2 = 0.5 * (U + U1 + dt * dU2)
+            Tw2 = 0.5 * (Tw + Tw1 + dt * dTw2)
+            S2 = S_imp
+            U2, nr2, np2 = enforce_floors(U2, gamma, rho_min, p_min)
+        else:
+            dU1, dTw1, dS1 = rhs(U, tg, mdot_ports, T_ports, Tw, cfg, t=t,
+                                 stats=info, S=S, return_lump=True)
+            U1 = U + dt * dU1
+            Tw1 = Tw + dt * dTw1
+            U1, nr, np_ = enforce_floors(U1, gamma, rho_min, p_min)
+            S1 = S + dt * dS1
+            dU2, dTw2, dS2 = rhs(U1, tg, mdot_ports, T_ports, Tw1, cfg,
+                                 t=t + dt, stats=info, S=S1, return_lump=True)
+            U2 = 0.5 * (U + U1 + dt * dU2)
+            Tw2 = 0.5 * (Tw + Tw1 + dt * dTw2)
+            S2 = 0.5 * (S + S1 + dt * dS2)
+            U2, nr2, np2 = enforce_floors(U2, gamma, rho_min, p_min)
+        info["update_floor"] = nr + np_ + nr2 + np2
+        if stats is not None:
+            for k, v in info.items():
+                stats[k] = stats.get(k, 0) + v
+            stats["steps"] = stats.get("steps", 0) + 1
+        if return_lump:
+            return U2, Tw2, info, S2
+        return U2, Tw2, info
+
     dU1, dTw1 = rhs(U, tg, mdot_ports, T_ports, Tw, cfg, t=t, stats=info)
     U1 = U + dt * dU1
     Tw1 = Tw + dt * dTw1
@@ -707,7 +896,210 @@ def step(U, Tw, dt, g, mdot_ports=None, T_ports=None, cfg=None, t=0.0,
         for k, v in info.items():
             stats[k] = stats.get(k, 0) + v
         stats["steps"] = stats.get("steps", 0) + 1
+    if return_lump:
+        return U2, Tw2, info, (tg.lump_S0.clone() if tg.has_lump else
+                               torch.zeros((0, 2), dtype=tg.dtype,
+                                           device=tg.device))
     return U2, Tw2, info
+
+
+def _batch_step_t(U, Tw, S, tg, F, n0, nl0, dt_vec_f, mdot1, T1,
+                  mdot2, T2, cfg, stats):
+    """Torch mirror of :func:`td.batch_step` on a stacked super-grid.
+
+    ``U`` (F*n0, 3), ``Tw`` (F*n0,), ``S`` (F*nl0, 2) or None, and the port
+    arrays (F*n_src,) are flat super-grid arrays; ``dt_vec_f`` is the per-frame
+    step (frames with dt == 0 are frozen).  Returns (U2, Tw2, S2, info).
+    """
+    dev = tg.device
+    dt_ = tg.dtype
+    gamma = tg.gamma
+    p_min = float(cfg.p_floor_frac * tg.p_amb)
+    rho_min = float(cfg.rho_floor_frac * float(ph.density(tg.p_amb, tg.T_amb)))
+    info = {"state_floor": 0, "recon_floor": 0, "update_floor": 0}
+
+    dt_vec_f = np.asarray(dt_vec_f, float)
+    dt_cell = torch.as_tensor(np.repeat(dt_vec_f, n0), dtype=dt_,
+                              device=dev)                 # (F*n0,)
+    dt_col = dt_cell[:, None]
+    has_lump = bool(tg.has_lump)
+    if has_lump and S is None:
+        S = tg.lump_S0
+    if has_lump and not torch.is_tensor(S):
+        S = _state_tensor(S, tg)
+    dt_l = (torch.as_tensor(np.repeat(dt_vec_f, nl0), dtype=dt_, device=dev)
+            if has_lump else torch.zeros(0, dtype=dt_, device=dev))
+
+    stiff_lump = False
+    if has_lump and tg.has_jn:
+        _p0, _wa, _wb, _rate = _lump_junction_info(U, tg, cfg)
+        stiff_lump = bool(float(torch.max(_rate * dt_l).item()) > 0.25) if dt_l.numel() else False
+
+    if stiff_lump:
+        # Crank-Nicolson per frame with that frame's dt (the implicit matrix
+        # is dt-dependent, so it cannot be shared across frames).
+        nn0 = tg.n_nodes // F
+        parts = []
+        for f in range(F):
+            sl = slice(f * nl0, (f + 1) * nl0)
+            if dt_vec_f[f] <= 0.0:
+                parts.append(S[sl].clone())
+                continue
+            nn = slice(f * nn0, (f + 1) * nn0)
+            ser = tg.lump_ser[sl].bool()
+            nb_f = torch.where(ser, tg.lump_nb[sl] - f * nn0,
+                               torch.full_like(tg.lump_nb[sl], -1))
+            # Build a lightweight per-frame view of the lumped arrays.
+            class _FrameGrid:
+                pass
+            fg = _FrameGrid()
+            idx_a = tg.lump_na[sl] - f * nn0
+            fg.n_lump = nl0
+            fg.n_nodes = nn0
+            fg.device = dev
+            fg.dtype = dt_
+            fg.lump_na = idx_a
+            fg.lump_nb = torch.where(ser, nb_f, torch.zeros_like(nb_f))
+            fg.lump_ser_idx = torch.nonzero(ser, as_tuple=False).reshape(-1)
+            fg.has_lump_ser = bool(ser.any().item())
+            fg.lump_M = tg.lump_M[sl]
+            fg.lump_R = tg.lump_R[sl]
+            fg.lump_C = tg.lump_C[sl]
+            fg.lump_Cfin = tg.lump_Cfin[sl]
+            fg.lump_Csafe = tg.lump_Csafe[sl]
+            parts.append(_lump_cn_solve(
+                S[sl], fg, float(dt_vec_f[f]), _p0[nn],
+                _wa[sl], _wb[sl]))
+        S_imp = torch.cat(parts, dim=0) if parts else S
+        dU1, dTw1, _dS1 = rhs(U, tg, mdot1, T1, Tw, cfg, t=0.0,
+                              stats=info, S=S_imp, return_lump=True)
+        U1 = U + dt_col * dU1
+        Tw1 = Tw + dt_cell * dTw1
+        U1, nr, np_ = enforce_floors(U1, gamma, rho_min, p_min)
+        dU2, dTw2, _dS2 = rhs(U1, tg, mdot2, T2, Tw1, cfg, t=0.0,
+                              stats=info, S=S_imp, return_lump=True)
+        U2 = 0.5 * (U + U1 + dt_col * dU2)
+        Tw2 = 0.5 * (Tw + Tw1 + dt_cell * dTw2)
+        S2 = S_imp
+        U2, nr2, np2 = enforce_floors(U2, gamma, rho_min, p_min)
+    else:
+        dU1, dTw1, dS1 = rhs(U, tg, mdot1, T1, Tw, cfg, t=0.0,
+                             stats=info, S=S, return_lump=True)
+        U1 = U + dt_col * dU1
+        Tw1 = Tw + dt_cell * dTw1
+        U1, nr, np_ = enforce_floors(U1, gamma, rho_min, p_min)
+        S1 = S + dt_l[:, None] * dS1 if has_lump else S
+        dU2, dTw2, dS2 = rhs(U1, tg, mdot2, T2, Tw1, cfg, t=0.0,
+                             stats=info, S=S1, return_lump=True)
+        U2 = 0.5 * (U + U1 + dt_col * dU2)
+        Tw2 = 0.5 * (Tw + Tw1 + dt_cell * dTw2)
+        U2, nr2, np2 = enforce_floors(U2, gamma, rho_min, p_min)
+        S2 = (0.5 * (S + S1 + dt_l[:, None] * dS2)) if has_lump else S
+    info["update_floor"] = nr + np_ + nr2 + np2
+    if stats is not None:
+        for k, v in info.items():
+            stats[k] = stats.get(k, 0) + v
+        stats["steps"] = stats.get("steps", 0) + 1
+    return U2, Tw2, S2, info
+
+
+def advance_batch(U, Tw, S, grids, dt_vec_f, mdot1, T1, mdot2, T2,
+                  cfg=None, stats=None, device=None, T0=None, gamma=None,
+                  stacked=None, torch_grid=None):
+    """Batched Heun step over F frames on the same grid topology (torch).
+
+    Per-frame state layout (matching :func:`exhaustsim.td.harvest_cycle_batch`
+    and :func:`exhaustsim.td.batch_step` semantics):
+
+    ``U``        [F, n_cells, 3] mass/momentum/energy, frame-major
+    ``Tw``       [F, n_cells] wall temperatures
+    ``S``        [F, n_lump, 2] lumped branch (Q, p_c) states (None when the
+                 topology has no lumped branches)
+    ``grids``    list of F TDGrids with identical topology + area
+                 (``td.batch_grid`` rules; per-frame T0/dx/props may differ)
+    ``dt_vec_f`` [F] per-frame substep dt; a frame with dt == 0 is frozen
+    ``mdot1/T1``, ``mdot2/T2``  [F, n_src] valve boundary values at the two
+                 Heun stages, evaluated by the caller at each frame's own
+                 physical substep time (frames are not synchronised in time)
+    ``T0``       optional [F, n_cells] override of the stacked cell temperatures
+    ``gamma``    optional [F] per-frame ratio of specific heats; must be equal
+                 for all frames (td.batch_step also uses one scalar gamma for
+                 the batch) -- a varying array raises ValueError and the caller
+                 should march the frames separately.
+
+    All frames are stacked into one disjoint super-grid with
+    :func:`exhaustsim.td.batch_grid` (so x, junction, valve, tail, wall and
+    lumped index arrays are shared) and advanced in a single torch kernel
+    launch sequence on ``device`` (default CUDA if available else CPU).  The
+    result is returned as numpy arrays in the same per-frame layout; use
+    :func:`exhaustsim.backend.td_advance_batch` for the automatic
+    torch-or-numpy dispatch.
+    """
+    _require_torch()
+    F = len(grids)
+    if F == 0:
+        raise ValueError("advance_batch: no frames")
+    if cfg is None:
+        cfg = td.TDConfig()
+    g0 = grids[0]
+    n0, nl0 = int(g0.n), int(g0.n_lump)
+    gl = td.batch_grid(grids)
+    if stacked is not None:
+        gl = stacked
+    if T0 is not None:
+        T0a = np.asarray(T0, float)
+        if T0a.size != F * n0:
+            raise ValueError(f"advance_batch: T0 has {T0a.size} entries, "
+                             f"expected {F * n0}")
+        gl.T0 = T0a.reshape(-1)
+    if gamma is not None:
+        ga = np.asarray(gamma, float).reshape(-1)
+        if ga.size == 1:
+            ga = np.full(F, float(ga[0]))
+        if ga.size != F:
+            raise ValueError(f"advance_batch: gamma has {ga.size} entries, "
+                             f"expected {F} or 1")
+        if not np.allclose(ga, float(g0.gamma), rtol=0, atol=1e-12):
+            raise ValueError("advance_batch: per-frame gamma differs; "
+                             "td.batch_step requires one gamma for the batch")
+    tg = torch_grid if torch_grid is not None else to_device(gl, device=device)
+    dt_vec_f = np.asarray(dt_vec_f, float).reshape(F)
+
+    def flat(x, shapefn):
+        if x is None:
+            return None
+        a = x.detach().cpu().numpy() if torch.is_tensor(x) else np.asarray(x, float)
+        return torch.as_tensor(np.asarray(a, float).reshape(-1),
+                               dtype=torch.float64, device=tg.device)
+
+    Uf = flat(U, None)
+    if Uf.numel() != F * n0 * 3:
+        raise ValueError(f"advance_batch: U has {Uf.numel()} entries, "
+                         f"expected {F * n0 * 3}")
+    Uf = Uf.reshape(F * n0, 3)
+    Twf = flat(Tw, None).reshape(F * n0)
+    Sf = flat(S, None) if (nl0 and S is not None) else None
+    if Sf is not None:
+        if Sf.numel() != F * nl0 * 2:
+            raise ValueError(f"advance_batch: S has {Sf.numel()} entries, "
+                             f"expected {F * nl0 * 2}")
+        Sf = Sf.reshape(F * nl0, 2)
+
+    def ports(x):
+        if x is None:
+            return None
+        a = x.detach().cpu().numpy() if torch.is_tensor(x) else np.asarray(x, float)
+        return torch.as_tensor(np.asarray(a, float).reshape(-1),
+                               dtype=torch.float64, device=tg.device)
+
+    U2, Tw2, S2, _info = _batch_step_t(
+        Uf, Twf, Sf, tg, F, n0, nl0, dt_vec_f,
+        ports(mdot1), ports(T1), ports(mdot2), ports(T2), cfg, stats)
+    Uo = U2.detach().cpu().numpy().reshape(F, n0, 3)
+    Two = Tw2.detach().cpu().numpy().reshape(F, n0)
+    So = (S2.detach().cpu().numpy().reshape(F, nl0, 2)
+          if (nl0 and S2 is not None) else None)
+    return Uo, Two, So
 
 
 def dt_cfl(g, U=None, cfl=None, cfg=None, device=None):
@@ -731,8 +1123,8 @@ def dt_cfl(g, U=None, cfl=None, cfg=None, device=None):
 
 
 def advance(U, Tw, g, dt, n_steps, mdot_ports=None, T_ports=None, cfg=None,
-            t0=0.0, stats=None, device=None):
-    """Fixed-dt loop of :func:`step`; returns (U, Tw, t, stats)."""
+            t0=0.0, stats=None, device=None, S=None, return_lump=False):
+    """Fixed-dt loop of :func:`step`; returns (U, Tw, t, stats[, S])."""
     _require_torch()
     tg = to_device(g, device=device)
     if stats is None:
@@ -740,6 +1132,15 @@ def advance(U, Tw, g, dt, n_steps, mdot_ports=None, T_ports=None, cfg=None,
     U = _state_tensor(U, tg)
     Tw = tg.tw_default if Tw is None else _state_tensor(Tw, tg)
     t = float(t0)
+    if tg.has_lump or return_lump:
+        S = tg.lump_S0 if S is None else _state_tensor(S, tg)
+        for _ in range(int(n_steps)):
+            U, Tw, _info, S = step(U, Tw, dt, tg, mdot_ports, T_ports, cfg,
+                                   t=t, stats=stats, S=S, return_lump=True)
+            t += float(dt)
+        if return_lump:
+            return U, Tw, t, stats, S
+        return U, Tw, t, stats
     for _ in range(int(n_steps)):
         U, Tw, _info = step(U, Tw, dt, tg, mdot_ports, T_ports, cfg, t=t,
                             stats=stats)

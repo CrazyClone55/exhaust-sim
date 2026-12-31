@@ -97,7 +97,9 @@ def test_parity_uniform_grid(order):
 
 def test_parity_stock_grid(stock):
     g, cfg = stock
-    assert g.n == 992   # grid: 968 before the end-correction / edge_corr
+    # stock is now a graph (perforated cavities + Helmholtz/quarter-wave); the
+    # exact cell count depends on the topology description, not the solver
+    assert g.n > 900 and g.n_tail == 4 and g.v_cell.size == 6
     U = td.steady_state(g)
     mdot = np.array([0.02, 0.0, 0.0, 0.02, 0.0, 0.0])
     Tp = np.full(6, 900.0)
@@ -132,7 +134,8 @@ def test_parity_half_grid_wall():
     op = _stock_op(params)
     cfg = td.TDConfig(dx=0.01, dx_dia=0.002, cfl=0.45)
     g = td.build_td_grid(params, op, cfg, full=False)
-    assert g.wall_cell.size == 1 and g.v_cell.size == 3
+    # closed dead-end nodes (stubs, cavities) are reflecting zero-flux walls
+    assert g.wall_cell.size >= 1 and g.v_cell.size == 3
     U = td.steady_state(g)
     dU, dTw = td.rhs(U, g, 0.05, 900.0, g.Tw0, cfg, t=0.0)
     tU, tTw = td_torch.rhs(U, g, 0.05, 900.0, g.Tw0, cfg, t=0.0)
@@ -358,7 +361,7 @@ def _median_time(fn, reps=11):
 
 def test_timing_stock_grid(stock):
     g, cfg = stock
-    assert g.n == 992
+    assert g.n > 900
     U = td.steady_state(g)
     mdot = np.array([0.02, 0.0, 0.0, 0.02, 0.0, 0.0])
     Tp = np.full(6, 900.0)
@@ -406,3 +409,149 @@ def test_timing_stock_grid(stock):
           f"({t_np / 200 * 1e3:.3f} ms/step)  torch-cpu={t_th:.3f} s "
           f"({t_th / 200 * 1e3:.3f} ms/step)  speedup={t_np / t_th:.2f}x")
     assert t_np > 0.0 and t_th > 0.0
+
+
+# ---------------------------------------------------------------------------
+# 5. batched advance: torch mirror of td.batch_step / backend.td_advance_batch
+# ---------------------------------------------------------------------------
+def _batch_grids(rpms=(3000.0, 4500.0, 6000.0)):
+    params = _params()
+    sim = params["sim"]
+    cfg = td.TDConfig(dx=0.06, dx_dia=0.012, cfl=0.45)
+    grids = []
+    for rpm in rpms:
+        op = geometry.OpPoint(rpm=rpm, load=1.0, mdot_bank=0.1122, T_port=900.0,
+                              T_amb=float(sim["T_amb_K"]),
+                              L_cool=float(sim["L_cool_m"]),
+                              wall_frac=float(sim["T_wall_frac"]))
+        grids.append(td.build_td_grid(params, op, cfg, full=True))
+    return grids, cfg
+
+
+def test_advance_batch_parity_and_freeze():
+    from exhaustsim import backend
+    grids, cfg = _batch_grids()
+    F = len(grids)
+    n0, nl0 = grids[0].n, grids[0].n_lump
+    U = np.stack([td.steady_state(g) for g in grids])
+    Tw = np.stack([g.Tw0 for g in grids])
+    S = np.stack([g.lump_S0 for g in grids]) if nl0 else None
+    md1 = np.tile(np.array([0.02, 0.0, 0.0, 0.02, 0.0, 0.0]), (F, 1))
+    T1 = np.full((F, 6), 900.0)
+    md2, T2 = 0.9 * md1, T1
+    gl = td.batch_grid(grids)
+    tg = td_torch.to_device(gl, "cpu")
+
+    for dt_vec in (np.array([1.0e-5, 0.0, 2.0e-5]),      # stiff lump CN
+                   np.array([1.0e-7, 0.0, 2.0e-7])):    # explicit lump path
+        sn = {"state_floor": 0, "recon_floor": 0, "update_floor": 0}
+        Un, Twn, Sn, _ = td.batch_step(
+            U.reshape(F * n0, 3), Tw.reshape(F * n0),
+            None if S is None else S.reshape(F * nl0, 2), gl, dt_vec,
+            md1.reshape(-1), T1.reshape(-1), md2.reshape(-1), T2.reshape(-1),
+            cfg, stats=sn, n0=n0, n_lump0=nl0)
+        Un = Un.reshape(F, n0, 3)
+        Twn = Twn.reshape(F, n0)
+        Sn = None if Sn is None else Sn.reshape(F, nl0, 2)
+
+        st = {"state_floor": 0, "recon_floor": 0, "update_floor": 0}
+        Ut, Twt, St = td_torch.advance_batch(
+            U, Tw, S, grids, dt_vec, md1, T1, md2, T2, cfg, stats=st,
+            device="cpu", stacked=gl, torch_grid=tg)
+        _rel(Un, Ut, "U batch")
+        _rel(Twn, Twt, "Tw batch")
+        if S is not None:
+            _rel(Sn, St, "S batch")
+        assert st["update_floor"] == sn["update_floor"]
+
+        # backend dispatch: torch and numpy paths agree, auto picks torch here
+        ab = backend.td_advance_batch(U, Tw, S, grids, dt_vec, md1, T1,
+                                      md2, T2, cfg, backend="numpy",
+                                      stacked=gl)
+        at = backend.td_advance_batch(U, Tw, S, grids, dt_vec, md1, T1,
+                                      md2, T2, cfg, backend="torch",
+                                      stacked=gl, torch_grid=tg)
+        for a, b, nm in ((ab[0], at[0], "U"), (ab[1], at[1], "Tw"),
+                         (ab[2], at[2], "S")):
+            if a is not None:
+                _rel(a, b, f"backend {nm}")
+        assert backend.td_batch_backend("numpy") == ("numpy", "cpu")
+        assert backend.td_batch_backend("torch")[0] == "torch"
+
+        # dt == 0 frame is frozen exactly
+        assert np.array_equal(Ut[1], U[1])
+        assert np.array_equal(Twt[1], Tw[1])
+        if S is not None:
+            assert np.array_equal(St[1], S[1])
+
+    # varying per-frame gamma is rejected (one scalar gamma per batch, same as
+    # td.batch_step)
+    with pytest.raises(ValueError):
+        td_torch.advance_batch(U, Tw, S, grids, np.full(F, 1e-7), md1, T1,
+                               md2, T2, cfg, gamma=np.array([1.35, 1.36, 1.35]),
+                               device="cpu", stacked=gl, torch_grid=tg)
+
+
+def test_timing_batched_fast_grid():
+    """CPU timing: torch batched vs numpy batched vs sequential (3 frames)."""
+    from exhaustsim import backend
+    grids, cfg = _batch_grids((3000.0, 4500.0, 6000.0))
+    F = len(grids)
+    n0, nl0 = grids[0].n, grids[0].n_lump
+    U = np.stack([td.steady_state(g) for g in grids])
+    Tw = np.stack([g.Tw0 for g in grids])
+    S = np.stack([g.lump_S0 for g in grids]) if nl0 else None
+    md1 = np.tile(np.array([0.02, 0.0, 0.0, 0.02, 0.0, 0.0]), (F, 1))
+    T1 = np.full((F, 6), 900.0)
+    md2, T2 = 0.9 * md1, T1
+    dts = np.array([td.dt_cfl(g, U[i], cfg=cfg) * 0.45
+                    for i, g in enumerate(grids)])
+    gl = td.batch_grid(grids)
+    tg = td_torch.to_device(gl, "cpu")
+    n_steps = 20
+    n_rhs = 2 * n_steps * F          # 2 Heun stages per step per frame
+
+    def seq():
+        Us, Tws, Ss = U.copy(), Tw.copy(), None if S is None else S.copy()
+        for k in range(n_steps):
+            for f in range(F):
+                out = td.step(Us[f], Tws[f], dts[f], grids[f], md1[f], T1[f],
+                              cfg, S=None if Ss is None else Ss[f],
+                              return_lump=True)
+                Us[f], Tws[f], _info, Sf = out
+                if Ss is not None:
+                    Ss[f] = Sf
+        return Us
+
+    def np_batch():
+        Ub = U.reshape(F * n0, 3).copy()
+        Twb = Tw.reshape(F * n0).copy()
+        Sb = None if S is None else S.reshape(F * nl0, 2).copy()
+        for k in range(n_steps):
+            Ub, Twb, Sb, _ = td.batch_step(
+                Ub, Twb, Sb, gl, dts, md1.reshape(-1), T1.reshape(-1),
+                md2.reshape(-1), T2.reshape(-1), cfg, n0=n0, n_lump0=nl0)
+        return Ub
+
+    def th_batch():
+        Ut, Twt, St = U.copy(), Tw.copy(), None if S is None else S.copy()
+        for k in range(n_steps):
+            Ut, Twt, St = td_torch.advance_batch(
+                Ut, Twt, St, grids, dts, md1, T1, md2, T2, cfg, device="cpu",
+                stacked=gl, torch_grid=tg)
+        return Ut
+
+    for fn in (seq, np_batch, th_batch):
+        fn()
+    t_seq, _ = _median_time(seq, reps=3)
+    t_np, _ = _median_time(np_batch, reps=5)
+    t_th, _ = _median_time(th_batch, reps=5)
+    for label, t in (("sequential", t_seq), ("numpy-batch", t_np),
+                     ("torch-cpu-batch", t_th)):
+        print(f"[batch timing F={F} {grids[0].n} cells] {label}: "
+              f"{t * 1e3 / n_steps:.3f} ms/step, "
+              f"{t * 1e3 / n_rhs:.3f} ms/rhs, total {t * 1e3:.2f} ms")
+    assert t_seq > 0 and t_np > 0 and t_th > 0
+    # Broad sanity bound only: CPU torch is expected to be around parity with
+    # numpy at a few hundred cells; report the numbers above.
+    assert t_th < 20.0 * max(t_np, 1e-3)

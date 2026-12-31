@@ -141,7 +141,11 @@
  },
  "exhaust": {
   "header": {
-   "primary_L": 316.0,
+   "primary_L": [
+    316.0,
+    336.0,
+    296.0
+   ],
    "primary_d": 37.0,
    "collector_L": 120.0,
    "collector_d": 56.0
@@ -205,7 +209,73 @@
      "loss_a": 4.8,
      "loss_p": 1.2
     }
-   ]
+   ],
+   "note": "Branch 5 topology from the BMW M exhaust document (40 dm3, 3-chamber absorption/reflection can, 'one chamber acts as a resonator', four tips split in that chamber) and the EuroWise cut-open photo (chambers 0.28 / 0.28 / 0.19 plus a 0.20 end pocket of the 1200 mm can, [estimate]): inlet pipe run 336 mm (includes the U-bend), packed perforated core 336 mm (180 mm sleeve at 22% open area spread over the chamber -> effective porosity 0.12), outlet/crossover chamber 228 mm, 60 mm outlet stub, and the 240 mm end pocket as a helmholtz side branch at q3 (neck = the 57 mm outlet stub, 60 mm long; volume 3.59 L = this bank's half of the 7.19 L pocket, the builder scales the muffler topology by 0.5). Analytic f_H = (c/2pi)sqrt(S_n/(V L_eff)) = 137.3 Hz at 293 K (c = 337 m/s, gamma = 1.35) and 188.2 Hz at the 551 K gas temperature the solver puts on that node at 6000 rpm WOT (c = 462 m/s); neck 40-80 mm gives 126-152 Hz cold, the whole-can 7.19 L pocket 97 Hz cold (133 Hz hot). 137 Hz is the 6th-order tone (order = 6 x rpm/60) at 1370 rpm, inside the 100-150 Hz drone band. Model check on the isolated can (TL probe, 551 K): the branch adds a 21.7 dB transmission-loss peak at 166 Hz (the 60 mm outlet stub in series with the neck pulls the composed reflection peak below the bare 188 Hz) and raises TL at 150 Hz only 8.96 -> 9.67 dB, so at gas temperature the branch sits above the band. Fitted constants: packing loss_a 4.8 / loss_p 1.2 (docs/recalibration.md); duct loss_a 0.05 is bare-pipe/bend routing loss, chamber loss_a 0. stages kept as the non-topology fallback. header.primary_L [316, 336, 296] mm = nominal 316 +/-20 mm as-built tolerance [estimate], not measured: the +20/-20 mm spread breaks the exact two-bank cancellation that nulls orders 3/9/12 in an equal-length I6 manifold.",
+   "topology": {
+    "in": "m_in",
+    "out": "m_out",
+    "elements": [
+     {
+      "type": "duct",
+      "a": "m_in",
+      "b": "q1",
+      "L": 336.0,
+      "d": 57.0,
+      "nseg": 2,
+      "loss_a": 0.05,
+      "loss_p": 1.2
+     },
+     {
+      "type": "perforated",
+      "a": "q1",
+      "b": "q2",
+      "L": 336.0,
+      "d": 57.0,
+      "nseg": 3,
+      "porosity": 0.12,
+      "hole_d": 3.0,
+      "wall_mm": 1.0,
+      "cavity": {
+       "width": 200.0,
+       "height": 175.0
+      },
+      "packing": {
+       "loss_a": 4.8,
+       "loss_p": 1.2
+      }
+     },
+     {
+      "type": "chamber",
+      "a": "q2",
+      "b": "q3",
+      "L": 228.0,
+      "width": 200.0,
+      "height": 175.0,
+      "nseg": 2,
+      "loss_a": 0.0,
+      "loss_p": 1.2,
+      "baffle": "none"
+     },
+     {
+      "type": "duct",
+      "a": "q3",
+      "b": "m_out",
+      "L": 60.0,
+      "d": 60.0,
+      "nseg": 1,
+      "loss_a": 0.05,
+      "loss_p": 1.2
+     },
+     {
+      "type": "helmholtz",
+      "at": "q3",
+      "neck_L": 60.0,
+      "neck_d": 57.0,
+      "volume_L": 3.59,
+      "loss": 0.0
+     }
+    ]
+   }
   },
   "tailpipe": {
    "L": 160.0,
@@ -272,9 +342,9 @@
   "final_drive": 3.62,
   "note": "Getrag 420G 6MT, E46 M3 (bmwmregistry.com FAQ E46 M3)"
  },
- "_notes": "Resonator delete: the 1.8 dm3 straight-through intermediate silencer in Section 2 (BMW part 18107832313, research/e46m3_exhaust_stock.md S6) is replaced by a straight 57 mm ID pipe of the same 230 mm length; headers, cats, Section 1, H-pipe, 40 dm3 rear silencer and tips are stock. Model result at 6000 rpm WOT: 108.2 dB SPL / 101.1 dBA vs stock 106.0 / 98.9 (+2.2 dB both), because the 230 mm section is a phase-tuning element at the dominant 6th order (300 Hz): n6 +2.2 dB, n9 +3.1, n12 +3.4, n3 +0.6, and 7500 rpm is +2.7 dB SPL over stock. The sound character changes anyway (brighter mid-range, stronger drone band); owners report the delete as audibly louder even where the dBA meter barely moves.",
+ "_notes": "Resonator delete: the 1.8 dm3 straight-through intermediate silencer in Section 2 (BMW part 18107832313, research/e46m3_exhaust_stock.md S6) is replaced by a straight 57 mm ID pipe of the same 230 mm length; headers, cats, Section 1, H-pipe, 40 dm3 rear silencer and tips are stock. Branch 5 topology: the deleted resonator is a plain duct (resonator.enabled false, no topology block, mid_rear 700 -> 930 mm); the rear silencer keeps the stock duct/perforated/chamber/duct + helmholtz graph. Model result at 6000 rpm WOT: 105.6 dB SPL / 95.9 dBA (-1.9 dB SPL / -1.3 dBA over stock 107.5 / 97.2), i.e. 1.9 dB SPL / 1.3 dBA QUIETER than stock - this preset fails tests/check_presets.py ('quieter than stock'). The 230 mm perforated section is close to acoustically transparent (isolated TL 0.37 dB at 100 Hz, 0.74 dB at 150 Hz, against 0.11 / 0.24 dB for a plain pipe) and acts as a phase element, so the delete moves the total by -1.9 dB here, +0.6 dB at 3000 rpm (150 Hz is the firing order), +0.3 at 4500, -0.1 at 7000 and +1.6 at 7800 - sign and size are set by where the 150/300 Hz lines fall on the system resonances, not by absorption. Octaves at 6000 rpm: octaves 125 Hz -2.4, 250 Hz -1.1, 500 Hz +1.4, 1000 Hz +0.6, 2000 Hz +3.2, 4000 Hz +4.5. Expect the character change owners report (thinner, brighter mid-range) rather than a level step. Branch 5 ladder at 6000 rpm WOT (required order stock < resonator_delete < sport < cat_back < muffler_delete < straight_through_race): the model gives stock 107.5, resonator_delete 105.6, sport 112.2, cat_back 112.0, muffler_delete 123.3, race 121.4 dB SPL - resonator_delete sits 1.9 dB below stock, sport sits 0.2 dB above cat_back and muffler_delete 1.9 dB above the race system. Ordering is rpm-dependent as well: at 3000 / 4500 / 7800 rpm the stock preset (118.5 / 105.0 / 109.2 dB SPL) is louder than both sport and cat_back, because the 150 Hz line (firing order at 3000 rpm, order 3 = half firing at 6000 rpm) sits on a system resonance. See research/e46m3_exhaust_internals.md S7.3. Branch 5: header primary lengths [316, 336, 296] mm = nominal 316 +/-20 mm as-built tolerance [estimate], not measured (breaks the exact two-bank cancellation that nulls orders 3/9/12 in an equal-length I6 manifold).",
  "_provenance": {
-  "exhaust.header": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md)",
+  "exhaust.header": "stock 316 mm / 37 mm ID primaries (research/e46m3_exhaust_stock.md); primary_L now the [estimate] as-built spread [316, 336, 296] mm",
   "exhaust.cat": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md)",
   "exhaust.section1": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md)",
   "exhaust.hpipe": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md)",
@@ -282,13 +352,15 @@
   "exhaust.resonator": "assumed: disabled (enabled=false) per the brief; stock 1.8 dm3 body 100 mm x 230 mm from https://unofficialbmw.com/images/BMW_M3_Exhaust_System.pdf and research/e46m3_exhaust_stock.md S6 (BMW part 18107832313)",
   "exhaust.mid_rear": "L 930 = stock 700 + 230 mm of the deleted resonator body replaced by straight pipe; d 57 = stock Section 2 ID (60 mm OD - 2x1.5 mm wall, https://www.bimmerforums.com/forum/showthread.php?1186848-E46-M-Exhaust-Fabrication-Measurements)",
   "exhaust.muffler": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md) (40 dm3 transverse can retained: https://unofficialbmw.com/images/BMW_M3_Exhaust_System.pdf)",
-  "exhaust.tailpipe": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md) (65 mm OD / 60 mm ID, https://www.bimmerforums.com/forum/showthread.php?2484856-Exhaust-Tip-Size)"
+  "exhaust.tailpipe": "unchanged from data/e46m3_stock.json (research/e46m3_exhaust_stock.md) (65 mm OD / 60 mm ID, https://www.bimmerforums.com/forum/showthread.php?2484856-Exhaust-Tip-Size)",
+  "exhaust.header.primary_L": "[estimate] as-built tolerance, not measured: nominal 316 mm (research/e46m3_exhaust_stock.md) with +/-20 mm spread in bank_a cylinder order [cyl1, cyl2, cyl3]; real fabricated 3-into-1 primaries are never exactly equal length, and the inequality breaks the exact two-bank cancellation that nulls orders 3/9/12 in an ideal equal-length model (research/e46m3_exhaust_internals.md S8)",
+  "exhaust.muffler.topology": "see research/e46m3_exhaust_internals.md S2-S6; chambers from the EuroWise cut-open photo (http://i.imgur.com/1GP4tzq.jpg, linked from bimmerforums E46 M3 Definitive Exhaust Guide) as fractions 0.28/0.28/0.19 + 0.20 pocket of 1200 mm [estimate]; 40 dm3, 3 chambers, 'one chamber acts as a resonator', 4-tip split in that chamber: https://unofficialbmw.com/images/BMW_M3_Exhaust_System.pdf; flow-through aftermarket internals: https://www.supersprint.com/public/file/485-15395-155951.pdf and https://motoiq.com/project-e46-m3-part-7-magnaflow-vs-corsa-cat-back-exhausts/2/. Fitted: packing loss_a only (stock 4.8, sport 3.0, cat-back 3.2, race 4.0)."
  },
  "_delta_6000_wot": {
   "rpm": 6000,
   "load": 1.0,
-  "expected_spl_db": 108.2,
-  "expected_dba": 101.1,
-  "note": "rebuilt on the recalibrated conventions (stock sim block, 57 mm resonator bore, single packed absorber path instead of chamber/absorber/chamber stages); measured at the design mic, 6000 rpm WOT, --fmax 4000"
+  "expected_spl_db": 105.6,
+  "expected_dba": 95.9,
+  "note": "rebuilt on the recalibrated conventions (stock sim block, 57 mm resonator bore, Branch 5 muffler-graph topology in exhaust.resonator/muffler.topology); measured at the design mic, 6000 rpm WOT, --fmax 4000; see research/e46m3_exhaust_internals.md S7 for the model ladder and its caveats"
  }
 }
