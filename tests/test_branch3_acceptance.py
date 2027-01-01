@@ -219,11 +219,14 @@ def test_comb_notch_depth_and_ground_impedance():
 # 2. The comb is visible in the audio path (harmonic order in the null)
 # ---------------------------------------------------------------------------
 @pytest.mark.xfail(strict=False, reason=(
-    "Branch 5 graph preset: the stock can's low-frequency cavity shunt moves a "
-    "whole-line resonance to 150 Hz, so the ground-reflection comb no longer "
-    "cancels out the total at 4696 rpm - measured total_delta +3.62 dB vs the "
-    "< 3.0 dB guard (ground+directivity ceiling is +4.78 dB). Neighbour drops "
-    "still pass. Not tuned away; see research/e46m3_exhaust_internals.md S7.3-7.4."))
+    "Branch 5 graph preset: the low-frequency plateau (no peak - |G| is flat "
+    "41.6-43.2 dB from 50 to 150 Hz and ends in the 250 Hz Helmholtz notch) puts "
+    "the order-6 line at 150 Hz on the comb null's shoulder, so the "
+    "ground-reflection comb no longer cancels out the total at 4696 rpm - "
+    "measured total_delta +3.62 dB vs the < 3.0 dB guard (ground+directivity "
+    "ceiling is +4.78 dB). Neighbour drops still pass. Not a dissipation deficit: "
+    "perforate/neck/cavity terms at literature magnitude move this by < 1 dB "
+    "(research/e46m3_exhaust_internals.md S7.8). Not tuned away."))
 def test_audio_path_comb_modulation():
     p_on = preset_with(mic={"height": 0.50}, intake={"on": False})
     p_off = copy.deepcopy(p_on)
@@ -498,14 +501,19 @@ def test_all_features_off_is_bit_identical_to_free_field():
 
 
 @pytest.mark.xfail(strict=False, reason=(
-    "Branch 5 graph preset vs Branch 3 anchors: measured 5925 rpm load split "
-    "4.54 dB (WOT 97.09 vs no-load 92.55 dBA, window 6-12 dB) and rpm/dBA "
-    "correlation 0.177 (window > 0.9): the stock can's near-lossless low-frequency "
-    "cavity shunt puts the whole-line quarter-wave resonance at 150 Hz, giving "
-    "104.6 dBA at 3000 rpm against 97.3 at 6000. Missing physics: packing "
-    "dissipation belongs in the cavity volume (which the lumped cavity node has "
-    "no term for), not on the core flow path. Not tuned away; documented in "
-    "research/e46m3_exhaust_internals.md S7.3-7.4."))
+    "Branch 5 graph preset vs Branch 3 anchors: 5925 rpm load split 4.66 dB "
+    "(window 6-12) and rpm/dBA correlation +0.43 (window > 0.9). The 3000 rpm "
+    "point is the order-6 line on the top edge of a flat 50-150 Hz plateau "
+    "(102.36 dBA; next line 19.8 dB down), not a resonance. Falsified as a "
+    "dissipation deficit (S7.8): grazing-flow perforate, orifice nonlinearity and "
+    "neck end loss at literature magnitude move 3000 rpm by <= 1.0 dBA and push "
+    "the split and the dyno-pull rise the wrong way; the cavity branch already "
+    "carries the packing law, and raising it to Delany-Bazley magnitude fixes "
+    "3000 rpm (93.3 dBA) but takes the measured 6000 rpm anchor down 7 dB. The "
+    "measured 749.3 rpm spectrum pins the plateau at 37.5 and 150 Hz and is "
+    "5.6-11.6 dB below the model at 56-112 Hz, so the corr gate needs the 50-112 "
+    "Hz shape fixed (geometry/coupling), not more damping. Not tuned away; "
+    "research/e46m3_exhaust_internals.md S7.8, docs/recalibration.md."))
 def test_documented_absolute_anchors_hold_with_shipped_preset():
     p = preset_with()
     eng = engine_for(p)

@@ -45,6 +45,20 @@ without the user asking; do not drop one without saying so.
   102.36 dBA, 6000 rpm 106.90/97.15.  The three `tests/test_lf_shape.py` xfails are removed
   (xfail 10 -> 7); `tests/test_half_orders.py` bound 1.30 -> 1.40 (ratio 1.11-1.14 -> 1.33-1.34,
   measured 1.99).
+- **150 Hz cluster diagnosed (2027-01-01) — no code change: the xfail reasons were wrong.**
+  The 3000 rpm point is the order-6 line on the top edge of a flat 50-150 Hz plateau
+  (`|G|` 41.6-43.2 dB), not a resonance; there is no 150 Hz peak to damp (research §7.8).
+  All four missing-physics candidates were measured at the preset's own Mach/velocities
+  (M 0.089 @3000, 0.197 @6000; neck u 31 m/s; hole u 38 m/s): grazing-flow perforate
+  (Rao–Munjal) `loss` 0.055 -> < 0.1 dB; neck orifice nonlinearity (Ingard–Ising) `loss`
+  0.047 -> 3000 rpm 101.31 dBA but split 4.85, corr +0.491, pull rise 2.31 (worse);
+  hole nonlinearity `loss` 0.058; radiation 6e-6.  The cavity branch already carries the
+  packing law; its fitted 1.38 Np/m implies R_f 225 Pa s/m^2 (below DB validity), and at DB
+  magnitude (loss_a 6) 3000 rpm 93.31 dBA / corr +0.696 but 6000 rpm 99.82/90.23 — the
+  measured anchor moves -7 dB.  Nothing added; the three gates stay `xfail(strict=False)` with
+  the corrected reasons.  Real defect located: the measured 749.3 rpm spectrum is 5.6-11.6 dB
+  below the model at 56-112 Hz (k12@75: 98.1 vs 109.7) while matching at 37.5 and 150 Hz —
+  a coupling/geometry shape error that the corr > 0.9 gate is actually asking for.
 - **Open audio check (revealed by a fresh `out/` render, 2026-01-01):** `tests/check_audio.py`
   54 PASS / 1 FAIL — the dyno pull's A-weighted 100 ms-block RMS rises only 3.43 dBA from
   1500–2000 to 4000–4300 rpm (gate ≥ 4 dB).  The previous PASS (4.38) was measured against

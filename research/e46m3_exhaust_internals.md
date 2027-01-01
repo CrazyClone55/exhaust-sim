@@ -508,6 +508,85 @@ slope 9.48 -> 13.83 dB/oct, legacy fallback slope 3.78 -> 5.17 dB/oct, SwRI 1.5x
 and 6000 rpm WOT 106.90/97.15 dB SPL / dBA.  The three xfails in `tests/test_lf_shape.py`
 are removed.  Falsified branches are in the `packing_attenuation` docstring.
 
+### 7.8 Where the dissipation of the ~150 Hz feature comes from (2027-01-01)
+
+**The premise first: there is no 150 Hz resonance.**  `|G|` (p_mic per unit source volume
+velocity, 3000 rpm WOT geometry) is a *plateau*, not a peak: 41.6 dB at 50 Hz, 43.2 dB at
+100 Hz, 41.9 dB at 150 Hz, then 22.6 at 200 Hz, **7.3 at 250 Hz** (the Helmholtz branch
+notch, -34.6 dB re the plateau), 32.7 at 300 Hz, 44.2 at 400 Hz.  150 Hz is where the
+plateau *ends*, 1.3 dB below its 100 Hz maximum, so the feature has no Q: it is the
+edge of a low-pass band, not a pole.  Deleting the `helmholtz` element leaves 50-150 Hz
+unchanged (150 Hz 41.9 -> 40.6 dB) and only removes the 250 Hz notch (7.3 -> 31.3 dB),
+confirming that the *notch* is the branch and the plateau is the can's through/compliance
+path.
+
+**Partition at 3000 rpm WOT** (116.1 dB SPL / 102.36 dBA total): the single order-6 line
+at 149.9 Hz is 116.1 dB SPL / 102.1 dBA; the next line is n12@300 at 96.3 / 89.3 dBA, i.e.
+-19.8 dB.  So the 150 Hz plateau edge contributes 100 % of the SPL and 102.1 of the
+102.4 dBA; removing it would put the point at 96.4 SPL / 89.4 dBA (-12.6 dBA).
+At 6000 rpm WOT the same frequency is the *half*-order n3@150 (104.7 SPL / 90.8 dBA) beside
+the firing order n6@300 (102.7 / 95.6); it carries 2.7 dB of the 106.90 / 97.15 total.
+At 8000 rpm the firing order is n6@400 (108.8 / 104.0) - the plateau has already ended.
+
+**The candidate resistances, at the preset's own operating point.**  Local quantities from
+`mdot_bank`/`T_port`: M = mdot/(rho S_core c) = 0.089 at 3000 WOT and 0.197 at 6000 WOT
+(S_core = 2.552e-3 m^2, c = 673/682 m/s).  Acoustic velocities from the linear solve,
+scaled by the source volume velocity U_src = p_mic/|G| (0.102 m^3/s at 150 Hz/3000 WOT,
+0.0275 at 150 Hz/6000 WOT): neck u_n = 31.2 m/s (3000) and 6.4 m/s (6000); perforate hole
+u_h = 38.2 / 8.3 m/s.  Reported as `perf_loss`/`loss`, the two scalars the preset carries
+(`R = loss*rho*c`, and `loss_p = U_src(out)/S`):
+
+| mechanism | literature law | value at 3000 WOT / 150 Hz | in `loss` units | measured effect (3000 dBA / split / corr / rise) |
+|---|---|---|---|---|
+| viscothermal (shipped) | Kirchhoff, `R_visc = sqrt(2 rho mu w) L_eff/(S a)` | 179 Pa s/m^3 (neck) | 0.002 | baseline 102.36 / 4.66 / +0.426 / 2.77 |
+| (a) grazing-flow perforate | Rao & Munjal `zeta_R = 7.337e-3 (1+72.23 M)/sigma` | zeta_R = 0.45 / 0.93 (M = 0.089 / 0.197) | 0.055 / 0.112 | **< 0.1 dB**: at 0.3 (5x the value) 102.23 / 3.60 / +0.370 / 1.83 |
+| (b) orifice nonlinearity, neck | Ingard & Ising `R_nl = rho u/(2 Cd^2 S)`, Cd = 0.7 [literature], u from the linear solve [estimated] | 4192 Pa s/m^3 (|Z| = 26.4 kPa s/m^3, 16 %) | 0.047 | loss 0.05: 101.31 / 4.85 / +0.491 / 2.31 |
+| (b) orifice nonlinearity, holes | same, at the hole velocity | 13.1 Pa s/m | 0.058 | loss 0.05: same row (the perforate is not the bottleneck) |
+| (b) radiation end loss, neck | `rho w^2 S/(2 pi c)` | 0.55 Pa s/m^3 | 6e-6 | negligible |
+| (c) cavity bulk absorption | Delany-Bazley, R_f = 3 kPa s/m^2 -> alpha(150) = 2.0 Np/m, `k_c/k0 = 2.52-2.00j`, K loss tangent 0.17 | alpha(150) = 0.64 Np/m shipped (fitted) | - | loss_a 6 (alpha = 2.8 Np/m): 93.31 / 4.08 / +0.696 / 3.12 |
+
+(i) and (ii) **falsify (a), (b) and the end loss**: they are 5-10x smaller than the value at
+which the spectrum starts to move, and the two that do move it (perforate R, neck R) move
+the *load split, the pull rise and the correlation the wrong way* - a resistive perforate
+decouples the cavity from the core and removes its attenuation (at `perf_loss` 0.6 the
+split falls to 1.4 dB), while the neck R fills the 250 Hz notch.  Two-parameter
+combinations (la 3-8 with perf 0.3-0.6) are worse than either alone (split 1.4-3.1 dB).
+
+(iii) **Cavity bulk absorption is already in the model** on the cavity branch: the
+`perforated` element builds the annulus as a distributed duct carrying the packing law
+`alpha = loss_a (f/1 kHz)^0.405` (the `chamber` element is the unpacked 228 mm volume and
+correctly has `loss_a = 0.0`).  Its amplitude is *fitted*, and the fitted value is far
+below any real pack: alpha(1 kHz) = 1.38 Np/m corresponds to a Delany-Bazley flow
+resistivity of **R_f = 225 Pa s/m^2**, an order of magnitude below the law's own validity
+bound (X = rho f/R_f < 0.13 -> R_f > 2.7 kPa s/m^2) and 10-50x below a fibre pack
+(2-10 kPa s/m^2).  Raising it to the literature magnitude (`loss_a` = 6, alpha(150) =
+2.8 Np/m) does everything the cluster asks for at 3000 rpm (102.36 -> 93.31 dBA,
+corr +0.426 -> +0.696, rise 2.77 -> 3.12, split 4.08) **and takes the measured 6000 rpm
+anchor down 7 dB** (106.90/97.15 -> 99.82/90.23; idle 68.8 -> 61.4 dBA), i.e. outside the
++-1.5 dB window.  Nothing was changed: the two anchors are one equation in one unknown.
+
+**Why the cluster cannot be closed by dissipation.**  The measured SwRI spectrum at
+749.3 rpm pins the plateau *absolutely* at both ends: k6@37.5 Hz model 109.91 vs measured
+109.91 (offset-matched) and k24@150 Hz model 96.0 vs measured 95.8.  Between them the
+model is 5.6-11.6 dB too loud (k12@75: 109.7 vs 98.1; k18@112: 102.8 vs 96.7; k9@56: +6.0;
+k15@93.7: +5.6; k21@131: -3.7; 1.5x rms 4.91, gate 6.0).  That is a *hump between 50 and
+112 Hz*, not an amplitude error, and no dissipation law smooth in frequency can produce it
+- it is a geometry/coupling shape (the can's through+cavity coupling in that band).
+Fixing the hump would lower 1500 and 2000 rpm WOT (n6@75/100) by 6-11 dB without touching
+3000 rpm (n6@150), which is exactly the direction `corr(rpm, dBA) > 0.9` needs; damping
+the 150 Hz band instead cannot, because the same band carries the measured 749.3 rpm
+k24 line and the 6000 rpm n3 line.  The three xfail gates (load split, corr, comb) are
+therefore *not* reachable by any single dissipation constant, and the corr > 0.9 gate
+is inconsistent with the measured 749.3 rpm/150 Hz line unless the 50-112 Hz hump is
+fixed.
+
+**Recommendation** (not done here): (1) re-derive the through/cavity coupling geometry in
+50-112 Hz against the 749.3 rpm spectrum (a geometry question, outside the "never move a
+spectrum with geometry" rule for calibration); (2) if a level-dependent mechanism is
+wanted it must come from the time-domain branch (Branch 4), since the frequency-domain
+equivalent linearisation at the *linear* velocity is worth only -1.0 dBA at 3000 rpm
+(row (b) above).  Fitted constants were not touched and no new constant was added.
+
 ## 8. Header primary length asymmetry (`header.primary_L`)
 
 All 6 presets now carry `header.primary_L = [316, 336, 296]` in `bank_a` cylinder order

@@ -411,3 +411,53 @@ xfails and 2 Branch 3 acceptance xfails remain).  Re-baselined: legacy digest in
 3000 rpm coasting.  Falsified branches (absolute layer equivalence without a knee,
 `|k_c t| = 1` knee, pure `tan delta` match, DB-only with refitted amplitude) are
 recorded in the `packing_attenuation` docstring.
+
+## The ~150 Hz cluster is not a missing dissipation term (2027-01-01)
+
+Diagnosis of the three open gates (5925 rpm load split 4.66 dB vs 6-12; corr(rpm, dBA)
++0.426 vs > 0.9; `tests/check_audio.py` dyno-pull rise 3.42 dBA vs >= 4.0; comb
+total_delta +3.62 dB vs < 3.0) against the four missing-physics candidates named in the
+xfail reasons.  Full derivation and the per-mechanism table are in
+`research/e46m3_exhaust_internals.md` S7.8; the numbers below are the measured ones.
+
+**No 150 Hz resonance exists in the model.**  `|G|` is a plateau (41.6 dB at 50 Hz,
+43.2 at 100, 41.9 at 150) that ends in the Helmholtz notch (7.3 dB at 250 Hz, -34.6 dB).
+The 3000 rpm WOT point is the single order-6 line at 149.9 Hz: 116.1 dB SPL / 102.1 dBA of
+a 116.1 / 102.36 total, with the next line (n12@300) 19.8 dB down.  At 6000 rpm the same
+frequency is the half-order n3 (104.7 SPL / 90.8 dBA) beside n6@300 (102.7 / 95.6).
+
+**Each candidate, at the preset's own operating point** (M = 0.089 at 3000 WOT, 0.197 at
+6000 WOT from `mdot_bank`/`T_port`; acoustic velocities from the linear solve):
+
+| mechanism | value at 3000 WOT / 150 Hz | `loss` | 3000 dBA | split | corr | pull rise |
+|---|---|---|---|---|---|---|
+| shipped (Kirchhoff only) | R_visc 179 Pa s/m^3 | 0.0 | 102.36 | 4.66 | +0.426 | 2.77 |
+| grazing-flow perforate (Rao & Munjal) | zeta_R 0.45 (0.93 at 6000) | 0.055 | < 0.1 dB | - | - | - |
+| same at 5x literature | zeta_R 2.3 | 0.3 | 102.23 | 3.60 | +0.370 | 1.83 |
+| neck orifice nonlinearity (Ingard & Ising, Cd 0.7, u_n 31 m/s) | 4192 Pa s/m^3 | 0.047 | 101.31 | 4.85 | +0.491 | 2.31 |
+| perforate hole nonlinearity (u_h 38 m/s) | 13.1 Pa s/m | 0.058 | (same row) | | | |
+| neck radiation end loss | 0.55 Pa s/m^3 | 6e-6 | 0 | | | |
+| cavity bulk absorption at Delany-Bazley magnitude (R_f 3 kPa s/m^2) | alpha(150) 2.8 Np/m | loss_a 6 | 93.31 | 4.08 | +0.696 | 3.12 |
+| perforate (0.3) + cavity (loss_a 6) | - | - | 97.10 | 2.72 | +0.541 | 2.42 |
+| perforate (0.6) + cavity (loss_a 8) | - | - | 98.30 | 1.36 | +0.545 | 2.31 |
+
+Verdict: the perforate and neck terms at literature magnitude are 5-10x too small to move
+the spectrum, are negligible (< 0.1 and -1.0 dBA), and where they do act they move the
+split, the pull rise and the correlation the wrong way.  **Nothing was added to the
+code.**  The cavity branch already carries the packing law; its fitted amplitude
+(alpha(1 kHz) 1.38 Np/m) implies R_f = 225 Pa s/m^2, below the Delany-Bazley validity
+bound and 10-50x below a real pack, and raising it to literature magnitude removes the
+3000 rpm hump but drops the measured 6000 rpm anchor 7 dB (99.82/90.23 vs 106.90/97.15).
+
+**Anchors unchanged** (no source file modified): 3000 WOT 102.36 dBA, 6000 WOT
+106.90/97.15, 8000 104.2, idle 68.8, 5925 no-load 92.23, split 4.66 dB, corr +0.426,
+check_audio pull rise 3.42 dBA / r -0.574, comb 4700 rpm +3.62 dB, 37.5 Hz pole 41.64 dB /
+13.83 dB/oct, SwRI 1.5x rms 4.91 (gate 6.0), `tests/recalibrate.py` 10 PASS / 0 FAIL,
+`tests/test_js_parity.py` OK, full suite 253 passed / 7 xfailed.
+
+**What actually differs from the measurement**: at 749.3 rpm the model matches the measured
+spectrum at both ends of the plateau (k6@37.5 Hz and k24@150 Hz) but is 5.6-11.6 dB too
+loud between 56 and 112 Hz (k12@75: 109.7 vs 98.1 measured).  That hump is a geometry /
+through-cavity coupling shape error, not an amplitude error, and it is what the
+`corr(rpm, dBA) > 0.9` gate is really asking for: lowering 1500-2000 rpm WOT without
+touching the 150 Hz line that the measurement pins at 749.3 rpm and at 6000 rpm n3.
