@@ -162,6 +162,11 @@ class FrameData:
     # per-frame direct-audio data (solver="td" and TDOptions.direct_audio):
     # list of dicts with the far-field one-cycle waveform at fs and its band edge
     td_direct: list = None
+    # optional audio-rate cycle-frequency trace (t_fine, f_cycle_fine) from a
+    # dynamic schedule (dynamics.py): synthesize() integrates the harmonic phase
+    # from it instead of interpolating fd.f_cycle between the coarse frames, so
+    # the crank-speed ripple is not aliased by the frame grid
+    fine: tuple = None
 
 
 def _flow_pulse_from_cycle(mdot_cycle, n_cyl):
@@ -937,18 +942,30 @@ def _render_batched(params, eng: EngineParams, sched, f_max, verbose=True):
                      flow_pulse=flow_b, flow_reps=float(n_cyl))
 
 
+def _attach_fine(fd, sched):
+    """Attach a dynamic schedule's audio-rate rpm trace to ``fd.fine``."""
+    fine = sched.get("fine") if isinstance(sched, dict) else None
+    if fine:
+        rf_ = np.asarray(fine["rpm"], float)
+        tf_ = np.arange(rf_.size) * float(fine.get("dt", 5e-4))
+        fd.fine = (tf_, np.maximum(rf_, 100.0) / 120.0)
+    return fd
+
+
 def render(params, schedule, fs=48000, frame_dt=0.02, f_max=7000.0, verbose=True,
            batch=None, solver="linear", tdopts=None):
     eng = engine_from_dict(params["engine"])
     sched = make_schedule(schedule, frame_dt) if isinstance(schedule, list) else schedule
     if solver == "td":
-        return _render_td(params, eng, sched, f_max, verbose=verbose, tdopts=tdopts)
+        return _attach_fine(_render_td(params, eng, sched, f_max, verbose=verbose,
+                                       tdopts=tdopts), sched)
     if solver != "linear":
         raise ValueError(f"unknown solver {solver!r} (use 'linear' or 'td')")
     if batch is None:
         batch = os.environ.get("EXHAUSTSIM_BATCH", "1") != "0"
     if batch:
-        return _render_batched(params, eng, sched, f_max, verbose=verbose)
+        return _attach_fine(_render_batched(params, eng, sched, f_max,
+                                            verbose=verbose), sched)
     tf = sched["t"]
     rpm_f = sched["rpm"].astype(float)
     load_f = np.clip(sched["load"].astype(float), 0.0, 1.5)
@@ -978,7 +995,7 @@ def render(params, schedule, fs=48000, frame_dt=0.02, f_max=7000.0, verbose=True
                    n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
                    mdot_bank=mdot_b, T_port=T_port_b,
                    flow_pulse=np.array(flow_rows), flow_reps=float(n_cyl))
-    return fd
+    return _attach_fine(fd, sched)
 
 
 def synthesize(fd: FrameData, fs=48000, f_max=7000.0, prune_db=-90.0, verbose=True,
@@ -996,7 +1013,12 @@ def synthesize(fd: FrameData, fs=48000, f_max=7000.0, prune_db=-90.0, verbose=Tr
     n_samp = int(round(duration * fs)) + 1
     ts = np.arange(n_samp) / fs
 
-    fcyc = np.interp(ts, fd.t, fd.f_cycle)
+    if fd.fine is not None:
+        # dynamic schedule: audio-rate crank-speed trace (carries the cycle
+        # ripple that the 20 ms frame grid would alias)
+        fcyc = np.maximum(np.interp(ts, fd.fine[0], fd.fine[1]), 0.05)
+    else:
+        fcyc = np.interp(ts, fd.t, fd.f_cycle)
     # integrate phase: Phi(t) = 2 pi int f_cycle dt
     dt = 1.0 / fs
     Phi = 2 * np.pi * np.cumsum(fcyc) * dt

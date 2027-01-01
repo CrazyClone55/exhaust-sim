@@ -771,3 +771,27 @@ sump) and `[estimated]` masses/thicknesses/damping.
 * **Known bias, not fitted:** the 0-D charge peaks at 30 bar at TDC (60-80 bar literature), so
   the force is ~2× low; the rigid-body modes use the compact monopole law where a dipole ∝ (ka)⁴
   applies.  Slice 2 (`docs/research/enginelab_upgrade3_notes.md` §7).
+
+## Upgrade 4 first slice: crank-speed dynamics, `--schedule dynamic` (2027-01-01)
+
+**Nothing recalibrated.**  This slice adds a new module and a new *schedule kind*; no
+anchor, source model, network, or noise parameter changed.  The four pre-existing renders
+keep their sha256 (`out/manifest.json`), `web/ref.json` and `LINEAR_SHA` are untouched, and
+`tests/test_dynamics.py` pins the md5 of `make_schedule` output for the idle / dyno / gears /
+json kinds so a regression in the existing schedule math fails fast.  `tests/recalibrate.py`
+stays 9 PASS / 1 FAIL (same 8000 rpm partial-load gate as before).
+
+What the new path was checked against instead (`docs/research/enginelab_upgrade4_notes.md`):
+
+| check | expectation | measured |
+|---|---|---|
+| torque-map interpolation (0.25 deg table vs 4x finer 0-D cycle) | small vs the ripple | 870/0 mean +0.013 N*m, rms 0.26 N*m = 0.14 % of 187 N*m p-p; 3000/1 rms 0.28 N*m = 0.05 % of 588 N*m p-p |
+| steady state, constant 100 N*m brake at WOT | integrated mean = static root | 6271.6 rpm vs 6264.3 rpm analytic (0.12 %) |
+| energy balance, 0.5 s pull 3000 -> 5032 rpm | d(0.5 J w^2) = W_ind - W_fric - W_load | 1.0 J residual on 11.2 kJ (0.01 %) |
+| idle 870 rpm, stock DMF (J = 0.125 kg*m^2) | ripple at 3/rev, no fake lope | 47.8 rpm p-p per firing interval, f_mod 43.3 Hz, FM index 0.055, 0.00 rpm net change between firing instants |
+| upshift ignition cut, 80 ms at 7504 rpm | -T_fric/J | -9680 rpm/s vs -9684 rpm/s prediction |
+| downshift rev-match blip, 4th -> 3rd | rpm reaches rpm * ratio_to / ratio_from | 5593 -> 7594 rpm (target 7593) |
+| dynamic renders | finite audio, no clipping | `out/dynamic_pull.wav` 6.8 s 109.2 dB / 97.4 dBA (peak -11.7 dBFS); `out/dynamic_shifts.wav` 5.25 s 107.6 dB / 99.6 dBA |
+
+The pull rate is still low by ~40 % because the 0-D charge peaks at 30 bar at TDC (210 N*m
+at 5000 vs 365 N*m real) — a source (Upgrade 1) gap, not a dynamics one.

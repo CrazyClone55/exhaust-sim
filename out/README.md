@@ -16,10 +16,12 @@ python3 tests/check_audio.py    # verify format, levels, spectrum, hashes vs man
 
 | file | schedule | dur (s) | tonal dB SPL / dBA | broadband dB SPL | total dB SPL / dBA | peak (dBFS) | bytes |
 |---|---|---|---|---|---|---|---|
-| `idle.wav` | idle 870 rpm, load 0 | 2.00 | 78.1 / 62.0 | -75.2 | 78.1 / 62.0 | -46.1 | 192046 |
-| `dyno_pull.wav` | 3rd gear, 1500→8000 rpm, WOT | 8.00 | 104.1 / 96.5 | 91.6 | 104.4 / 97.3 | -17.9 | 768046 |
-| `gears_2_3.wav` | 2nd then 3rd, WOT, 0.5 s lead-in | 7.80 | 104.4 / 97.7 | 93.3 | 104.8 / 98.5 | -17.6 | 748846 |
-| `wot_rpm_steps.wav` | 6 × 1.0 s WOT steps, 2000…8000 rpm | 6.00 | 104.2 / 96.9 | 92.6 | 104.5 / 97.7 | -18.2 | 576046 |
+| `idle.wav` | idle 870 rpm, load 0 | 2.00 | 87.7 / 68.8 | -72.9 | 87.7 / 68.8 | -36.6 | 192046 |
+| `dyno_pull.wav` | 3rd gear, 1500→8000 rpm, WOT (prescribed ramp) | 8.00 | 110.4 / 99.3 | 93.6 | 110.5 / 99.4 | -11.7 | 768046 |
+| `gears_2_3.wav` | 2nd gear pull 1500→8000, upshift, 3rd gear pull | 7.80 | 108.7 / 99.6 | 95.2 | 108.9 / 99.8 | -11.8 | 748846 |
+| `wot_rpm_steps.wav` | six 1 s WOT steps 2000…8000 rpm | 6.00 | 111.9 / 100.9 | 94.5 | 112.0 / 101.0 | -11.9 | 576046 |
+| `dynamic_pull.wav` | **dynamic** ω(t): idle → WOT pull → lift-off, 3rd | 6.80 | 109.2 / 97.4 | 93.6 | 109.4 / 97.7 | -11.7 | 652844 |
+| `dynamic_shifts.wav` | **dynamic** ω(t): 3rd pull → 3→4 upshift (80 ms cut) → 4th pull → 4→3 blip → 3rd pull → lift | 5.25 | 107.6 / 99.6 | 96.7 | 107.9 / 99.9 | -11.6 | 504044 |
 
 `spl_ref_db` is recorded per file in `out/manifest.json`; `out/manifest.json`
 also carries the preset sha256, the `sim.noise_k` used for each render, the
@@ -51,6 +53,23 @@ shelf put audible hiss/static above ~6 kHz at high rpm).
   103.3. Each step has a new pitch (n6 at 100/150/200/300/350/400 Hz) and a
   broadband flow-noise floor (its Strouhal peak moves up with flow; the broadband layer is ~14 dB under the tonal level at 6000 rpm WOT). The 6000 rpm step
   is the spectral reference: dominant peak 300 Hz = firing order n6.
+- **`dynamic_pull.wav`** — the first *dynamic* (crank-speed) render, Upgrade 4
+  slice 1: idle 1 s at 870 rpm, a 5 s WOT pull (3rd gear, 0-D gas torque map
+  with the 0.125 kg·m² stock dual-mass flywheel, Chen-Flynn friction, dyno
+  brake), then 0.8 s lift-off. The rpm is integrated, not prescribed: 870 →
+  8005 (ripple overshoot) → 2839 rpm at the end; duration 6.8 s.
+- **`dynamic_shifts.wav`** — dynamic shift transients: 3rd pull to 7504 rpm,
+  3→4 upshift (80 ms ignition cut, rpm falls -9680 rpm/s to 6736, then a 120 ms
+  clutch sync to 5527), 4th pull to 5593, 4→3 downshift rev-match blip to 7594
+  rpm, 3rd pull to 7708, lift-off; 5.25 s. The rpm ramps at the shifts are the
+  modeled ones (no prescribed schedule dipped there), and the overrun
+  afterfire/crackle follows the throttle cut.
+  Both are produced by `python3 -m exhaustsim sweep --schedule dynamic
+  --schedule-json out/dynamic_shifts.json`; `tests/dynamic_summary.py` prints
+  the event table and writes `out/dynamic_summary.csv` (10 ms blocks with the
+  ripple min/max envelope). `docs/research/enginelab_upgrade4_notes.md` has
+  the equations, constants and the idle-ripple numbers (47.8 rpm p-p per
+  firing interval at 870 rpm, no lope with the stock flywheel).
 
 ## Check status (`tests/check_audio.py`)
 

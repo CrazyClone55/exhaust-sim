@@ -670,3 +670,46 @@ exhaust-only grid omits (~0.6 dB / 4° on order 6). Full amplitude, 6000 rpm WOT
 device-agnostic tensors and numpy parity 1e-14–1e-20 (identical floors); on CPU it is
 ≈2× slower than numpy on the 968-cell grid (kernel-launch bound). The harvest loop still
 runs on numpy; `backend.td_advance` is the kernel-level hook for a CUDA path.
+
+## 9. Crank dynamics (`--schedule dynamic`, Upgrade 4 slice 1)
+
+`exhaustsim/dynamics.py` replaces a prescribed rpm schedule with the crank-speed
+equation
+
+```
+J_eff dω/dt = Σ_b T_gas(φ − φ_tdc,b ; rpm, load) − T_fric(rpm) − T_load(ω, gear, ...)
+```
+
+* `T_gas` is the 0-D cylinder gas torque `(p_cyl − p_amb) dV/dθ` (`mechanics.force_cycle`),
+  summed over the six cylinders at the current crank angle using `source.bank_tdc` phases
+  (firing order 1-5-3-6-2-4, 120°) → three pulses per revolution, six per 720° cycle.
+* `T_fric = FMEP(rpm)·V_d/(4π)` with `FMEP = 0.97 + 0.15x + 0.05x²` bar, `x = rpm/1000`
+  (`[estimated]`, the same Chen-Flynn law applied since Upgrade 2): 29.4 N·m at 870 rpm,
+  76.7 at 5000, 138.7 at 8000.
+* `J_eff = J_flywheel + J_rotating = 0.090 + 0.035 = 0.125 kg·m²` (`[estimated]` from the
+  measured 11.0 kg S54 dual-mass flywheel; `--flywheel light` → 0.035 + 0.035).
+* `T_load` is a dyno brake (`track` — a torque profile that follows a reference rpm ramp,
+  plus a 1.0 N·m/rpm speed-hold gain for `idle`/`hold`; `fixed` — constant torque) or the
+  vehicle road load (`vehicle`: gear ratio, 3.91 final drive, 0.330 m tyre, 1495 kg,
+  CdA 0.70 m², rolling resistance, 0.92 drivetrain efficiency, reflected wheel inertia).
+
+The 0-D cycle is not re-run per step. `GasTorqueMap` tabulates the summed trace on an
+(rpm, load) grid (11 × 3 = 33 `cylinder_cycle` solves, ~15 s), interpolates bilinearly in
+(rpm, load) and with periodic Catmull-Rom in crank angle (error vs a 4× finer cycle
+0.26 N·m rms at 870 rpm idle, 0.28 N·m at 3000 WOT, ≤ 0.14 % of the ripple p-p), and
+refreshes the active trace every 5° of crank at the current rpm. The angle is marched at
+0.25° per step and never wrapped. Output is a 5·10⁻⁵ s record of `(rpm, load, t_ind,
+t_fric, t_load)` from which `dynamic_schedule()` emits the ordinary 20 ms frame schedule
+(`t, rpm, load, gear`) plus a `fine` (0.5 ms cycle-frequency) trace. `sweep.synthesize`
+integrates the harmonic phase from `fine` when it is present, so the crank-speed ripple is
+not aliased by the 20 ms frame grid; without `fine` the phase is frame-interpolated
+exactly as before.
+
+Events (`--events JSON`): `idle`, `hold`, `pull`, `lift`, `upshift` (torque cut of `cut_ms`
+at load 0 then a `sync_ms` ramp to `rpm·ratio_to/ratio_from` in the new gear), `downshift`
+(rev-match throttle blip to the lower-gear rpm, then a throttle cut). With the stock DMF
+the 870 rpm idle ripples 47.8 rpm peak-to-peak inside each firing interval (±2.7 %,
+f_mod = 43.3 Hz = 3/rev, FM index 0.055 at the firing harmonic) but the speed at
+successive firing instants is identical (0.00 rpm net change): the 0-D map plus a heavy
+flywheel produces no lope, and none is added. A light flywheel (J = 0.070) gives 80
+rpm p-p. Numbers, labels and what a later slice adds: `docs/research/enginelab_upgrade4_notes.md`.

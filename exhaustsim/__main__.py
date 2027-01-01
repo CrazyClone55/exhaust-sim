@@ -7,6 +7,8 @@ Examples
   python -m exhaustsim sweep --schedule dyno --rpm 1500 8000 --dur 6 --out out/dyno.wav
   python -m exhaustsim sweep --schedule gears --gears 2,3,4 --out out/pull23.wav
   python -m exhaustsim sweep --schedule json --segments '[{"dur":2,"rpm":3000,"load":0.3}]'
+  python -m exhaustsim sweep --schedule dynamic --dyno-pull --rpm 1500 8000 --dur 5
+  python -m exhaustsim sweep --schedule dynamic --events '[{"type":"idle","dur":1},{"type":"pull","dur":4,"rpm_to":7800},{"type":"upshift","gear":4},{"type":"lift","dur":1}]'
   python -m exhaustsim sweep --preset mycar.json --no-noise --spl-ref 110
   python -m exhaustsim sweep --schedule dyno --dur 4 --out out/dyno.wav --csv out/dyno.csv
   python -m exhaustsim compare data/e46m3_stock.json other.json --out out/compare.csv
@@ -47,6 +49,45 @@ def sched_gears(ratios, gears, rpm_top, dur_pull, load=1.0, shift_dur=0.30,
                          "gear": gears[k + 1]})
             rpm = nxt
     return segs
+
+
+def build_dynamic(a, preset):
+    """Dynamic schedule dict (``dynamics.dynamic_schedule``) from the CLI flags.
+
+    Profiles: ``--events JSON`` (explicit event list), ``--dyno-pull`` (one
+    throttle pull from --rpm[0] to --rpm[1]), otherwise idle -> pull -> lift.
+    """
+    from . import dynamics as dy
+    if getattr(a, "flywheel", None):
+        preset.setdefault("engine", {})["flywheel"] = a.flywheel
+    eng = preset["engine"]
+    red = float(eng.get("redline_rpm", 8000.0))
+    r = list(a.rpm) if a.rpm else []
+    load = a.load if a.load is not None else 1.0
+    rpm0 = None
+    if getattr(a, "events", None):
+        ev = json.loads(a.events)
+    elif getattr(a, "dyno_pull", False):
+        rpm0 = r[0] if r else 1500.0
+        ev = dy.sched_dynamic_pull(preset, rpm1=(r[1] if len(r) > 1 else red),
+                                   dur=a.dur, load=load, gear=a.gear)
+    else:
+        ev = dy.sched_dynamic_default(preset, rpm0=(r[0] if r else None),
+                                      rpm1=(r[1] if len(r) > 1 else red),
+                                      dur=a.dur, load=load, gear=a.gear)
+    if rpm0 is None and r and ev and ev[0].get("type") not in ("idle", "hold"):
+        rpm0 = r[0]
+    quiet = bool(getattr(a, "quiet", False))
+    print(f"dynamic: {len(ev)} event(s), building the 0-D torque map ...")
+    fast = getattr(a, "dyn_fast", None)
+    tmap = dy.GasTorqueMap(preset, rpms=fast, loads=([0.0, 1.0] if fast else None),
+                           verbose=(not quiet))
+    sched = dy.dynamic_schedule(preset, ev, frame_dt=a.frame_dt, rpm0=rpm0, gear=a.gear,
+                                tmap=tmap, j_scale=float(getattr(a, "j_scale", 1.0) or 1.0),
+                                cut_ms=float(getattr(a, "cut_ms", 80.0) or 80.0),
+                                sync_ms=float(getattr(a, "sync_ms", 120.0) or 120.0),
+                                verbose=(not quiet))
+    return sched
 
 
 def build_schedule(a, preset):
@@ -94,9 +135,20 @@ def cmd_sweep(a):
     if getattr(a, "backend", None):
         bk.BACKEND = bk.detect_backend(a.backend)
     preset = json.load(open(a.preset))
-    segs = build_schedule(a, preset)
+    dyn = (getattr(a, "schedule", None) == "dynamic")
+    if dyn:
+        sched_obj = build_dynamic(a, preset)
+        segs = sched_obj
+    else:
+        segs = build_schedule(a, preset)
     t0 = time.time()
-    print(f"sweeping {len(segs)} segment(s), preset={preset.get('name', a.preset)}")
+    if dyn:
+        ne = len(sched_obj["dynamic"]["events"])
+        print(f"sweeping dynamic schedule ({ne} event(s), "
+              f"{sched_obj['dynamic']['duration_s']:.2f} s), "
+              f"preset={preset.get('name', a.preset)}")
+    else:
+        print(f"sweeping {len(segs)} segment(s), preset={preset.get('name', a.preset)}")
     solver = getattr(a, "solver", "linear") or "linear"
     fd = render(preset, segs, fs=a.fs, frame_dt=a.frame_dt, f_max=a.fmax,
                 verbose=(not bool(getattr(a, "quiet", False))),
@@ -162,7 +214,21 @@ def cmd_sweep(a):
     if fd.td_info is not None:
         info["wave_solver"] = "td"
         info["td"] = fd.td_info
-    info["schedule"] = segs
+    if dyn:
+        info["schedule"] = sched_obj["dynamic"]["events"]   # event table = rpm trace
+        info["dynamic"] = sched_obj["dynamic"]
+        sj = getattr(a, "schedule_json", None)
+        if sj:
+            js = {"t": [round(float(x), 4) for x in sched_obj["t"]],
+                  "rpm": [round(float(x), 2) for x in sched_obj["rpm"]],
+                  "load": [round(float(x), 3) for x in sched_obj["load"]],
+                  "gear": [int(x) for x in sched_obj["gear"]],
+                  "dynamic": sched_obj["dynamic"], "fine": sched_obj["fine"]}
+            os.makedirs(os.path.dirname(os.path.abspath(sj)), exist_ok=True)
+            json.dump(js, open(sj, "w"))
+            info["schedule_json"] = sj
+    else:
+        info["schedule"] = segs
     print(info["level_summary"])
     print(json.dumps(info, indent=2))
     return info
@@ -298,13 +364,30 @@ def main(argv=None):
     s = sub.add_parser("sweep", help="render a schedule to WAV")
     common(s)
     td_flags(s)
-    s.add_argument("--schedule", default="dyno", choices=["idle", "dyno", "gears", "json"])
+    s.add_argument("--schedule", default="dyno",
+                   choices=["idle", "dyno", "gears", "json", "dynamic"])
     s.add_argument("--rpm", type=float, nargs="+", default=None)
     s.add_argument("--dur", type=float, default=5.0, help="seconds per segment")
     s.add_argument("--load", type=float, default=None, help="0..1 (default 1.0, 0.0 for idle)")
     s.add_argument("--gear", type=int, default=3)
     s.add_argument("--gears", default="2,3", help="gear list for --schedule gears")
     s.add_argument("--segments", default="[]", help="JSON segment list")
+    s.add_argument("--dyno-pull", action="store_true", default=False,
+                   help="dynamic schedule: single dyno throttle pull only")
+    s.add_argument("--events", default=None,
+                   help="dynamic schedule: JSON event list (idle/hold/pull/lift/coast/upshift/downshift)")
+    s.add_argument("--cut-ms", type=float, default=80.0,
+                   help="dynamic upshift ignition/torque cut duration [ms] (default 80)")
+    s.add_argument("--sync-ms", type=float, default=120.0,
+                   help="dynamic upshift clutch speed-sync duration [ms] (default 120)")
+    s.add_argument("--flywheel", choices=["stock", "light"], default=None,
+                   help="dynamic: override the preset flywheel (stock DMF / 5.3 kg single-mass)")
+    s.add_argument("--j-scale", type=float, default=1.0,
+                   help="dynamic: scale the crank inertia (sensitivity tests)")
+    s.add_argument("--dyn-fast", type=float, nargs="+", default=None, metavar="RPM",
+                   help="dynamic: coarse torque-map rpm grid (e.g. 870 2000 4000 6000 8000)")
+    s.add_argument("--schedule-json", default=None, metavar="FILE",
+                   help="dynamic: write the emitted frame schedule JSON (t/rpm/load/gear + fine)")
     s.add_argument("--fs", type=int, default=48000)
     s.add_argument("--frame-dt", type=float, default=0.02)
     s.add_argument("--out", default="out/sweep.wav", help="output WAV path")

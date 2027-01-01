@@ -2146,7 +2146,11 @@ function aWeightDb(f){
 }
 function renderFrames(params,segs,frameDt,fMax,onProgress){
   const eng=engineFromDict(params.engine);
-  const sched=makeSchedule(segs,frameDt);
+  /* segs is a segment list (built here with makeSchedule) OR a frame schedule
+     object produced by `python -m exhaustsim sweep --schedule dynamic
+     --schedule-json FILE` (keys t/rpm/load/gear; the Python-side omega(t)
+     integration stays authoritative, the studio is a pure consumer) */
+  const sched=(segs&&segs.t)?segs:makeSchedule(segs,frameDt);
   const nfr=sched.t.length, fcyc=new Float64Array(nfr);
   let fmin=1e9;
   for(let i=0;i<nfr;i++){ fcyc[i]=Math.max(sched.rpm[i],100)/120; if(fcyc[i]<fmin) fmin=fcyc[i]; }
@@ -2379,7 +2383,8 @@ function buildControls(){
   fs.innerHTML=`<legend>Sweep</legend>
    <label class="row"><span>Mode</span><select id="schMode">
      <option value="idle">Idle</option><option value="dyno" selected>Dyno pull</option>
-     <option value="gears">Gear pulls</option></select></label>
+     <option value="gears">Gear pulls</option>
+     <option value="dynamic">Dynamic (import JSON)</option></select></label>
    <label class="row"><span>RPM from</span><input type="number" id="rpmLo" value="1500" step="100"></label>
    <label class="row"><span>RPM to</span><input type="number" id="rpmHi" value="8000" step="100"></label>
    <label class="row"><span>Seconds / segment</span><input type="number" id="segDur" value="3.0" step="0.5"></label>
@@ -2388,8 +2393,24 @@ function buildControls(){
    <div id="gearChips" style="margin:4px 0"></div>
    <label class="row"><span>Frame step (s)</span><input type="number" id="frameDt" value="0.05" step="0.01" min="0.01"></label>
    <label class="row"><span>Max harmonic (Hz)</span><input type="number" id="fMax" value="5000" step="500"></label>
-   <label class="row"><span>Sample rate</span><select id="fsSel"><option value="24000">24 kHz</option><option value="48000" selected>48 kHz</option></select></label>`;
+   <label class="row"><span>Sample rate</span><select id="fsSel"><option value="24000">24 kHz</option><option value="48000" selected>48 kHz</option></select></label>
+   <label class="row"><span>Dynamic schedule JSON</span><input type="file" id="dynFile" accept=".json"></label>
+   <div id="dynInfo" style="font:11px ui-monospace,monospace;color:#8b98a5">dynamic: none loaded (sweep --schedule dynamic --schedule-json FILE)</div>`;
   c.appendChild(fs);
+  const dynIn=$("dynFile");
+  if(dynIn) dynIn.addEventListener("change", async (ev)=>{
+    const f=ev.target.files[0]; if(!f) return;
+    try{
+      const o=JSON.parse(await f.text());
+      if(!o.t||!o.rpm||!o.load||!o.gear) throw new Error("not a frame schedule (t/rpm/load/gear)");
+      window.__dynSched=o;
+      const d=o.dynamic||{};
+      $("dynInfo").textContent="loaded "+o.t.length+" frames, "+o.t[o.t.length-1].toFixed(2)+" s"+
+        (d.rpm_start!=null?", "+Math.round(d.rpm_min)+"\u2013"+Math.round(d.rpm_max)+" rpm":"")+
+        (d.j_engine_kgm2!=null?", J="+d.j_engine_kgm2+" kg m\u00b2":"");
+      $("schMode").value="dynamic";
+    }catch(e){ $("dynInfo").textContent="error: "+e.message; }
+  });
   const ratios=(P.gearbox&&P.gearbox.ratios)||[4.23,2.53,1.67,1.23,1,0.83];
   const gc=fs.querySelector("#gearChips");
   ratios.forEach((r,i)=>{
@@ -2467,6 +2488,10 @@ function readControls(){
 }
 function buildScheduleFromUI(u){
   const ratios=(P.gearbox&&P.gearbox.ratios)||[4.23,2.53,1.67,1.23,1,0.83];
+  if(u.mode==="dynamic"){
+    if(!window.__dynSched) throw new Error("dynamic mode: load a schedule JSON produced by --schedule dynamic --schedule-json");
+    return window.__dynSched;
+  }
   if(u.mode==="idle") return [{dur:Math.max(u.dur,2),rpm:P.engine.idle_rpm,load:0,gear:1}];
   if(u.mode==="dyno") return [{dur:u.dur,rpm:[u.rpmLo,u.rpmHi],load:u.load,gear:u.gear}];
   // gears

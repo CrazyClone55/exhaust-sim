@@ -34,6 +34,18 @@ FRAME_DT = 0.02
 WOT_STEP_RPMS = [2000.0, 3000.0, 4000.0, 6000.0, 7000.0, 8000.0]
 WOT_SEGMENTS = [{"dur": 1.0, "rpm": r, "load": 1.0, "gear": 3} for r in WOT_STEP_RPMS]
 
+# Upgrade 4 slice 1 dynamic-shift profile: the 4th-gear pull stops at 5600 rpm so
+# the 4->3 blip lands at 7600 rpm (7600 < 8000 redline), then one more 3rd pull.
+DYNAMIC_SHIFT_EVENTS = [
+    {"type": "hold", "dur": 0.4, "rpm": 3000.0, "load": 1.0, "gear": 3},
+    {"type": "pull", "dur": 1.6, "rpm_to": 7500.0, "load": 1.0, "gear": 3},
+    {"type": "upshift", "gear": 4, "cut": 0.08, "sync": 0.12, "dur": 0.35},
+    {"type": "pull", "dur": 0.6, "rpm_to": 5600.0, "load": 1.0, "gear": 4},
+    {"type": "downshift", "gear": 3, "dur": 0.5, "blip": 1.0},
+    {"type": "pull", "dur": 1.0, "rpm_to": 7700.0, "load": 1.0, "gear": 3},
+    {"type": "lift", "dur": 0.8},
+]
+
 RENDERS = [
     {
         "name": "idle",
@@ -61,6 +73,24 @@ RENDERS = [
         "note": "6 x 1.0 s WOT steps at " + "/".join(f"{r:.0f}" for r in WOT_STEP_RPMS) + " rpm",
         "args": ["--schedule", "json", "--segments",
                  json.dumps(WOT_SEGMENTS, separators=(",", ":"))],
+    },
+    # --- Upgrade 4 slice 1: dynamic (omega(t)) schedules -------------------
+    {
+        "name": "dynamic_pull",
+        "path": "out/dynamic_pull.wav",
+        "note": "dynamic: idle 1 s at 870 -> WOT dyno pull to 8000 over 5 s (3rd) -> lift-off 0.8 s;"
+                " omega(t) from the 0-D torque map, stock DMF inertia",
+        "args": ["--schedule", "dynamic", "--dur", "5.0", "--load", "1.0", "--gear", "3",
+                 "--schedule-json", "out/dynamic_pull.json"],
+    },
+    {
+        "name": "dynamic_shifts",
+        "path": "out/dynamic_shifts.wav",
+        "note": "dynamic: 3rd-gear pull, 3->4 upshift (80 ms ignition cut), 4th pull,"
+                " 4->3 downshift rev-match blip, 3rd pull, lift-off",
+        "args": ["--schedule", "dynamic", "--events",
+                 json.dumps(DYNAMIC_SHIFT_EVENTS, separators=(",", ":")),
+                 "--schedule-json", "out/dynamic_shifts.json"],
     },
 ]
 

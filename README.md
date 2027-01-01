@@ -133,13 +133,20 @@ grid stays fast).
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--schedule` | `dyno` | `idle`, `dyno`, `gears` or `json` |
+| `--schedule` | `dyno` | `idle`, `dyno`, `gears`, `json` or `dynamic` (crank-speed integration, see below) |
 | `--rpm R [R ...]` | idle: 870; dyno: 1500 8000; gears: 1500 <redline> | one value = fixed rpm (idle), two = start and top rpm |
 | `--dur` | 5.0 | seconds per segment |
 | `--load` | 1.0, or 0.0 for `idle` | throttle 0..1 |
 | `--gear` | 3 | gear label for `dyno`, echoed in the schedule and CSV |
 | `--gears` | `2,3` | comma list for `--schedule gears` |
 | `--segments` | `[]` | JSON list of segments for `--schedule json`: `{"dur":s,"rpm":r|[r0,r1],"load":l|[l0,l1],"gear":int}` |
+| `--dyno-pull` | off | `dynamic`: one throttle pull `--rpm[0] -> --rpm[1]` for `--dur` s (otherwise idle -> pull -> lift-off) |
+| `--events` | none | `dynamic`: JSON event list `{"type":"idle|hold|pull|lift|upshift|downshift","dur":s,...}` (see `docs/physics.md` §Crank dynamics) |
+| `--cut-ms` / `--sync-ms` | 80 / 120 | `dynamic`: upshift ignition-cut length and clutch speed-sync ramp [ms] |
+| `--flywheel` | preset | `dynamic`: `stock` (dual-mass) or `light` (5.3 kg single-mass) crank inertia |
+| `--j-scale` | 1.0 | `dynamic`: scale the crank inertia (sensitivity) |
+| `--dyn-fast RPM ...` | full grid | `dynamic`: coarse 0-D torque-map rpm grid (e.g. `870 2000 4000 6000 8000`, 2 loads -> ~3x faster) |
+| `--schedule-json FILE` | none | `dynamic`: also write the emitted 20 ms frame schedule (`t/rpm/load/gear`, event table, `fine` 0.5 ms rpm trace) — load it in the studio |
 | `--fs` | 48000 | output sample rate |
 | `--frame-dt` | 0.02 | seconds per solver frame |
 | `--fmax` | 7000 | highest harmonic |
@@ -157,6 +164,18 @@ grid stays fast).
 | `--td-cycles` | 8 | TD cycles advanced per operating point (clamped up to `--td-min-cycles`) |
 | `--td-min-cycles` | 3 | TD minimum cycles per operating point |
 | `--td-tol` | 1e-3 | TD per-order cycle-to-cycle convergence tolerance (reported as `dA_max`; the run stops after `--td-cycles` regardless, `converged` flags whether it met the tolerance) |
+
+`--schedule dynamic` (Upgrade 4 slice 1) does not prescribe rpm — it integrates the crank
+`J dω/dt = Σ_b T_gas(φ; rpm, load) − T_fric(rpm) − T_load` from the 0-D cylinder's cycle
+torque map (J = 0.125 kg·m² stock DMF, Chen-Flynn friction, dyno brake or vehicle road load)
+and emits the same 20 ms frame schedule the other kinds produce, so the studio renders it
+unchanged.  `python3 -m exhaustsim sweep --schedule dynamic --dur 5 --out out/dynamic_pull.wav
+--schedule-json out/dynamic_pull.json` is an idle -> WOT pull -> lift-off; add
+`--events '[{"type":"hold","dur":0.4,"rpm":3000,"load":1,"gear":3},{"type":"pull","dur":1.6,
+"rpm_to":7500},{"type":"upshift","gear":4},{"type":"downshift","gear":3,"blip":1.0}]'` for
+shift transients.  Details, constants and ripple numbers:
+`docs/research/enginelab_upgrade4_notes.md`; renders `out/dynamic_pull.wav`,
+`out/dynamic_shifts.wav`.
 
 `python3 -m exhaustsim analyze [--rpm 6000] [--load 1.0] [--top 10] [--mic-dist M]
 [--mic-offset M]` — order spectrum, octave-band energies and total SPL/dBA at one

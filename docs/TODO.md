@@ -257,6 +257,43 @@ radiation (`exhaustsim/mechanics.py`, default ON).**  `docs/research/enginelab_u
   blocks (thin-wall box section ignores crank/bearing compliance); combustion-excitation
   variability, structure → tailpipe re-radiation, engine-bay shielding.
 
+**Status (2027-01-01) — Upgrade 4, slice 1 landed: crank-speed dynamics
+(`exhaustsim/dynamics.py`, `--schedule dynamic`).**
+`docs/research/enginelab_upgrade4_notes.md`.
+* **Model.**  `J_eff domega/dt = sum_b T_gas(phi - phi_tdc,b; rpm, load) - T_fric(rpm) -
+  T_load(omega, gear, ...)`, `J_eff = 0.125 kg*m^2` (0.090 DMF **[estimated]** from the
+  measured 11.0 kg S54 part + 0.035 rotating **[estimated]**), `T_fric` = the Upgrade 2
+  Chen-Flynn FMEP `0.97 + 0.15x + 0.05x^2` bar **[estimated]** (29.4 N*m at 870, 138.7 at
+  8000 rpm).  Crank marched at 0.25 deg on an (rpm, load) `GasTorqueMap` (11 x 3 = 33 0-D
+  cycles, ~15 s; Catmull-Rom in angle, trace refreshed every 5 deg, phase never wrapped).
+  Interpolation error vs a 4x finer cycle: 0.26 N*m rms at 870/0 (0.14 % of the 187 N*m
+  p-p ripple), 0.28 N*m at 3000/1.  Energy residual 1.0 J / 11.2 kJ (0.5 s pull), 5.4 J /
+  452 kJ (shift render).
+* **Idle (870 rpm, stock DMF).**  Mean 870.08 rpm, **47.8 rpm p-p inside each firing
+  interval** (+-2.7 %), f_mod 43.3 Hz = 3/rev, FM index 0.055 at the firing harmonic; net
+  change between successive firing instants **0.00 rpm** — no lope from the 0-D map +
+  stock flywheel (honest: the real S54 idles smooth).  `--flywheel light` (J 0.070):
+  80.0 rpm p-p, FM index 0.092.
+* **Transients.**  3->4 upshift at 7504 rpm, 80 ms ignition cut at load 0: -9680 rpm/s
+  (friction-only prediction -9684), sync to 5527 rpm; 4->3 downshift 5593 -> 7594 rpm by
+  the rev-match blip.  `--events JSON` = idle/hold/pull/lift/upshift/downshift (+ aliases),
+  `--dyno-pull`, `--cut-ms`, `--sync-ms`, `--j-scale`, `--flywheel`, `--dyn-fast`;
+  `--schedule-json FILE` writes the emitted frame schedule (+ `fine` 0.5 ms rpm trace).
+* **JS mirror: none needed.**  The Python side integrates omega(t) and emits the standard
+  20 ms frame schedule the studio already consumes; `sweep.render` attaches `fine` to
+  `FrameData` and `synthesize()` integrates the harmonic phase from it (no aliasing of the
+  43 Hz ripple by the frame grid; byte-identical when `fine` is absent).  Studio gains a
+  *Dynamic (import JSON)* schedule mode that only loads `out/dynamic_pull.json`.
+  Existing schedules/digests untouched (`tests/test_dynamics.py` pins md5 of idle/dyno/
+  gears/json `make_schedule` output; the four pre-existing renders keep their sha256).
+* **Renders.**  `out/dynamic_pull.wav` (6.8 s, 870 -> 8005 -> 2839 rpm, 109.2 dB / 97.4
+  dBA), `out/dynamic_shifts.wav` (5.25 s, 3000 -> 7708 -> 2738 rpm, 107.6 dB / 99.6 dBA),
+  `out/dynamic_summary.csv` via `tests/dynamic_summary.py`.
+* **Still open (slice 2):** drivetrain compliance (2-DOF crank-clutch-vehicle), DCT clutch
+  pressure/slip instead of the kinematic sync ramp, aero variants and a real trap-speed
+  check of the vehicle load model, ISC throttle-based idle instead of the speed-hold gain,
+  and the 0-D WOT torque gap (210 vs 365 N*m) that keeps pull acceleration ~40 % low.
+
 ## Deferred: technical review & work order (external review of `f55e48b`)
 Spec: `docs/research/technical_review_work_order.md` (user 2026-12-30). Triage after the
 current branches; reproduce each finding on HEAD before changing code. Headline items:
