@@ -204,6 +204,56 @@ def _intake_frame(params, eng, rpm, load, n_max, src=None):
     return intake_pressure(params, eng, float(rpm), float(load), int(n_max), src=src)
 
 
+def _mech_on(params) -> bool:
+    """True when the Upgrade-3 block/head structural path is enabled.
+
+    Default ON (``sim.mech_nvh`` absent or ``{"on": true}``); ``--no-mech-nvh``
+    (or ``sim.mech_nvh.on = false`` in a preset) switches it off.
+    """
+    raw = ((params or {}).get("sim", {}) or {}).get("mech_nvh")
+    if isinstance(raw, dict) and raw.get("on") is not None:
+        return bool(raw["on"])
+    return True
+
+
+def _x_total(params, src) -> float:
+    """Axial length [m] from the first primary to the tailpipe tips (geometry meta)."""
+    from .geometry import build_network
+    sim = (params or {}).get("sim", {}) or {}
+    T_amb = sim.get("T_amb_K", ph.T_AMB)
+    L_cool = cooling_length(sim, src["mdot_bank"])
+    op = OpPoint(rpm=0.0, load=0.0, mdot_bank=float(src["mdot_bank"]),
+                 T_port=float(src["T_port"]), T_amb=T_amb, L_cool=L_cool,
+                 wall_frac=float(sim.get("T_wall_frac", 0.0)))
+    return float(build_network(params, op, mode="sym")[3]["x_total"])
+
+
+def _mech_frame(params, eng: EngineParams, rpm, load, n_max, src=None, x_total=None,
+                force_scale: float = 1.0):
+    """Block/head structural-radiation mic harmonic pressure [Pa peak], index 0 = 0.
+
+    EngineLab Upgrade 3 slice 1 (:mod:`exhaustsim.mechanics`).  Zero (all orders)
+    unless ``sim.mech_nvh.on`` is true (default ON), and exactly zero when the
+    gas force is zero (overrun fuel cut is handled inside the 0-D cycle: no fuel
+    -> no Wiebe release, but the compression pressure still loads the block, so
+    "silent" means the *combustion* force is zero, not the pumping force).
+    Returned in the same complex harmonic domain as the exhaust and intake terms
+    so it sums phase-coherently, in Pa, before the synthesis/mastering stages.
+    """
+    if not _mech_on(params):
+        return np.zeros(n_max + 1, complex)
+    from . import mechanics
+    cyc = (src or {}).get("pulse")
+    if x_total is None:
+        if src is None or "mdot_bank" not in src:
+            src2 = bank_source(eng, rpm, load)
+        else:
+            src2 = src
+        x_total = _x_total(params, src2)
+    return mechanics.block_pressure(params, eng, float(rpm), float(load), int(n_max),
+                                    x_total=x_total, cyc=cyc, force_scale=force_scale)
+
+
 def _frame_transfer_single(params, eng: EngineParams, rpm, load, n_max):
     """One operating point: complex harmonic pressure (Pa peak at mic, both banks)."""
     src = bank_source(eng, rpm, load)
@@ -231,6 +281,7 @@ def _frame_transfer_single(params, eng: EngineParams, rpm, load, n_max):
                              sim=sim)
         if mode == "sym":
             signs = np.ones(len(tails))
+            x_tot = float(meta.get("x_total", 0.0))
         else:
             signs = np.array([t["side"] for t in tails], float)
         # Keep the per-primary transfer H (nf, nsrc, ntail): each primary runner
@@ -285,6 +336,10 @@ def _frame_transfer_single(params, eng: EngineParams, rpm, load, n_max):
     intk = _intake_frame(params, eng, rpm, load, n_max, src=src)
     if np.any(intk):
         out = out + intk
+    # EngineLab Upgrade 3 slice 1: block/head structural radiation, coherent in
+    # the same complex harmonic domain (Pa peak at the mic, index 0 = 0).
+    if _mech_on(params):
+        out = out + _mech_frame(params, eng, rpm, load, n_max, src=src, x_total=x_tot)
     return out
 
 
@@ -499,6 +554,17 @@ def td_frame(params, eng: EngineParams, rpm, load, n_max, tdopts=None, state=Non
                                           tol=float(opts.tol), stats=stats,
                                           verbose=bool(verbose), S0=S0)
     A = td.tail_far_field_harmonics(g, hinfo["A_uvol"], f_cycle, int(n_max), sim=sim)
+    # EngineLab Upgrade 3 slice 1: block/head structural radiation is a
+    # harmonic-domain additive term driven by the same 0-D cylinder force, so it
+    # rides along on the TD path too (same complex domain, same phases).
+    if _mech_on(params):
+        x_tot = None
+        try:
+            x_tot = float((g.meta.get("meta") or {}).get("x_total"))
+        except Exception:            # noqa: BLE001 -- grid without geometry meta
+            x_tot = None
+        A = A + _mech_frame(params, eng, rpm, load, int(n_max), src=src, x_total=x_tot,
+                            force_scale=(1.0 if amplitude_scale is None else float(amplitude_scale)))
     if getattr(opts, "direct_audio", False):
         wave, band_hz = td.td_direct_cycle_waveform(
             g, hinfo["uv_cycle"], f_cycle, fs=48000.0, sim=sim)

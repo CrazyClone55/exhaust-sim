@@ -829,6 +829,35 @@ the +2.4 dB of §7.9.1 is undone), idle 870/0 is 63.60 dBA, 8000 WOT 108.64 / 10
 97.01 / 90.81 (13.2 dB below WOT); the k12 = k6 ringing diagnosis of §7.9 and the `dphi` grid
 check of §7.9.1 are unaffected by the charge change (the network was not touched).
 
+### 7.9.3 Second source: the block and head radiate (Upgrade 3 slice 1, 2027-01-01)
+
+The mic pressure is no longer exhaust (plus intake) alone: `exhaustsim/mechanics.py`
+(`--mech-nvh`, default ON) adds a structural path in the same complex harmonic domain
+(`docs/research/enginelab_upgrade3_notes.md`).  Force per cylinder from the 0-D cycle:
+`A_p [p_cyl(theta) - p_amb] + m_recip r omega^2 (cos theta + lam cos 2 theta)`, plus the gas
+torque `(p - p_amb) dV/dtheta`; gas peak 5.8 / 17.3 / 17.4 / 16.0 kN and inertia peak
+0.24 / 2.9 / 11.5 / 20.5 kN at 870 / 3000 / 6000 / 8000 rpm (inertia overtakes gas at 8000).
+16-mode block + head + sump bank (plate / beam / thin-wall torsion frequencies, 2-5 %
+`[estimated]` damping, cast-iron block 48 kg `[literature]`, aluminium head and steel sump
+`[estimated]` masses), Branch-6 `modal_transfer` form, Maidanik σ, `Pi_rad` → `p_rms` at
+r = 4.910 m (block centre = `x_total` 3.826 m + `mic.dist` 1.0 m) with the `exterior.tail_factor`
+ground pattern and `exp(-i k r)`.
+
+Levels (SPL / dBA): block-only 73.65/48.95 (870/0), 81.43/49.13 (749.3/1), 84.52/75.13 (3000/1),
+91.46/86.55 (6000/1), 86.98/81.45 (8000/1), 72.65/67.35 (5925/0), 82.64/74.58 (8000/0) — i.e.
+**30 dB below the tailpipe at 3000 WOT, 15.6 dB at 6000, 21.7 dB at 8000, 8.7 dB at idle**.
+Totals: 870/0 80.01/63.68, 749.3/1 108.68/85.11, 3000/1 114.16/100.41, 6000/1 107.31/97.59,
+8000/1 109.06/104.37, 5925/0 98.50/91.50, 8000/0 96.64/90.61.  At idle the idle SPL falls 2.31 dB
+(63.60 → 63.68 dBA): the block is 3.83 m further from the mic, so the 43.5 Hz firing line is
+nearly a half wavelength out of phase with the tailpipe line — deterministic geometry, not a
+fit, and the reason the two paths must stay phase-coherent.  The 6000 rpm firing order (300 Hz)
+coincides with the 298.8 Hz side-wall panel mode, which carries 53 % of the radiated power
+there.  Uncertainties left for slice 2: the 0-D charge peaks at 30 bar at TDC (vs 60-80 bar
+`[literature]`) so the force is ~2× low; the rigid-body modes should radiate as dipoles
+(σ ∝ (ka)⁴) rather than the compact monopole law; the global bend/tors modes (2.4-8.0 kHz) are
+too stiff against the 150-600 Hz reported for inline-6 blocks.  Absolute block level ±6 dB;
+auto-exhaust and intake harmonics untouched.
+
 ## 8. Header primary length asymmetry (`header.primary_L`)
 
 All 6 presets now carry `header.primary_L = [316, 336, 296]` in `bank_a` cylinder order

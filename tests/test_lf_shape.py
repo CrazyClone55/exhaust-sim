@@ -76,6 +76,9 @@ def _preset(**mods):
     for blk in ("ground", "directivity", "intake"):
         if blk in p["sim"]:
             p["sim"][blk]["on"] = False
+    # ... and the Upgrade 3 block-radiation path (default ON, radiates crank
+    # orders through the non-uniform block modes): tests/test_mechanics.py.
+    p["sim"].setdefault("mech_nvh", {})["on"] = False
     for path, val in mods.items():
         d = p
         keys = path.split(".")

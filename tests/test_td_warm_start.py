@@ -285,6 +285,8 @@ def test_both_mode_tail_matches_sweep_frame(preset, eng, rpm, load, n_max):
     """mode='both' with the engine source == sweep._frame_transfer_single."""
     sim = copy.deepcopy(preset.get("sim", {}))
     sim["intake"] = {"on": False}
+    # network identity: the block-radiation path is not part of the tail field
+    sim.setdefault("mech_nvh", {})["on"] = False
     p2 = copy.deepcopy(preset)
     p2["sim"] = sim
     out_sweep = sweep._frame_transfer_single(p2, eng, rpm, load, n_max)

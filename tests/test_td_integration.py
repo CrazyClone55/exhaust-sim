@@ -73,9 +73,15 @@ TD_FAST = dict(dx=0.1, dx_dia=0.02, n_per_cycle=48, min_cycles=2, tol=1e-3)
 # `ve_curve` again and these two hashes are the pre-Upgrade-2 values again
 # (6000 7eddfe96..., 3000/0.5 86a2e36e...).  Nothing in the solver changed;
 # the lumped tract (`model="lumped"`, optional `flap`) is opt-in.
+# Re-pinned with EngineLab Upgrade 3 slice 1 (block / head structural
+# radiation, exhaustsim/mechanics.py, default ON via `--mech-nvh`): the tonal
+# level now sums the exhaust and structural harmonics phase-coherently
+# (6000/1.0 107.10 -> 107.31 dB SPL / 97.02 -> 97.59 dBA, 3000/0.5 106.72 ->
+# 106.81 dB SPL), plus the per-order worst/phase report lines print the new
+# total.  The linear network itself is unchanged.
 LINEAR_SHA = {
-    6000.0: "7eddfe9646693d95081f3394cbc142b09857d7a7a4eacfab869c848f8f09b8e2",
-    3000.0: "86a2e36e0374e36c7722d48d5e57db7a7aeb570aa4d68c4b15e40b1b0547a41c",
+    6000.0: "0e2e993101881cac758203f40a2e5ed869dd5f4b923e31209e3b6e594f70dec2",
+    3000.0: "8a5263920dd2a25daf65860803a7ab8b00d24208641ba52d24d8d0f6259398b4",
 }
 
 
@@ -416,6 +422,8 @@ def _graph_preset(branch: str):
     ex["header"]["primary_L"] = 316.0
     ex["header"].pop("primary_spread_mm", None)
     ex["muffler"]["enabled"] = False
+    # the live-order filter below assumes the exhaust-only comb
+    p["sim"].setdefault("mech_nvh", {})["on"] = False
     elems = [
         {"type": "duct", "a": "r_in", "b": "r_m", "L": 150.0, "d": 57.0,
          "nseg": 2, "loss_a": 0.0, "loss_p": 0.0},

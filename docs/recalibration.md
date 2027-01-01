@@ -732,3 +732,42 @@ rebuilt, `web/ref.json` re-baselined with `web/ref.py` for that reason.
   6000 WOT broadband target in `tests/test_noise.py` back to 95.7 dB (0.1163 kg/s); the lumped
   tests became an explicit `intake_model="lumped"` fixture (`eng_l`, `eng_flap`).  Full suite
   `pytest -q`: **282 passed, 9 xfailed** (278 at slice 1 + 4 new intake tests), exit 0.
+
+## Upgrade 3 first slice: block / head structural radiation (2027-01-01)
+
+`exhaustsim/mechanics.py` adds a second, purely structural source of mic pressure, summed
+coherently with the exhaust and intake harmonics (`docs/research/enginelab_upgrade3_notes.md`).
+Default ON (`--mech-nvh`, opt-out `--no-mech-nvh` / `sim.mech_nvh.on = false`).  Nothing was
+fitted: the only inputs are the 0-D cycle (unchanged), the engine geometry (bore, stroke, rod
+ratio, firing order), `[literature]` material properties (cast-iron block, aluminium head, steel
+sump) and `[estimated]` masses/thicknesses/damping.
+
+| point (SPL / dBA) | exhaust only | block only | total |
+|---|---|---|---|
+| 870 / 0.0 | 82.32 / 63.60 | 73.65 / 48.95 | 80.01 / 63.68 |
+| 749.3 / 1.0 | 108.82 / 85.13 | 81.43 / 49.13 | 108.68 / 85.11 |
+| 3000 / 1.0 | 114.09 / 100.31 | 84.52 / 75.13 | 114.16 / 100.41 |
+| 6000 / 1.0 | 107.10 / 97.02 | 91.46 / 86.55 | 107.31 / 97.59 |
+| 8000 / 1.0 | 108.64 / 103.98 | 86.98 / 81.45 | 109.06 / 104.37 |
+| 5925 / 0.0 | 98.49 / 91.48 | 72.65 / 67.35 | 98.50 / 91.50 |
+| 8000 / 0.0 | 97.01 / 90.81 | 82.64 / 74.58 | 96.64 / 90.61 |
+
+* **Ordering** (the sanity check): the block sits 30 dB (3000 WOT), 15.6 dB (6000) and 21.7 dB
+  (8000 WOT) below the tailpipe but only 8.7 dB below at idle — the block share is largest at
+  idle, as in the literature.  The idle SPL drops 2.31 dB because the block centre is 3.83 m
+  further from the mic than the tailpipe tip, so the 43.5 Hz firing line arrives near half a
+  wavelength out of phase (dBA +0.08 only).
+* **`tests/recalibrate.py`: 9 PASS / 1 FAIL** (report `tests/recalib_report.txt`) — the same
+  load-sweep gate fails as before (3000 worst fall −2.2 dB, 6000 +1.0, 8000 +2.9).  6000 rpm WOT
+  107.3 / 97.6 (measured 107.5 / 97.2 ± 1.5, PASS), 8000 WOT 104.4 dBA, 5925/0 91.5 dBA
+  (+1.5 dB of the 90 dBA anchor, PASS), idle 63.7 dBA (PASS), 8000 load-0 split 13.8 dB (PASS).
+* **Parity / pins:** the JS mirror `mechFrame` in `web/studio_template.html` reproduces the
+  Python totals (node A/B 870 0 80.01, 3000 1 114.16, 6000 1 107.31); `web/studio.html` rebuilt;
+  `web/ref.json` re-baselined with the new default; `LINEAR_SHA` (6000 `0e2e9931…`, 3000/0.5
+  `8a526392…`) and the Nissan analyze digest (`d090304f…`) re-pinned with the reason recorded in
+  the tests; the exhaust-only identity tests (`test_pulse`, `test_half_orders`, `test_lf_shape`,
+  `test_td_warm_start`, `test_graph_side_branch_small_amplitude_parity`) switch `mech_nvh.on`
+  off explicitly.  Full suite `pytest -q`: **297 passed, 9 xfailed**, exit 0.
+* **Known bias, not fitted:** the 0-D charge peaks at 30 bar at TDC (60-80 bar literature), so
+  the force is ~2× low; the rigid-body modes use the compact monopole law where a dipole ∝ (ka)⁴
+  applies.  Slice 2 (`docs/research/enginelab_upgrade3_notes.md` §7).

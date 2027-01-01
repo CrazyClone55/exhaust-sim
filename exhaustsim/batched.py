@@ -711,4 +711,17 @@ def transfer_batch(params, eng, rpms, loads, n_maxs, src, backend=None, verbose=
                   "cyl_amp": src["cyl_amp"], "cyl_amp_b": src["cyl_amp_b"]}
             out[i] = out[i] + _intake_frame(params, eng, float(rpms[i]),
                                             float(loads[i]), int(n_maxs[i]), src=sp)
+    # EngineLab Upgrade 3 slice 1: block/head structural radiation, summed in the
+    # same complex harmonic domain as the exhaust/intake frames (default ON).
+    from .sweep import _mech_frame, _mech_on, _x_total
+    if _mech_on(params):
+        from . import mechanics as _mx
+        pulse = src.get("pulse")
+        for i in range(P):
+            cyc = _mx.cyc_at(pulse, i) if pulse is not None else None
+            spi = {"mdot_bank": float(src["mdot_bank"][i]), "T_port": float(src["T_port"][i])}
+            if cyc is not None:
+                spi["pulse"] = cyc
+            out[i] = out[i] + _mech_frame(params, eng, float(rpms[i]), float(loads[i]),
+                                          int(n_maxs[i]), src=spi, x_total=_x_total(params, spi))
     return out

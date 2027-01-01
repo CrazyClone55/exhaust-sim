@@ -223,6 +223,40 @@ default flipped back to the static measured charge.**  `docs/research/enginelab_
 * **Still open:** 1-D runner waves (ram peak rpm, low-rpm collapse), a real two-duct DISA
   network instead of a length step, time-resolved `P_pl`, real S54 cam/airbox geometry.
 
+**Status (2027-01-01) — Upgrade 3, slice 1 landed: engine-block / cylinder-head structural
+radiation (`exhaustsim/mechanics.py`, default ON).**  `docs/research/enginelab_upgrade3_notes.md`.
+* **Model.**  Per-cylinder force `A_p [p_cyl(theta) - p_amb] + m_recip r omega^2 (cos theta +
+  lam cos 2 theta)` from the converged 0-D cycle (closed phase re-integrated with the same Wiebe,
+  open phase from `cyc["p_cyl"]`) plus the gas torque `(p - p_amb) dV/dtheta`; 16-mode block +
+  head + pan bank (2 rigid, 2 bend, 2 tors, 4 side-wall, 4 head, 2 pan) with frequencies from
+  plate / beam / thin-wall torsion formulas, 1-3 % `[estimated]` damping; `H(f)` = the Branch-6
+  `shell_vib.modal_transfer` form (`mechanics.modal_transfer`); radiation chain `sigma` →
+  `Pi_rad` → `p_rms` (2π half-space, `exterior.tail_factor` ground pattern) → `1/r` and `exp(-i k r)`
+  at r = 4.910 m (block centre = `x_total + mic.dist`).  Firing phases reused from
+  `source.bank_tdc` (1-5-3-6-2-4, 120°).  `m_recip` 0.483 kg and all structure masses/thicknesses
+  are `[estimated]` except the S54 cast-iron block ≈ 48 kg `[literature]`.  No fitted gain.
+* **Result.**  Block-only vs tailpipe at the mic: **−30 dB at 3000 WOT, −15.6 dB at 6000, −21.7 dB
+  at 8000 WOT, −8.7 dB at idle** (870/0) — block share largest at idle, as in the literature.
+  Total SPL / dBA: 870/0 80.01/63.68; 749.3/1 108.68/85.11; 3000 WOT 114.16/100.41; 6000 WOT
+  107.31/97.59; 8000 WOT 109.06/104.37; 5925/0 98.50/91.50; 8000/0 96.64/90.61.  Idle SPL drops
+  2.3 dB (block 3.83 m further → 43.5 Hz firing line near antiphase: a geometric comb, dBA +0.08).
+  Silence exact: `force_scale = 0` or a zero force trace gives `np.all(p == 0.0)`.
+* **Integration.**  `--mech-nvh` / `--no-mech-nvh`, `sim.mech_nvh.on`, added in the same complex
+  harmonic domain as exhaust + intake (phase-coherent, before mastering/envelope).  TD path scales
+  the force with `amplitude_scale`.  JS mirror `mechFrame` in `web/studio_template.html`
+  (rebuilt `web/studio.html`), `web/ref.json` re-baselined, `LINEAR_SHA` + the Nissan analyze
+  digest re-pinned; the tests that pin exhaust-only identities (pulse / half-orders / lf-shape /
+  td-warm-start / graph side branch / harnesses) now switch `sim.mech_nvh.on = false` explicitly.
+* **Gates.**  Full suite `pytest -q`: **297 passed, 9 xfailed**, exit 0 (`/tmp/gate_el3.txt`)
+  (282 + 15 new `tests/test_mechanics.py`); `tests/recalibrate.py` **9 PASS / 1 FAIL** (same
+  load-sweep gate as before).
+* **Still open (slice 2):** the 0-D charge peaks at 30 bar at TDC vs 60-80 bar literature (force
+  ~2× low, block level likely ~6 dB low; fuel cut does not silence the block); rigid-body modes
+  should radiate as dipoles (σ ∝ (ka)⁴) — the compact monopole law over-predicts the idle rigid
+  share by ~12 dB; global bend/tors modes land at 2.4-8 kHz vs 150-600 Hz reported for inline-6
+  blocks (thin-wall box section ignores crank/bearing compliance); combustion-excitation
+  variability, structure → tailpipe re-radiation, engine-bay shielding.
+
 ## Deferred: technical review & work order (external review of `f55e48b`)
 Spec: `docs/research/technical_review_work_order.md` (user 2026-12-30). Triage after the
 current branches; reproduce each finding on HEAD before changing code. Headline items:

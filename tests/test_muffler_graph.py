@@ -375,6 +375,11 @@ def test_non_topology_preset_hash_is_unchanged():
     cut): at 6000 rpm WOT the nissan charge is unchanged (x_man == 1) but
     eta = 0.3934 (1 - X_res) replaces the constant 0.38, so T_port and the
     pulse moved.  Geometry, network, packing untouched.
+    d090304f… after EngineLab Upgrade 3 slice 1 added the default-ON block /
+    head structural radiation term (exhaustsim/mechanics.py, `--mech-nvh`):
+    the analyze JSON levels are the coherent sum of the tailpipe and the
+    structure, so every tonal level moves; geometry, network, packing and the
+    legacy chain are untouched.
     """
     preset = ROOT / "data" / "nissan_vq35de_350z_stock.json"
     env = {"PYTHONPATH": str(ROOT), "PATH": "/usr/local/bin:/usr/bin:/bin"}
@@ -382,7 +387,7 @@ def test_non_topology_preset_hash_is_unchanged():
         [sys.executable, "-m", "exhaustsim", "analyze", "--preset", str(preset),
          "--rpm", "6000", "--load", "1.0"], cwd=str(ROOT), env=env)
     h = hashlib.sha256(out).hexdigest()
-    assert h == "287b316d55b85299dbf4b3540de4042b740ac739c2fab550ed02a73b25e08a48", h
+    assert h == "d090304f4ee9af5b40a9c2d2882150c669701e32592032f1d46157957f2a8839", h
 
 
 def test_scalar_header_is_identical_to_repeated_list():

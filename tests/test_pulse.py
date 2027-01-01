@@ -172,7 +172,13 @@ def test_mdot_bank_matches_geometric_estimate():
 # 3. firing dispersion (opt-in, default 0)
 # ---------------------------------------------------------------------------
 def _bank(eng, rpm=6000.0, load=1.0, nmax=60):
-    A = sweep._frame_transfer(STOCK, eng, rpm, load, nmax, {})
+    # Upgrade 3 block radiation is default ON and radiates the crank orders
+    # (1, 2, 4, 5 x) through the non-uniform block mode shapes; these tests
+    # pin the exhaust-source / network algebra, so it is switched off here
+    # (see tests/test_mechanics.py for the structural path).
+    p = copy.deepcopy(STOCK)
+    p.setdefault("sim", {}).setdefault("mech_nvh", {})["on"] = False
+    A = sweep._frame_transfer(p, eng, rpm, load, nmax, {})
     return np.array([A[n] for n in range(nmax + 1)])
 
 

@@ -57,7 +57,12 @@ MEAS_FRAC_75 = 0.542
 
 
 def _preset(**mods):
+    # Upgrade 3 block radiation is default ON and radiates the crank orders
+    # (1, 2, 4, 5 x) through the non-uniform block mode shapes; these tests
+    # pin the exhaust-source / network algebra, so it is switched off here
+    # (see tests/test_mechanics.py for the structural path).
     p = copy.deepcopy(STOCK)
+    p.setdefault("sim", {}).setdefault("mech_nvh", {})["on"] = False
     for path, val in mods.items():
         d = p
         keys = path.split(".")
@@ -69,6 +74,10 @@ def _preset(**mods):
 
 def _half_fraction(p, rpm, load, kmax):
     """Power fraction on n % 3 != 0 from report.harmonics (radiated at 1 m)."""
+    p = copy.deepcopy(p)
+    # exhaust-only: the default-ON block-radiation path (Upgrade 3) radiates
+    # crank orders through the non-uniform block modes (tests/test_mechanics.py)
+    p.setdefault("sim", {}).setdefault("mech_nvh", {})["on"] = False
     eng = engine_from_dict(p["engine"])
     _fc, nmax, g = report.harmonics(p, eng, rpm, load, fmax=4000.0)
     a = np.abs(np.asarray(g)[1:nmax + 1]) / np.sqrt(2.0)

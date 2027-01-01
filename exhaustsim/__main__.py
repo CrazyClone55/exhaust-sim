@@ -238,6 +238,21 @@ def cmd_presets(a):
                 print(f"{fn:28s} (unreadable: {e})")
 
 
+def _preset_mech_off(preset_path):
+    """Write a copy of the preset with ``sim.mech_nvh.on = false``; return its path.
+
+    Implements ``--no-mech-nvh`` for every subcommand that takes ``--preset``
+    without touching the on-disk preset.
+    """
+    import tempfile
+    d = json.load(open(preset_path))
+    d.setdefault("sim", {}).setdefault("mech_nvh", {})["on"] = False
+    tmp = tempfile.NamedTemporaryFile("w", suffix=".json", prefix="preset_nomech_", delete=False)
+    json.dump(d, tmp)
+    tmp.close()
+    return tmp.name
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="exhaustsim", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -246,6 +261,11 @@ def main(argv=None):
     def common(p, fmax=7000.0, fmax_help="highest harmonic [Hz]"):
         p.add_argument("--preset", default=DEF_PRESET, help="vehicle preset JSON")
         p.add_argument("--fmax", type=float, default=fmax, help=fmax_help)
+        p.add_argument("--mech-nvh", dest="mech_nvh", action="store_true", default=True,
+                       help="add the engine block / cylinder-head structural-radiation path "
+                            "(EngineLab Upgrade 3 slice 1; default ON)")
+        p.add_argument("--no-mech-nvh", dest="mech_nvh", action="store_false",
+                       help="disable the block/head structural-radiation path")
 
     def td_flags(p):
         p.add_argument("--solver", choices=["linear", "td"], default="linear",
@@ -371,6 +391,8 @@ def main(argv=None):
     sc.set_defaults(func=report.cmd_scan)
 
     args = ap.parse_args(argv)
+    if getattr(args, "mech_nvh", True) is False:
+        args.preset = _preset_mech_off(args.preset)
     args.func(args)
 
 

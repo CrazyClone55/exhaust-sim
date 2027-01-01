@@ -813,7 +813,7 @@ function exhaustPulseCyl0d(e,rpm,load){
   let m_res=0.0, T_res=e.T_intake, T_port=Math.max(e.T_intake,C0D.T_PORT_MIN), eta=0.0;
   const histM=[], histT=[];
   let mdot=null, mdot_out=null, mdot_in=null, T_evc=0, m_evo=0, T_evo=0, p_evo=0;
-  let n_iter=0;
+  let n_iter=0, T_ivc=0, p_cyl=null, m_trap_v=0, q_tot_v=0;
   for(let it=0; it<C0D.NCYC; it++){
     n_iter=it+1;
     if(trInt&&n_bal<C0DI.NBAL&&(bal_key===null||
@@ -824,11 +824,12 @@ function exhaustPulseCyl0d(e,rpm,load){
       m_fresh=cut?m_air:m_air*fr; m_fuel_in=cut?0.0:m_air*(fr-1.0);
       bal_key=[m_res,T_res]; n_bal++;
     }
-    const m_trap=m_fresh+m_res;
+    const m_trap=m_fresh+m_res; m_trap_v=m_trap;
     const x_res=m_res/m_trap;
     eta=c0dEta(x_res,fr,cut);
     let ma=m_air, mf=m_fuel_in, mb=m_res;
     let T=(m_fresh*e.T_intake+m_res*T_res)/m_trap;
+    T_ivc=T;
     // ---- closed: IVC -> TDC ----
     let th=C0D.THETA_IVC;
     for(let k=0;k<nA;k++){
@@ -844,7 +845,7 @@ function exhaustPulseCyl0d(e,rpm,load){
       th+=dA;
     }
     // ---- closed: TDC -> EVO (burn + expansion) ----
-    const mf_soc=mf, q_tot=mf_soc*C0D.LHV*eta, fac=omega*180/Math.PI;
+    const mf_soc=mf, q_tot=mf_soc*C0D.LHV*eta, fac=omega*180/Math.PI; q_tot_v=q_tot;
     th=0.0;
     for(let k=0;k<nExp;k++){
       const th_n=(k+1)/nExp*phi_o, dth=th_n-th, dt=dth*Math.PI/180/omega, th_m=0.5*(th+th_n);
@@ -876,6 +877,7 @@ function exhaustPulseCyl0d(e,rpm,load){
     const fax=ma/m_evo, ffx=mf/m_evo, fbx=mb/m_evo;
     // ---- exhaust valve event ----
     mdot=new Float64Array(n_ev); mdot_out=new Float64Array(n_ev); mdot_in=new Float64Array(n_ev);
+    p_cyl=new Float64Array(n_ev); p_cyl[0]=p_evo;
     let th2=phi_o, w_out_sum=0.0, T_port_sum=0.0, T_pgas=T_port;
     let a_snd=Math.sqrt(gamma*R*Math.max(T,200.0));
     for(let k=0;k<n_ev-1;k++){
@@ -948,12 +950,14 @@ function exhaustPulseCyl0d(e,rpm,load){
       mdot[k+1]=(acc_o-acc_i)/acc_t;
       mdot_out[k+1]=acc_o/acc_t;
       mdot_in[k+1]=acc_i/acc_t;
+      p_cyl[k+1]=(ma+mf+mb)*R*T/volDvol(th2)[0];
       T_port_sum+=acc_mt;
       w_out_sum+=acc_o;
     }
     mdot[0]=mdot[1]; mdot[n_ev-1]=mdot[n_ev-2];
     mdot_out[0]=mdot_out[1]; mdot_out[n_ev-1]=mdot_out[n_ev-2];
     mdot_in[0]=mdot_in[1]; mdot_in[n_ev-1]=mdot_in[n_ev-2];
+    p_cyl[0]=p_cyl[1]; p_cyl[n_ev-1]=p_cyl[n_ev-2];
     T_port=Math.max(T_evo,C0D.T_PORT_MIN);
     // ---- EVC -> IVC recompression ----
     const m_res_new=ma+mf+mb;
@@ -996,7 +1000,8 @@ function exhaustPulseCyl0d(e,rpm,load){
   }
   return {phi,mdot,mdot_out,mdot_in,udot,mass_cycle:mass,T_port,p_port,rho_port,ve,
           dphi:dphi_e,n_iter,p_evo,T_evo,eta:eta,x_res:(m_res/(m_fresh+m_res)),
-          fuel_cut:cut,x_man:thr.x,m_air:m_air,m_fresh:m_fresh};
+          fuel_cut:cut,x_man:thr.x,m_air:m_air,m_fresh:m_fresh,
+          p_cyl,T_ivc,phi_o,phi_c,m_trap:m_trap_v,q_tot:q_tot_v};
 }
 function bankSource(e,rpm,load,nmax){
   const pulse=exhaustPulse(e,rpm,load);
@@ -1039,7 +1044,7 @@ function bankSource(e,rpm,load,nmax){
     Ur[n]=2*sr/N; Ui[n]=2*si/N;
   }
   const mdot_bank=pulse.mass_cycle*e.bank_a.length*(rpm/120);
-  return {Ur,Ui,tdc,amp,tdcB,ampB,nM,mdot_bank,T_port:pulse.T_port,p_port:pulse.p_port,ve:pulse.ve,mass_cycle:pulse.mass_cycle};
+  return {Ur,Ui,tdc,amp,tdcB,ampB,nM,mdot_bank,T_port:pulse.T_port,p_port:pulse.p_port,ve:pulse.ve,mass_cycle:pulse.mass_cycle,pulse};
 }
 
 /* ---------------- network ---------------- */
@@ -1707,6 +1712,313 @@ function intakeFrame(params,eng,rpm,load,nmax,src){
 }
 
 /* one operating point: complex harmonic amplitudes at mic [Pa peak] per frame */
+/* ============================================================================
+   EngineLab Upgrade 3 slice 1 -- engine block / cylinder-head structural
+   radiation.  JS mirror of exhaustsim/mechanics.py (see
+   docs/research/enginelab_upgrade3_notes.md): per-cylinder piston gas force
+   + reciprocating inertia force -> block/head/sump 16-mode modal bank ->
+   surface velocity -> radiated power (Maidanik panel / compact sigma) ->
+   mic pressure with 1/r spreading, ground pattern and path delay r/c.
+   Complex harmonic convention matches the exhaust path (so it adds
+   coherently); zero combustion/gas force -> every harmonic exactly 0.
+   ========================================================================== */
+const MECH_C=343.0, MECH_RHO=density(P_ATM,T_AMB), MECH_IVC=588.0;
+const MECH_DEF={on:true,piston_kg:0.30,rod_kg:0.55,rod_recip_frac:1/3,block_kg:48.0,
+  head_kg:25.0,pan_kg:3.5,block_wall_m:0.006,head_plate_m:0.010,pan_m:0.0015,
+  wall_height_m:0.20,block_width_m:0.22,pan_bays:3,zeta_global:0.02,zeta_side:0.03,
+  zeta_head:0.02,zeta_pan:0.05,z_block_m:0.45,mic_c_air:343.0,dp_mass_frac:0.5};
+const MECH_IRON={E:100.0e9,rho:7150.0,nu:0.26};
+const MECH_AL={E:70.0e9,rho:2680.0,nu:0.33};
+const MECH_ST={E:210.0e9,rho:7850.0,nu:0.30};
+function mechCfg(params){
+  const raw=((params||{}).sim||{}).mech_nvh||{};
+  const c=Object.assign({},MECH_DEF);
+  for(const k in raw){ if(raw[k]!==null&&raw[k]!==undefined) c[k]=raw[k]; }
+  return c;
+}
+function mechVolDvol(e,thDeg){
+  const ap=Math.PI*e.bore*e.bore/4, vd=ap*e.stroke, vc=vd/(e.cr-1);
+  const r=e.stroke/2, lc=e.rod_ratio*e.stroke;
+  const th=(((thDeg%360)+360)%360)*Math.PI/180;
+  const sn=Math.sin(th), cs=Math.cos(th), q=Math.sqrt(lc*lc-r*sn*r*sn);
+  const V=vc+ap*((r+lc)-(r*cs+q));
+  const ds=-r*sn-r*r*sn*cs/q;
+  return [V,-ap*ds];
+}
+function mechResample(xs,ys,x){
+  const n=xs.length;
+  if(x<=xs[0]) return ys[0];
+  if(x>=xs[n-1]) return ys[n-1];
+  let lo=0, hi=n-1;
+  while(hi-lo>1){ const mid=(lo+hi)>>1; if(xs[mid]<x) lo=mid; else hi=mid; }
+  const t=(x-xs[lo])/(xs[hi]-xs[lo]);
+  return ys[lo]+t*(ys[hi]-ys[lo]);
+}
+function mechPressureTrace(e,cyc,rpm){
+  const dphi=e.dphi, N=Math.round(720/dphi);
+  const theta=new Float64Array(N), p=new Float64Array(N);
+  for(let k=0;k<N;k++){ theta[k]=k*dphi; p[k]=cyc.p_port; }
+  const omega=Math.max(rpm,100)*2*Math.PI/60, degOm=omega*180/Math.PI;
+  const m=cyc.m_trap, q_tot=cyc.q_tot, phi_o=cyc.phi_o;
+  const cv=R_AIR/(GAMMA-1);
+  const rhs=(th,T)=>{
+    const vv=mechVolDvol(e,th);
+    const pp=m*R_AIR*T/vv[0];
+    let qr=0.0;
+    if(th>0.0&&th<phi_o) qr=c0dWiebeDx(th)*degOm;
+    return (-pp*vv[1]*omega+q_tot*qr)/(m*cv);
+  };
+  let T=cyc.T_ivc;
+  const h=dphi, dt=h*Math.PI/180/omega;
+  // (a) EVC -> IVC isentropic recompression: IVC -> 720
+  let th=MECH_IVC;
+  const n_a=Math.round((720.0-MECH_IVC)/h);
+  for(let k=0;k<n_a;k++){
+    const k1=rhs(th,T);
+    const k2=rhs(th+0.5*h,T+0.5*dt*k1);
+    T=Math.max(T+dt*k2,60.0);
+    th+=h;
+    p[Math.round((((th%720)+720)%720)/h)%N]=m*R_AIR*T/mechVolDvol(e,th)[0];
+  }
+  // (b) compression + combustion: 0 -> EVO
+  th=0.0;
+  const n_b=Math.round(phi_o/h);
+  for(let k=0;k<n_b;k++){
+    const k1=rhs(th,T);
+    const k2=rhs(th+0.5*h,T+0.5*dt*k1);
+    T=Math.max(T+dt*k2,60.0);
+    th+=h;
+    if(th<=phi_o+1e-9) p[Math.round((((th%720)+720)%720)/h)%N]=m*R_AIR*T/mechVolDvol(e,th)[0];
+  }
+  // (c) open phase from the 0-D event trace
+  const ph=cyc.phi, pe=cyc.p_cyl, phiC=cyc.phi_c;
+  for(let k=0;k<N;k++){
+    const t=theta[k];
+    if(t>=phi_o-1e-9&&t<=phiC+1e-9) p[k]=mechResample(ph,pe,t);
+  }
+  return {theta,p};
+}
+function mechForce(e,cyc,rpm,cfg){
+  const tr=mechPressureTrace(e,cyc,rpm);
+  const theta=tr.theta, p=tr.p, N=theta.length;
+  const ap=Math.PI*e.bore*e.bore/4;
+  const fGas=new Float64Array(N), fIn=new Float64Array(N), tGas=new Float64Array(N);
+  const omega=Math.max(rpm,100)*2*Math.PI/60;
+  const r=e.stroke/2, lam=0.5/Math.max(e.rod_ratio,1e-6);
+  const mRecip=cfg.piston_kg+cfg.rod_kg*cfg.rod_recip_frac;
+  for(let k=0;k<N;k++){
+    const dp=p[k]-P_ATM;
+    fGas[k]=ap*dp;
+    const tha=(theta[k]%360)*Math.PI/180;
+    fIn[k]=mRecip*r*omega*omega*(Math.cos(tha)+lam*Math.cos(2.0*tha));
+    tGas[k]=dp*mechVolDvol(e,theta[k])[1];
+  }
+  return {theta,fGas,fIn,tGas};
+}
+function mechBeamShapes(){
+  const betas=[4.730040745,7.853204624,10.99560784], n=401;
+  const xi=new Float64Array(n), shapes=[];
+  for(let i=0;i<n;i++) xi[i]=-1.0+2.0*i/(n-1);
+  for(const be of betas){
+    const sg=(Math.cosh(be)-Math.cos(be))/(Math.sinh(be)-Math.sin(be));
+    const psi=new Float64Array(n); let mx=0.0;
+    for(let i=0;i<n;i++){
+      const x=xi[i];
+      const v=Math.cosh(be*x)+Math.cos(be*x)-sg*(Math.sinh(be*x)+Math.sin(be*x));
+      psi[i]=v; mx=Math.max(mx,Math.abs(v));
+    }
+    for(let i=0;i<n;i++) psi[i]/=mx;
+    shapes.push(psi);
+  }
+  return {xi,shapes};
+}
+function mechPlateFreq(E,rho,nu,t,a,b,m,n){
+  const D=E*t*t*t/(12.0*(1.0-nu*nu)), mu=rho*t;
+  return (Math.PI/2.0)*Math.sqrt(D/mu)*(Math.pow(m/a,2)+Math.pow(n/b,2));
+}
+function mechPlateFc(E,rho,nu,t){
+  const D=E*t*t*t/(12.0*(1.0-nu*nu)), mu=rho*t;
+  return MECH_C*MECH_C/(2.0*Math.PI)*Math.sqrt(mu/D);
+}
+function mechModes(e,cfg){
+  const nC=e.n_cyl, pitch=e.stroke, Lb=nC*pitch;
+  const Hw=cfg.wall_height_m, Wb=cfg.block_width_m;
+  const mTot=cfg.block_kg+cfg.head_kg+cfg.pan_kg;
+  const Astruct=2.0*Lb*Hw+2.0*Lb*Wb+2.0*Wb*Hw;
+  const aEq=Math.sqrt(Astruct/(4.0*Math.PI));
+  const xc=new Float64Array(nC), xi=new Float64Array(nC);
+  for(let c=1;c<=nC;c++){ xc[c-1]=(c-(nC+1)/2.0)*pitch; xi[c-1]=xc[c-1]/(Lb/2.0); }
+  const modes=[];
+  const ones=new Float64Array(nC).fill(1.0);
+  modes.push({name:"rigid_tx",driver:"force",f:0.0,zeta:0.0,mass:mTot,psi:ones,
+              area:Astruct,panel:false,fc:0.0,sr:1.0});
+  const rg2=0.5*(Math.pow(Hw/2.0,2)+Math.pow(Wb/2.0,2));
+  const Jp=mTot*rg2, reff=0.5*(Hw+Wb)/2.0;
+  modes.push({name:"rigid_roll",driver:"torque",f:0.0,zeta:0.0,mass:Jp,psi:ones,
+              area:Astruct,panel:false,fc:0.0,sr:reff});
+  const ci=MECH_IRON, tw=cfg.block_wall_m, thp=cfg.head_plate_m;
+  const Aw=2.0*Hw*tw, Ad=Wb*thp, zw=0.0, zd=Hw/2.0;
+  const zc=(Aw*zw+Ad*zd)/(Aw+Ad);
+  const Isec=2.0*(tw*Math.pow(Hw,3)/12.0+Hw*tw*Math.pow(zw-zc,2))+Ad*Math.pow(zd-zc,2);
+  const cb=Math.sqrt(ci.E*Isec/(ci.rho*(Aw+Ad)));
+  const betas=[4.730040745,7.853204624];
+  const bs=mechBeamShapes();
+  for(let k=0;k<2;k++){
+    const f=betas[k]*betas[k]*cb/(2.0*Math.PI*Lb*Lb);
+    const psi=new Float64Array(nC);
+    for(let c=0;c<nC;c++) psi[c]=mechResample(bs.xi,bs.shapes[k],xi[c]);
+    let ms=0.0; for(let i=0;i<401;i++) ms+=bs.shapes[k][i]*bs.shapes[k][i];
+    ms/=401.0;
+    modes.push({name:"bend_"+(k+1),driver:"force",f:f,zeta:cfg.zeta_global,mass:mTot*ms,
+                psi:psi,area:Astruct,panel:false,fc:0.0,sr:1.0});
+  }
+  const G=ci.E/(2.0*(1.0+ci.nu)), Am=Wb*Hw;
+  const Jt=4.0*Am*Am/((2.0*Wb+2.0*Hw)/tw);
+  const Ilen=2.0*ci.rho*tw*Hw*Math.pow(Hw/2.0,2)+ci.rho*thp*Wb*Math.pow(Hw/2.0,2);
+  const ct=Math.sqrt(G*Jt/Math.max(Ilen,1e-12));
+  for(let k=0;k<2;k++){
+    const psi=new Float64Array(nC);
+    for(let c=0;c<nC;c++) psi[c]=Math.cos((k+1)*Math.PI*xc[c]/Lb);
+    modes.push({name:"tors_"+(k+1),driver:"torque",f:(k+1)*ct/(2.0*Lb),zeta:cfg.zeta_global,
+                mass:Jp*0.5,psi:psi,area:Astruct,panel:false,fc:0.0,
+                sr:reff*Math.sqrt(0.5)});
+  }
+  for(const mn of [[1,1],[2,1],[3,1],[1,2]]){
+    const m=mn[0], n=mn[1];
+    const f=mechPlateFreq(ci.E,ci.rho,ci.nu,tw,Lb,Hw,m,n);
+    const fc=mechPlateFc(ci.E,ci.rho,ci.nu,tw);
+    const psi=new Float64Array(nC);
+    for(let c=0;c<nC;c++) psi[c]=Math.sin(m*Math.PI*(xc[c]+Lb/2.0)/Lb);
+    modes.push({name:"side_"+m+n,driver:"force",f:f,zeta:cfg.zeta_side,
+                mass:mTot*(2.0*Lb*Hw/Astruct)*0.25,psi:psi,area:2.0*Lb*Hw,
+                panel:true,fc:fc,sr:0.5});
+  }
+  const al=MECH_AL;
+  for(const mn of [[1,1],[2,1],[3,1],[1,2]]){
+    const m=mn[0], n=mn[1];
+    const f=mechPlateFreq(al.E,al.rho,al.nu,thp,Lb,Wb,m,n);
+    const fc=mechPlateFc(al.E,al.rho,al.nu,thp);
+    const psi=new Float64Array(nC);
+    for(let c=0;c<nC;c++) psi[c]=Math.sin(m*Math.PI*(xc[c]+Lb/2.0)/Lb);
+    modes.push({name:"head_"+m+n,driver:"force",f:f,zeta:cfg.zeta_head,
+                mass:mTot*(Lb*Wb/Astruct)*0.25,psi:psi,area:Lb*Wb,
+                panel:true,fc:fc,sr:0.5});
+  }
+  const st=MECH_ST, nBay=Math.max(Math.round(cfg.pan_bays),1);
+  const ap=Lb/nBay, bp=Wb, tp=cfg.pan_m;
+  for(const mn of [[1,1],[2,1]]){
+    const m=mn[0], n=mn[1];
+    const f=mechPlateFreq(st.E,st.rho,st.nu,tp,ap,bp,m,n);
+    const fc=mechPlateFc(st.E,st.rho,st.nu,tp);
+    const psi=new Float64Array(nC).fill(2.0/Math.PI);
+    modes.push({name:"pan_"+m+n,driver:"force",f:f,zeta:cfg.zeta_pan,
+                mass:mTot*(ap*bp/Astruct)*0.25,psi:psi,area:ap*bp,
+                panel:true,fc:fc,sr:0.5});
+  }
+  return {modes,Astruct,aEq,Jp,mTot};
+}
+function mechKappa(modes,cfg,mTot,Jp){
+  const mdp=Math.max(cfg.dp_mass_frac,0.05)*mTot;
+  let sf=0.0, stq=0.0;
+  for(const md of modes){
+    let v2=0.0; for(let c=0;c<md.psi.length;c++) v2+=md.psi[c]*md.psi[c];
+    const v=(v2/md.psi.length)/Math.max(md.mass,1e-9);
+    if(md.driver==="torque") stq+=v; else sf+=v;
+  }
+  return {force:(sf>0.0?Math.sqrt((1.0/mdp)/sf):1.0),
+          torque:(stq>0.0?Math.sqrt((1.0/Math.max(Jp,1e-9))/stq):1.0)};
+}
+function mechFrame(params,eng,rpm,load,nmax,src,netMeta){
+  const outR=new Float64Array(nmax+1), outI=new Float64Array(nmax+1);
+  const cfg=mechCfg(params);
+  if(!cfg.on||nmax<1) return {r:outR,i:outI};
+  const cyc=src&&src.pulse;
+  if(!cyc||!cyc.p_cyl) return {r:outR,i:outI};
+  const e=eng, dphi=e.dphi, N=Math.round(720/dphi);
+  const nM=Math.min(nmax,Math.floor(N/2)-1), nC=e.n_cyl;
+  const fo=e.firing_order, tdcC=new Float64Array(nC);
+  for(let c=1;c<=nC;c++){ const pos=fo.indexOf(c); tdcC[c-1]=(pos>=0)?pos*720.0/nC:0.0; }
+  const fc0=rpm/120.0;
+  const fr=new Float64Array(nM+1), fi=new Float64Array(nM+1);
+  const trT=new Float64Array(nM+1), tiT=new Float64Array(nM+1);
+  const F=mechForce(e,cyc,rpm,cfg);
+  const fTot=new Float64Array(N);
+  for(let k=0;k<N;k++) fTot[k]=F.fGas[k]+F.fIn[k];
+  const twoPiN=2.0*Math.PI/N;
+  for(let n=1;n<=nM;n++){
+    const ang=-twoPiN*n, ca=Math.cos(ang), sa=Math.sin(ang);
+    let wr=1.0, wi=0.0, sr=0.0, si=0.0, sr2=0.0, si2=0.0;
+    for(let k=0;k<N;k++){
+      const x=fTot[k], y=F.tGas[k];
+      sr+=x*wr; si+=x*wi; sr2+=y*wr; si2+=y*wi;
+      const nr=wr*ca-wi*sa; wi=wr*sa+wi*ca; wr=nr;
+    }
+    fr[n]=2.0*sr/N; fi[n]=2.0*si/N;
+    trT[n]=2.0*sr2/N; tiT[n]=2.0*si2/N;
+  }
+  const mm=mechModes(e,cfg);
+  const ks=mechKappa(mm.modes,cfg,mm.mTot,mm.Jp);
+  // mic geometry (block centre, exterior.py convention)
+  const sim=params.sim||{}, mic=sim.mic||{};
+  const dMic=mic.dist??1.0, yMic=mic.offset??0.0, zMic=mic.height??0.35;
+  const xTot=(netMeta&&netMeta.x_total!==undefined)?netMeta.x_total:(sim.exhaust_len_m??4.0);
+  const xT=Math.max(xTot,0.0), dx=xT+dMic, dy=0.0-yMic, dz=cfg.z_block_m-zMic;
+  const r1=Math.sqrt(dx*dx+dy*dy+dz*dz);
+  const up=cfg.z_block_m+zMic;
+  const r2=Math.sqrt(dx*dx+dy*dy+up*up);
+  const tail={r:r1,r2:r2,cos_g:up/r2,cos_d1:1.0,cos_d2:1.0,diam:0.0};
+  const gnd=sim.ground||{}, gOn=!!gnd.on;
+  const cAmb=cfg.mic_c_air;
+  const ext0=gOn?(1.0+tail.r/tail.r2):1.0;
+  const npi=gOn?2.0:4.0;
+  const piT=new Float64Array(nM+1), cohR=new Float64Array(nM+1), cohI=new Float64Array(nM+1);
+  for(const md of mm.modes){
+    const kap=(md.driver==="torque")?ks.torque:ks.force;
+    const w0=2.0*Math.PI*md.f, eta=2.0*md.zeta;
+    for(let n=1;n<=nM;n++){
+      // participation W(n) = kappa * sum_c psi_c exp(-i 2 pi n tdc_c/720)
+      let wr=0.0, wi=0.0;
+      for(let c=0;c<nC;c++){
+        const a=-2.0*Math.PI*n*tdcC[c]/720.0;
+        wr+=md.psi[c]*Math.cos(a); wi+=md.psi[c]*Math.sin(a);
+      }
+      const Wr=wr*kap, Wi=wi*kap;
+      let Qr, Qi;
+      if(md.driver==="torque"){ Qr=trT[n]*Wr-tiT[n]*Wi; Qi=trT[n]*Wi+tiT[n]*Wr; }
+      else { Qr=fr[n]*Wr-fi[n]*Wi; Qi=fr[n]*Wi+fi[n]*Wr; }
+      const f=n*fc0, om=2.0*Math.PI*f;
+      const dR=md.mass*(w0*w0-om*om), dI=md.mass*eta*w0*om;
+      const den2=dR*dR+dI*dI;
+      const qr=(Qr*dR+Qi*dI)/den2, qi=(Qi*dR-Qr*dI)/den2;
+      const qmag=Math.sqrt(qr*qr+qi*qi);
+      const vpk=om*qmag*md.sr;
+      let sig;
+      if(md.panel){ sig=(f/md.fc)*(f/md.fc); sig=Math.min(Math.max(sig,1e-6),1.0); }
+      else { const ka=2.0*Math.PI*f*mm.aEq/MECH_C; sig=Math.min(Math.max(0.5*ka*ka,1e-6),1.0); }
+      piT[n]+=MECH_RHO*MECH_C*sig*md.area*(vpk*vpk)*0.5;
+      const gg=Math.sqrt(sig*md.area);
+      cohR[n]+=om*qr*md.sr*gg; cohI[n]+=om*qi*md.sr*gg;
+    }
+  }
+  for(let n=1;n<=nM;n++){
+    const f=n*fc0, om=2.0*Math.PI*f;
+    const pRms2=MECH_RHO*MECH_C*piT[n]/(npi*r1*r1);
+    const amp=Math.sqrt(2.0*Math.max(pRms2,0.0));
+    const mag=Math.hypot(cohR[n],cohI[n]);
+    let ur=1.0, ui=0.0;
+    if(mag>0.0){ ur=cohR[n]/mag; ui=cohI[n]/mag; }
+    const ext=tailFactor(f,tail,sim,cAmb);
+    const er=ext[0]/ext0, ei=ext[1]/ext0;
+    const em=Math.hypot(er,ei);
+    const gr=em>0.0?er/em:1.0, gi=em>0.0?ei/em:0.0;
+    const kw=2.0*Math.PI*f/cAmb, cr=Math.cos(-kw*r1), ci=Math.sin(-kw*r1);
+    // out = amp*unit*gph*exp(-i k r)*gm
+    const ar=ur*gr-ui*gi, ai=ur*gi+ui*gr;
+    const br=ar*cr-ai*ci, bi=ar*ci+ai*cr;
+    outR[n]=amp*(br*em); outI[n]=amp*(bi*em);
+  }
+  return {r:outR,i:outI};
+}
 function frameTransferSingle(params,eng,rpm,load,nmax){
   const src=bankSource(eng,rpm,load,nmax);
   const fcyc=rpm/120, sim=params.sim||{};
@@ -1779,6 +2091,8 @@ function frameTransferSingle(params,eng,rpm,load,nmax){
   }
   const intk=intakeFrame(params,eng,rpm,load,nmax,src);
   for(let n=1;n<=nmax;n++){ outR[n]+=intk.r[n]; outI[n]+=intk.i[n]; }
+  const mnu=mechFrame(params,eng,rpm,load,nmax,src,netMeta);
+  for(let n=1;n<=nmax;n++){ outR[n]+=mnu.r[n]; outI[n]+=mnu.i[n]; }
   return {Ur:outR,Ui:outI,mdot_bank:src.mdot_bank,T_port:src.T_port};
 }
 /* frame transfer with optional cycle-to-cycle dispersion: power-average the
