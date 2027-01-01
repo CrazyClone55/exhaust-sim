@@ -91,6 +91,18 @@ def _tdopts_from_args(a):
 # ----------------------------------------------------------------------------
 def cmd_sweep(a):
     from . import backend as bk
+    if getattr(a, "viz_from_cache", None):
+        # re-render the animation straight from a --viz-cache .npz: no solver
+        # run, no WAV, no preset needed
+        from . import viz
+        mp4 = a.viz_mp4 or (os.path.splitext(a.out)[0] + ".mp4")
+        out = {"source": "cache", "cache": os.path.abspath(a.viz_from_cache)}
+        out["viz"] = viz.render_from_cache(a.viz_from_cache, mp4,
+                                           fps=a.viz_fps, fields=a.viz_fields,
+                                           size=a.viz_size,
+                                           verbose=(not bool(getattr(a, "quiet", False))))
+        print(json.dumps(out, indent=2))
+        return out
     if getattr(a, "backend", None):
         bk.BACKEND = bk.detect_backend(a.backend)
     preset = json.load(open(a.preset))
@@ -157,6 +169,19 @@ def cmd_sweep(a):
     info["duration_s"] = float(len(syn) / a.fs)
     if direct_audio:
         info["td_direct_audio"] = True
+    # ---- optional fluid-dynamics visualization exporter (--solver td only) --
+    if getattr(a, "viz_mp4", None) or getattr(a, "viz_cache", None):
+        if solver != "td":
+            raise SystemExit("--viz-mp4 / --viz-cache need --solver td "
+                             "(the p/T/u fields come from the TD solver state)")
+        from . import viz
+        info["viz"] = viz.record_and_render(
+            preset, a.preset, sched=(fd.t, fd.rpm, fd.load), segs=segs,
+            fs=a.fs, fps=float(getattr(a, "viz_fps", None) or 60.0),
+            tdopts=_tdopts_from_args(a), fields=a.viz_fields,
+            mp4_path=a.viz_mp4, cache_path=a.viz_cache, wav_path=a.out,
+            spl_ref=a.spl_ref, wav_peak_dbfs=wr.get("peak_dbfs"),
+            size=a.viz_size, verbose=(not bool(getattr(a, "quiet", False))))
     info["elapsed_s"] = round(time.time() - t0, 1)
     info["solver"] = bk.backend_name()
     if fd.td_info is not None:
@@ -300,6 +325,23 @@ def main(argv=None):
                    help="disable the overrun afterfire pop model")
     s.add_argument("--backend", choices=["auto", "numpy", "torch"], default=None,
                    help="batched solver backend (default: auto -> torch+CUDA if available, else numpy)")
+    # ---- fluid-dynamics visualization exporter (TD solver only) ------------
+    s.add_argument("--viz-mp4", default=None, metavar="PATH",
+                   help="record the TD fields at --viz-fps and render a 3-panel MP4 "
+                        "(pipe schematic / space-time diagram / mic waveform) muxed with "
+                        "the rendered WAV; requires --solver td, opt-in")
+    s.add_argument("--viz-cache", default=None, metavar="NPZ",
+                   help="save the recorded per-frame p/T/u snapshots and the cell map to "
+                        "an .npz cache (with --viz-mp4 this is in addition to the video)")
+    s.add_argument("--viz-from-cache", default=None, metavar="NPZ",
+                   help="re-render the MP4 from a --viz-cache .npz without running the solver "
+                        "(uses --viz-mp4 or, if absent, the --out path with .mp4)")
+    s.add_argument("--viz-fps", type=float, default=None,
+                   help="recording / video frame rate (default 60 -> fs/60 = 800 samples/frame)")
+    s.add_argument("--viz-fields", default="p,T,u",
+                   help="comma list of fields to record and render: p, T, u (default p,T,u)")
+    s.add_argument("--viz-size", default="1280x720", metavar="WxH",
+                   help="video size in pixels (default 1280x720; must be even)")
     s.set_defaults(func=cmd_sweep)
 
     a = sub.add_parser("analyze", help="order spectrum at one operating point")

@@ -118,12 +118,19 @@ current branches; reproduce each finding on HEAD before changing code. Headline 
 - Work order tasks 1–7 with acceptance criteria, plus validation gaps (needs real-car
   recordings; mic position must stay fixed during tuning; README 1.5th-order claim is wrong).
 
-## Deferred feature: fluid-dynamics visualization exporter
-Spec: `docs/research/fluid_viz_exporter.md` (user 2026-12-30). `exhaustsim/viz.py` +
-`--viz-mp4 out/pull.mp4`: record 60 fps `P(x,t)`, `T(x,t)`, `u(x,t)` from the Branch 4 TD
-solver plus mic waveform/spectrogram; render a 3-panel Matplotlib animation (temperature /
-shock schematic, x-t wave diagram, scrolling waveform + rpm/load/dBA telemetry) muxed with
-the WAV into an MP4; animate real pressure-wave colormaps in the `web/studio.html` schematic.
+## Shipped: fluid-dynamics visualization exporter (branch `feat/fluid-viz-exporter`)
+Spec: `docs/research/fluid_viz_exporter.md` (now marked IMPLEMENTED, with results).
+`exhaustsim/viz.py` + `--viz-mp4 PATH` / `--viz-cache` / `--viz-from-cache` /
+`--viz-fps` / `--viz-fields` / `--viz-size` (TD solver only): records 60 fps `p(x,t)`,
+`T(x,t)`, `u(x,t)` straight from the Branch 4 TD state (`U = [ρ, ρu, ρE]`, one frame =
+`fs/fps` audio samples of marching, no post-hoc interpolation), caches them with the
+static cell map (bank, segment label, arc length, area, dx) in an `.npz`, and renders a
+3-panel Matplotlib animation — pipe schematic coloured by `T` with `p − p_amb` pulse
+markers, space-time `p(s,t)` diagram, scrolling mic waveform + rpm/load/dBA telemetry —
+muxed with the rendered WAV into H.264/yuv420p MP4. Tests: `tests/test_viz.py`.
+Example: `out/viz_dyno_pull.mp4`.
+Still deferred (optional): the live **web-studio** schematic animation of the solver
+frames in `web/studio.html` (`web/studio_template.html` untouched).
 
 ## Known issues / small items (unowned)
 - `tests/validate_spectrum.py` — 7 PASS / 3 WARN / 6 FAIL (SwRI reference + half-order
