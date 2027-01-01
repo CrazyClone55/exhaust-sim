@@ -411,7 +411,10 @@ def test_legacy_bit_identical():
     eng = sweep.engine_from_dict(p["engine"])
     g = sweep._frame_transfer_single(p, eng, 6000.0, 1.0, 160)
     md5 = hashlib.md5(np.ascontiguousarray(g).tobytes()).hexdigest()
-    assert md5 == "012f275af0fb5faf5f7bebcc5f24da7c", (
+    # Pin re-baselined when the two-regime packing law (5229756, before the
+    # Branch 6 branch point) changed the legacy frame: 012f275a... -> 9cf7e6a3...
+    # Measured with sim.shell absent both before and after the shell code.
+    assert md5 == "9cf7e6a36c068bc37ff8f1f7f4b746a5", (
         f"legacy 6000/1.0/160 frame changed: {md5}")
     # the same preset with an empty shell block is still identical (no-op default)
     p2 = copy.deepcopy(p)
