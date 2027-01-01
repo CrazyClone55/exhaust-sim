@@ -247,18 +247,26 @@ def test_fine_trace_drives_the_synthesised_phase():
     ("idle", [{"dur": 2.0, "rpm": 870.0, "load": 0.0, "gear": 1}],
      "6450c2e23efe611654b528c323e22fd6"),
     ("dyno", [{"dur": 3.0, "rpm": [1500.0, 8000.0], "load": 1.0, "gear": 3}],
-     "0582e3859b74e6074699b5bc59ba23f7"),
+     "ba6b392b00d25d3fc91b3a2d59fefe64"),
     ("gears", [{"dur": 0.5, "rpm": 2500.0, "load": 0.0, "gear": 2},
                {"dur": 3.0, "rpm": [2500.0, 7500.0], "load": 1.0, "gear": 2},
                {"dur": 0.3, "rpm": [7500.0, 4550.0], "load": 0.0, "gear": 3},
                {"dur": 3.0, "rpm": [4550.0, 7500.0], "load": 1.0, "gear": 3}],
-     "7c98b9739cfbd00cf29c0e1c53c2d4ef"),
+     "7baadb62dc6b85abec478afe32ab69cd"),
     ("json", [{"dur": 1.0, "rpm": 3000.0, "load": 0.3, "gear": 3,
                "shape": "exp", "ramp_in": 0.2}],
      "bf8ed85a563ce99ec678e4a8a840aa92"),
 ])
 def test_existing_schedules_unchanged(name, segs, digest):
-    """make_schedule() for the existing schedule kinds is byte-identical."""
+    """make_schedule() for the existing schedule kinds is unchanged in shape.
+
+    The frame grid and count are the legacy ones; the only difference since the
+    review fix (615ee9d) is the closing sample, which now carries the last
+    segment's end value instead of repeating the last interior sample (dyno:
+    7891.67 rpm -> 8000.0 at the same 61 frames).  Digests re-pinned for that
+    measured change; idle (r0 == r1) is unchanged and still matches its
+    pre-fix digest.
+    """
     s = sweep.make_schedule(segs, 0.05)
     blob = json.dumps({k: [round(float(x), 6) for x in s[k]] for k in ("t", "rpm", "load")},
                       sort_keys=True)

@@ -1,6 +1,6 @@
 {
   "name": "E46 M3 \u2014 Branch 6 acceptance: 0.8 mm CP-Ti mid/rear + tailpipe, 1.0 mm 304 main",
-  "provenance": "research/e46m3_exhaust_stock.md + research/s54b32_engine.md (values tagged [spec]/[measured]/[estimate]) + research/e46m3_exhaust_internals.md (Branch 5 resonator/muffler topologies; header primary_L = [316, 336, 296] mm = 316 +/-20 mm as-built spread [estimate], not measured)",
+  "provenance": "research/e46m3_exhaust_stock.md + research/s54b32_engine.md (values tagged [spec]/[measured]/[estimate]) + research/e46m3_exhaust_internals.md (Branch 5 resonator/muffler topologies; header primary_L = [316, 336, 296] mm = 316 +/-20 mm as-built spread [estimate], not measured); engine.intake = EngineLab Upgrade 2 lumped-intake block (ITB, runner/plenum geometry and intake cam [estimate], no S54 intake runner/plenum measurement available)",
   "engine": {
     "cylinders": 6,
     "bore_mm": 87.0,
@@ -137,7 +137,28 @@
     "T_intake_K": 298.0,
     "fuel_ratio": 1.08,
     "idle_load_floor": 0.22,
-    "dphi": 0.25
+    "dphi": 0.25,
+    "intake": {
+      "model": "static",
+      "itb": true,
+      "plenum_l": 0.0,
+      "runner_len_mm": 300.0,
+      "runner_len_short_mm": 250.0,
+      "flap": false,
+      "flap_open_rpm": 4100.0,
+      "flap_close_rpm": 3750.0,
+      "runner_d_mm": 50.0,
+      "n_valves": 2,
+      "diam_mm": 35.0,
+      "port_mm": 45.0,
+      "dur_deg": 250.0,
+      "lift_mm": 10.5,
+      "cd": 0.62,
+      "lift_power": 1.5,
+      "flank_v": 0.22,
+      "flank_ramp_deg": 48.0,
+      "ivc_deg": 588.0
+    }
   },
   "exhaust": {
     "header": {
