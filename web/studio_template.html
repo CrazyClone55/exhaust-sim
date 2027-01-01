@@ -641,7 +641,7 @@ function c0dIntakeTract(e,rpm){
           momStep:momStep,V_cv:V_cv,A_r:A_r,L_r:L_r,D_r:D_r,A_L:A_L,ap:ap,vc:vc,r_c:r_c,
           l_c:l_c,l2:l2,psi_ch:psi_ch,rcrit:rcrit,T_pl0:T_AMB+C0DI.HEAT};
 }
-function c0dIntakeEvent(g,p_p0,T_p0,m_res,T_ivo,A_thr,V_cv){
+function c0dIntakeEvent(g,p_p0,T_p0,m_res,T_ivo,A_thr,V_cv,trace){
   const R=g.R,cv=g.cv,cp=g.cp,omega=g.omega;
   const T_amb=T_AMB+C0DI.HEAT, h_amb=cp*T_amb;
   const ap=g.ap,vc=g.vc,r_c=g.r_c,l_c=g.l_c,l2=g.l2,A_L=g.A_L, DEG=Math.PI/180;
@@ -704,6 +704,7 @@ function c0dIntakeEvent(g,p_p0,T_p0,m_res,T_ivo,A_thr,V_cv){
       ma+=dt*flux*xa1; mb+=dt*flux*xb1; T=Math.max(T+dt*dT_1,C0DI.TMIN);
       mp_a+=dt*dpa1; mp_b+=dt*dpb1; T_p=Math.max(T_p+dt*dTp_1,C0DI.TMIN);
       mdot=mdot_new; dm_thr+=dt*m_thr; dm_val+=dt*flux; th+=h;
+      if(trace) trace.push(th,mdot);
       // constant-pressure plenum (hold_p=true in the balance): pin the CV to (p_p0, T_p0)
       mp_a=p_p0*V_cv/(R*T_p0); mp_b=0.0; T_p=T_p0; p_p_min=p_p0;
     }
@@ -2941,6 +2942,190 @@ function broadbandLevels(P,fd){
   }
   return out;
 }
+/* ---------------- intake (induction) broadband level ----------------------
+   Readout mirror of exhaustsim/intake_noise.py (induction roar).  Driven by
+   the 0-D lumped intake cycle the cylinder source uses (c0dIntakeTract /
+   c0dIntakeCharge, fresh charge): U = n_cyl*m_air/(120/rpm)/(rho*A_mouth),
+   f_pk = STROUHAL*U/D, W = K*rho*U^6*D^2/c^3 (Curle dipole),
+   p_rms^2 = rho*c*W/(4pi)*F with F the mouth |tailFactor|^2/r^2 power
+   average over NOISE_BANDS, coloured by the airbox Helmholtz + runner
+   quarter/half-wave modes and spread by the pulse-modulation sidebands
+   k*f_cycle.  Off unless sim.intake_noise.on (stock: off). */
+const INK_QH=1.6, INK_QR=7.6, INK_AH=0.3, INK_AQW=3.0, INK_AHW=1.2;
+const INK_K=0.07957, INK_STROUHAL=0.2, INK_UEXP=6.0, INK_HALF=0.15, INK_GRID=720;
+function intakeNoiseCfg(P){
+  const c=Object.assign({on:false,gain_db:0.0,k:INK_K,pulse_mod:true,pulse_exp:3.0},
+                        (P&&P.sim&&P.sim.intake_noise)||{});
+  c.on=!!c.on; return c;
+}
+function intakeNoiseModes(P,cAmb){
+  const g=intakeCfg(P);
+  const S=Math.PI*g.snorkel_diam*g.snorkel_diam/4.0, V=g.airbox_volume_l*1e-3;
+  const Leff=g.snorkel_len+0.6133*0.5*g.mouth_diam;
+  const fH=cAmb/(2*Math.PI)*Math.sqrt(S/(V*Leff));
+  const fQ=cAmb/(4.0*(g.runner_len+0.6133*0.5*g.runner_diam));
+  return [["helmholtz",fH,INK_QH,INK_AH],
+          ["runner_qw",fQ,INK_QR,INK_AQW],
+          ["runner_hw",2.0*fQ,INK_QR,INK_AHW]];
+}
+function intakeNoiseColour(f,modes){
+  let h=1.0;
+  for(const m of modes){ const fr=m[1], r=f/fr-fr/Math.max(f,1e-6); h+=m[3]/Math.sqrt(1.0+m[2]*m[2]*r*r); }
+  return h;
+}
+function intakeNoiseShapeAmp(f,fPk,modes){
+  if(f<25) return 0.0;
+  const fp=Math.min(Math.max(fPk,40),6000);
+  const q=f/Math.max(fp,1.0);
+  return q/Math.pow(1+q*q,2)/(1+Math.pow(f/8000,4))*intakeNoiseColour(f,modes);
+}
+function intakeNoiseShapePower(f,fPk,modes){
+  const a=intakeNoiseShapeAmp(f,fPk,modes); return a*a;
+}
+/* power weights |c_k|^2 of the cycle pulse waveform m(t)^exp (mirror of
+   intake_noise.modulation_weights): p[0] is DC, p[k] the k-th harmonic pair */
+function intakeNoiseModWeights(tab,exponent,maxK){
+  maxK=maxK??24;
+  const N=tab.length, m=new Float64Array(N);
+  for(let i=0;i<N;i++){ const v=Math.max(tab[i],1e-9); m[i]=Math.pow(v,exponent); }
+  const K=Math.min(maxK,Math.floor(N/2)), p=new Float64Array(K+1);
+  for(let k=0;k<=K;k++){
+    let re=0.0, im=0.0;
+    for(let i=0;i<N;i++){ const a=2*Math.PI*k*i/N; re+=m[i]*Math.cos(a); im-=m[i]*Math.sin(a); }
+    p[k]=(re*re+im*im)/(N*N);
+  }
+  let tot=p[0]; for(let k=1;k<=K;k++) tot+=2.0*p[k];
+  if(!(tot>0)) return [1.0];
+  const w=[]; for(let k=0;k<=K;k++) w.push(p[k]/tot);
+  return w;
+}
+/* shape power convolved with the modulation sidebands, per 1/3-octave band */
+function intakeNoiseBandWeights(fPk,modes,fCyc,modW){
+  const k=Math.pow(2,1/6), w=[];
+  const sp=f=>{
+    let p=intakeNoiseShapePower(f,fPk,modes);
+    if(modW&&modW.length>1&&fCyc>0){
+      let acc=modW[0]*p;
+      for(let q=1;q<modW.length;q++){
+        const sh=q*fCyc;
+        acc+=modW[q]*(intakeNoiseShapePower(f-sh,fPk,modes)+intakeNoiseShapePower(f+sh,fPk,modes));
+      }
+      p=acc;
+    }
+    return p;
+  };
+  for(const fc of NOISE_BANDS){
+    const lo=fc/k, hi=fc*k; let acc=0;
+    for(let j=0;j<5;j++) acc+=sp(lo*Math.pow(hi/lo,j/4));
+    w.push(acc/5*(hi-lo));
+  }
+  return w;
+}
+function intakeNoiseAWeightOffset(fPk,modes,fCyc,modW){
+  let acc=0, accA=0;
+  const w=intakeNoiseBandWeights(fPk,modes,fCyc,modW);
+  for(let b=0;b<w.length;b++){
+    if(w[b]<=0) continue;
+    acc+=w[b]; accA+=w[b]*Math.pow(10,aWeightDb(NOISE_BANDS[b])/10);
+  }
+  return acc>0?10*Math.log10(accA/acc):0;
+}
+function intakeNoiseTailObs(P){
+  const sim=P.sim||{}, g=intakeCfg(P);
+  const hMic=(sim.mic&&sim.mic.height!=null)?Number(sim.mic.height):0.35;
+  const d=g.dist, z=g.z_mouth;
+  const r=Math.sqrt(d*d+(z-hMic)*(z-hMic)), r2=Math.sqrt(d*d+(z+hMic)*(z+hMic));
+  return {r:r,r2:r2,cos_g:(z+hMic)/r2,cos_d1:g.cos_dir,cos_d2:g.cos_dir,diam:g.mouth_diam,z:z};
+}
+function intakeNoiseRadFactor(P,cAmb,modes,fPk,fCyc,modW){
+  const sim=P.sim||{}, obs=intakeNoiseTailObs(P);
+  const r2=Math.pow(Math.max(obs.r,1e-6),2);
+  const wgt=intakeNoiseBandWeights(fPk,modes,fCyc,modW);
+  let sw=0; for(const w of wgt) sw+=w;
+  if(sw<=1e-30) return 0;
+  let F=0;
+  for(let b=0;b<wgt.length;b++){
+    const e=tailFactor(NOISE_BANDS[b],obs,sim,cAmb);
+    F+=wgt[b]*(e[0]*e[0]+e[1]*e[1])/r2;
+  }
+  return F/sw;
+}
+function inkInterp(xs,ys,x){
+  const n=xs.length;
+  if(x<=xs[0]) return ys[0];
+  if(x>=xs[n-1]) return ys[n-1];
+  let lo=0, hi=n-1;
+  while(hi-lo>1){ const mid=(lo+hi)>>1; if(xs[mid]<=x) lo=mid; else hi=mid; }
+  const t=xs[hi]-xs[lo];
+  return t>0?ys[lo]+(ys[hi]-ys[lo])*(x-xs[lo])/t:ys[lo];
+}
+/* one operating point: lumped intake cycle + cycle-resolved pulse table
+   (mirror of intake_noise._cycle_solve + pulse_table) */
+function intakeNoiseCycle(e,rpm,load,pGuess){
+  const thr=c0dThrottle(e,rpm,load);
+  const g=c0dIntakeTract(e,rpm);
+  const V_ivo=c0dIntakeVol(e,g.phi_iv), V_ivc=c0dIntakeVol(e,g.phi_ivc);
+  const T_ivo=e.T_intake*Math.pow(V_ivo/V_ivc,g.gamma-1.0);
+  const ev=c0dIntakeCharge(g,thr.A,g.V_cv,0.0,T_ivo,pGuess,1.0);
+  const tr=[];
+  c0dIntakeEvent(g,ev.p_pl,g.T_pl0,0.0,T_ivo,thr.A,g.V_cv,tr);
+  const N=INK_GRID, out=new Float64Array(N);
+  const np=tr.length/2;
+  if(np>1){
+    const nCyl=Math.max(e.n_cyl??6,1);
+    const thR=new Float64Array(np), md=new Float64Array(np), xs=new Float64Array(np);
+    for(let i=0;i<np;i++){ thR[i]=tr[2*i]-g.phi_iv; md[i]=Math.max(tr[2*i+1],0.0); xs[i]=thR[i]; }
+    const dur=Math.max(thR[np-1],1.0);
+    const nf=Math.max(Math.floor(dur*4)+1,16), fine=new Float64Array(nf), mf=new Float64Array(nf);
+    for(let k=0;k<nf;k++){ const x=dur*k/(nf-1); fine[k]=x; mf[k]=inkInterp(xs,md,x); }
+    for(let i=0;i<nCyl;i++){
+      const off=i*720.0/nCyl, w=1.0+INK_HALF*((i%2===0)?1.0:-1.0);
+      for(let k=0;k<N;k++){
+        let rel=(k*720.0/N)-off; rel-=720.0*Math.floor(rel/720.0);
+        if(rel>dur) continue;
+        out[k]+=w*inkInterp(fine,mf,rel);
+      }
+    }
+    let m=0; for(let k=0;k<N;k++) m+=out[k]; m/=N;
+    if(m>0) for(let k=0;k<N;k++) out[k]/=m;
+  }
+  return {tab:out, m_air:ev.m_air, p_pl:ev.p_pl};
+}
+function intakeNoiseLevels(P,fd){
+  const c=intakeNoiseCfg(P);
+  if(!c.on) return null;
+  const sim=P.sim||{};
+  const T_amb=(sim.T_amb_K!=null)?Number(sim.T_amb_K):T_AMB;
+  const rho_amb=P_ATM/(R_AIR*T_amb), c_amb=Math.sqrt(GAMMA*R_AIR*T_amb);
+  const g=intakeCfg(P), D=g.mouth_diam, A_mouth=Math.PI*D*D/4.0;
+  const K=((c.k!=null)?Number(c.k):INK_K)*Math.pow(10,(c.gain_db??0.0)/10);
+  const modes=intakeNoiseModes(P,c_amb);
+  const pulseOn=(c.pulse_mod!==false), pExp=(c.pulse_exp!=null)?Number(c.pulse_exp):3.0;
+  const e=engineFromDict(P.engine||{});
+  const n=fd.t.length, out=[];
+  const cache=new Map(), radCache=new Map();
+  let pGuess=null;
+  for(let i=0;i<n;i++){
+    const rpm=fd.rpm[i], load=fd.load[i];
+    const key=rpm.toFixed(3)+","+load.toFixed(5);
+    let hit=cache.get(key);
+    if(!hit){ hit=intakeNoiseCycle(e,rpm,load,pGuess); pGuess=hit.p_pl; cache.set(key,hit); }
+    const t_cycle=120.0/Math.max(rpm,1.0), f_cyc=1.0/t_cycle;
+    const md=e.n_cyl*hit.m_air/t_cycle;
+    const u=md/(rho_amb*A_mouth), fp=INK_STROUHAL*u/D;
+    const W=K*rho_amb*Math.pow(u,INK_UEXP)*D*D/Math.pow(c_amb,3);
+    const modW=pulseOn?intakeNoiseModWeights(hit.tab,pExp):null;
+    const fpC=Math.min(Math.max(fp,40),6000);
+    const rk=fpC.toFixed(1)+","+f_cyc.toFixed(2)+","+(modW?modW.slice(1,5).map(x=>x.toFixed(3)).join("|"):"n");
+    let F=radCache.get(rk);
+    if(F===undefined){ F=intakeNoiseRadFactor(P,c_amb,modes,fpC,pulseOn?f_cyc:0,modW); radCache.set(rk,F); }
+    const pr=Math.sqrt(Math.max(rho_amb*c_amb*W/(4*Math.PI)*F,0));
+    const spl=20*Math.log10(Math.max(pr,1e-12)/P_REF);
+    const dba=spl+intakeNoiseAWeightOffset(fpC,modes,pulseOn?f_cyc:0,modW);
+    out.push({spl:spl, dba:dba, fpk:fp, U:u});
+  }
+  return out;
+}
 /* BB-END */
 
 /* =====================================================================
@@ -3653,6 +3838,14 @@ async function run(){
     lastFd=fd;
     const levels=window.Exh.frameLevels(fd);
     const bb=broadbandLevels(P,fd);
+    const ibn=intakeNoiseLevels(P,fd);
+    if(ibn){
+      for(let i=0;i<bb.length;i++){
+        bb[i].spl=combineSpl(bb[i].spl,ibn[i].spl);
+        bb[i].dba=combineSpl(bb[i].dba,ibn[i].dba);
+        bb[i].intakeDba=ibn[i].dba; bb[i].intakeSpl=ibn[i].spl;
+      }
+    }
     for(let i=0;i<levels.length;i++){
       levels[i].bb=bb[i].spl; levels[i].bbdba=bb[i].dba;
       levels[i].tot=combineSpl(levels[i].spl,levels[i].bb);
