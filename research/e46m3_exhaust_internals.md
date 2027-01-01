@@ -808,6 +808,27 @@ per-runner CV volume 0.589 L, quarter-wave `c/(4L)` 286 Hz [literature range], H
 `C_d` 0.62 [literature], IVC 48° ABDC [literature].  No stock S54 runner length or intake cam
 figure is published in `research/e46m3_exhaust_stock.md`, so none is claimed as measured.
 
+### 7.9.2 After the two-stage runner and the default flip (Upgrade 2 slice 2, 2027-01-01)
+
+Upgrade 2 slice 2 added a DISA-style resonance flap to the lumped tract (`engine.intake.flap`:
+long runner 300 mm below the band, short 250 mm from 4100 rpm, hysteresis 3750–4100 rpm, both
+lengths [estimated]; the switch points are the M52TU/M54 [literature] values — the S54B32 has
+six individual throttles on a fixed airbox and no flap in the BMW `MS S54` engine-electronics
+document, so the mechanism is an engine option and the stock preset ships `flap: false`; see
+`docs/research/enginelab_upgrade2_notes.md`, slice 2, for the sources and URLs) plus an optional
+shared airbox CV (`airbox_l`, per-cylinder CV = `airbox_l/n_cyl`; unpublished and worth
+< 0.002 `ve` because the cycle holds the CV at the period mean).
+
+With the intake ON and no static override the flap does not close the gap to the dyno curve:
+`ve` peak 6000 rpm (single runner, 1.154) / 6500 rpm (flap, 1.135) vs 4900 rpm measured,
+`max|dve|` 2000–7500 rpm **0.0725** both (target ≤ 0.04), implied torque peak 371.3 N·m (flap
+362.3) @ 5500 vs 365 N·m @ 4900.  The default is therefore **back to `engine.intake.model =
+"static"`** (the measured `ve_curve`), and the lumped tract stays opt-in as `model = "lumped"`.
+The 749.3 rpm level is **108.82 / 85.13 dB SPL / dBA** again (slice 1 lumped 111.20 / 86.93 —
+the +2.4 dB of §7.9.1 is undone), idle 870/0 is 63.60 dBA, 8000 WOT 108.64 / 103.98, 8000/0
+97.01 / 90.81 (13.2 dB below WOT); the k12 = k6 ringing diagnosis of §7.9 and the `dphi` grid
+check of §7.9.1 are unaffected by the charge change (the network was not touched).
+
 ## 8. Header primary length asymmetry (`header.primary_L`)
 
 All 6 presets now carry `header.primary_L = [316, 336, 296]` in `bank_a` cylinder order

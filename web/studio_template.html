@@ -357,6 +357,9 @@ function engineFromDict(d){
     ve_curve:d.ve_curve||[[1000,0.85],[4000,1.0],[8000,0.95]], ve_peak:d.ve_peak??1.0, dphi:d.dphi??0.25,
     intake_model:iv.model??d.intake_model??"static", itb:iv.itb??true, plenum_l:iv.plenum_l??0.0,
     runner_len:(iv.runner_len_mm??300)*1e-3, runner_d:(iv.runner_d_mm??50)*1e-3,
+    flap:iv.flap??false, runner_len_short:(iv.runner_len_short_mm??250)*1e-3,
+    flap_open_rpm:iv.flap_open_rpm??4100.0, flap_close_rpm:iv.flap_close_rpm??3750.0,
+    airbox_l:iv.airbox_l??0.0,
     iv_dur:iv.dur_deg??250, iv_lift:(iv.lift_mm??10.5)*1e-3, iv_diam:(iv.diam_mm??35)*1e-3,
     iv_port_d:(iv.port_mm??45)*1e-3, n_iv:iv.n_valves??2, iv_cd:iv.cd??0.62,
     iv_lift_power:iv.lift_power??1.5, iv_flank_v:iv.flank_v??0.22,
@@ -574,6 +577,16 @@ function c0dIntakeVol(e,thDeg){
   const sn=Math.sin(th), cs=Math.cos(th), q=Math.sqrt(l*l-r*sn*r*sn);
   return vc+ap*((r+l)-(r*cs+q));
 }
+function c0dFlapState(e,rpm,prev){
+  /* mirror of intake0d.flap_state: 0 long runner (closed), 1 short (open);
+     hysteresis band [flap_close_rpm, flap_open_rpm) keeps prev, else long */
+  if(!(e.flap??false)) return 0;
+  let lo=e.flap_close_rpm??3750.0, hi=e.flap_open_rpm??4100.0;
+  if(lo>hi){ const t=lo; lo=hi; hi=t; }
+  if(rpm>=hi) return 1;
+  if(rpm<=lo) return 0;
+  return (prev===1)?1:0;
+}
 function c0dIntakeTract(e,rpm){
   const gamma=GAMMA, R=R_AIR, cv=R/(gamma-1), cp=gamma*cv;
   const omega=rpm*2*Math.PI/60;
@@ -583,9 +596,12 @@ function c0dIntakeTract(e,rpm){
   const nt=C0DI.NT, lift=new Float64Array(nt+1);
   for(let k=0;k<=nt;k++) lift[k]=Math.max(e.iv_lift*liftFn(k/nt),0.0);
   const curtain=e.n_iv*Math.PI*e.iv_diam, port_area=Math.PI*e.iv_port_d*e.iv_port_d/4;
-  const cd=e.iv_cd, D_r=e.runner_d, A_r=Math.PI*D_r*D_r/4, L_r=e.runner_len, A_L=A_r/L_r;
+  const cd=e.iv_cd, D_r=e.runner_d, A_r=Math.PI*D_r*D_r/4;
+  const flap=c0dFlapState(e,rpm,null), L_r=flap?e.runner_len_short:e.runner_len, A_L=A_r/L_r;
   const nstep=Math.max(Math.ceil(dur/C0DI.DTH),8), dth=dur/nstep;
-  const V_runner=A_r*L_r, V_cv=(e.itb??true)?V_runner:e.plenum_l;
+  const V_runner=A_r*L_r;
+  const itb=(e.itb??true), box=(e.airbox_l??0.0), ncyl=Math.max(e.n_cyl??6,1);
+  const V_cv=itb?((box>0)?box/ncyl:V_runner):e.plenum_l;
   const ap=Math.PI*e.bore*e.bore/4, vd=ap*e.stroke, vc=vd/(e.cr-1);
   const r_c=e.stroke/2, l_c=e.rod_ratio*e.stroke, l2=l_c*l_c;
   const psi_ch=Math.sqrt(gamma)*Math.pow(2/(gamma+1),(gamma+1)/(2*(gamma-1)));

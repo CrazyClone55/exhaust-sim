@@ -258,8 +258,9 @@ def test_throttle_is_wide_open_at_wot_and_closed_at_idle():
     monotonically with load; idle ``m_fresh`` is a small fraction of WOT.
 
     Run on ``intake_model="static"`` (the steady x*S = A*psi(x) charge law this
-    test documents); the stock default is the lumped intake tract of Upgrade 2,
-    checked at the end and in ``tests/test_intake.py``."""
+    test documents); the preset default is the static measured charge, the
+    lumped intake tract of Upgrade 2 is opt-in and checked at the end and in
+    ``tests/test_intake.py``."""
     e = _eng(intake_model="static")
     for rpm in (3000.0, 6000.0, 8000.0):
         r = c0.cylinder_cycle(e, rpm, 1.0)
@@ -280,10 +281,11 @@ def test_throttle_is_wide_open_at_wot_and_closed_at_idle():
     a_idle = c0.idle_throttle_area(e)
     a_bore = c0.THR_CD * 3.141592653589793 * c0.THR_BORE_M ** 2 / 4.0
     assert 0.0 < a_idle < a_bore
-    # stock default (lumped intake, Upgrade 2): the throttle is still wide open at
-    # WOT, but the charge is the integrated valve event - x_man = m_air/(rho*Vd)
-    # lands just under 1 (0.9994 at 3000, 0.9966 at 6000, 0.9944 at 8000)
-    el = _eng()
+    # lumped intake (opt-in since Upgrade 2 slice 2, engine.intake.model): the
+    # throttle is still wide open at WOT, but the charge is the integrated valve
+    # event - x_man = m_air/(rho*Vd) lands just under 1 (0.9994 at 3000,
+    # 0.9966 at 6000, 0.9944 at 8000)
+    el = _eng(intake_model="lumped")
     for rpm in (3000.0, 8000.0):
         r = c0.cylinder_cycle(el, rpm, 1.0)
         assert 0.99 < r["x_man"] <= 1.0, (rpm, r["x_man"])

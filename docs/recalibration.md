@@ -688,3 +688,47 @@ was fitted or retuned: the intake geometry block is [estimate], `F_D` 0.02 [lite
   `x_res` tolerance 2 → 3 % (static 1.7 %, lumped 2.5 %); JS mirror updated + `web/ref.json`
   re-baselined (idle 64.53 dBA), parity OK (0.000 / 0.213 dB).
 * **Overrun afterfire/burble: NOT implemented** in this slice (no pop, no oscillator).
+
+## Upgrade 2 second slice: two-stage runner (resonance flap); default back to the static charge (2027-01-01)
+
+Record: `docs/research/enginelab_upgrade2_notes.md` (slice 2 section).  The lumped tract gained a
+DISA-style two-stage runner (`engine.intake.flap`: long path 300 mm, short 250 mm from 4100 rpm,
+hysteresis 3750–4100 rpm; both lengths [estimated]; switch points [literature] from the
+M52TU/M54 DISA — the S54 has no flap, the mechanism is an engine option) and an optional shared
+airbox CV (`airbox_l`), mirrored in the JS (`c0dFlapState`).
+
+**Default flipped back to `static`.**  With the intake ON and no static override the lumped
+`ve(rpm)` still misses the dyno-derived preset: peak 6000 rpm (single runner, 1.154) or 6500 rpm
+(with flap, 1.135) against 4900 rpm measured; `max|dve|` over 2000–7500 rpm **0.0725** in both
+cases against the target ≤ 0.04; the implied torque peaks at 371.3 N·m (flap 362.3) @ 5500 vs
+365 N·m @ 4900.  No geometry in the lumped model closes that gap without per-point fitting
+(runner length 250–500 mm: the peak stays at 6000 rpm, `ve`@4000 rises 1.044 → 1.107 vs 1.130
+and `ve`@8000 stays 1.09–1.10 vs 1.000; `itb`/`plenum_l`/`airbox_l` move `ve` < 0.002),
+so `data/e46m3_stock.json` ships `engine.intake.model = "static"` (the measured `ve_curve`) and
+`model = "lumped"` (optionally `flap: true`) is the opt-in physics path.  `web/studio.html`
+rebuilt, `web/ref.json` re-baselined with `web/ref.py` for that reason.
+
+| point | slice 1 (lumped default) | **slice 2 (static default = Upgrade 1 baseline)** |
+|---|---|---|
+| 870 / 0.0 idle | 82.92 / 64.53 | **82.32 / 63.60** |
+| 749.3 / 1.0 | 111.20 / 86.93 | **108.82 / 85.13** |
+| 3000 / 1.0 | 113.64 / 99.89 | **114.09 / 100.31** |
+| 6000 / 1.0 | 107.29 / 96.96 | **107.10 / 97.02** |
+| 5925 / 0.0 | 98.48 / 91.47 | **98.49 / 91.48** |
+| 8000 / 1.0 | 107.21 / 102.57 | **108.64 / 103.98** |
+| 8000 / 0.0 | 97.00 / 90.79 | **97.01 / 90.81** |
+
+* **Anchors** are the Upgrade 1 baseline again (the static charge is byte-for-byte the pre-upgrade
+  charge: `test_static_model_bit_identical` + `test_default_selection_pin`); the +2.4 dB at 749.3
+  and −1.4 dB at 8000 WOT of slice 1 are undone.  Network-only anchors unchanged (pole 41.64 dB, slope
+  13.83 dB/oct, SwRI 1.5× rms 5.61 dB).
+* **`tests/recalibrate.py`: 9 PASS / 1 FAIL** (report `tests/recalib_report.txt`) — same
+  load-sweep gate: 8000/0.5 = **108.7 dBA**, worst fall 3.1 dB (0.75 → 1.0), network order-6
+  gain as load falls; idle band PASS **63.6 dBA** (phone 63.5); 8000 load-0 split PASS **13.2 dB**.
+* **Parity:** `tests/test_js_parity.py` **PARITY OK** (0.000 dB tonal / 0.213 dB total, new
+  variant "lumped intake tract + resonance flap" included at 0.000 dB tonal).  No constant was
+  retuned.  Re-pinned for the restored charge: `LINEAR_SHA` in `tests/test_td_integration.py`
+  back to the pre-Upgrade-2 digests (6000 `7eddfe96…`, 3000/0.5 `86a2e36e…`) and the calibrated
+  6000 WOT broadband target in `tests/test_noise.py` back to 95.7 dB (0.1163 kg/s); the lumped
+  tests became an explicit `intake_model="lumped"` fixture (`eng_l`, `eng_flap`).  Full suite
+  `pytest -q`: **282 passed, 9 xfailed** (278 at slice 1 + 4 new intake tests), exit 0.

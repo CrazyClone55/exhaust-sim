@@ -55,10 +55,14 @@
    ]
   },
   "intake": {
-   "model": "lumped",
+   "model": "static",
    "itb": true,
    "plenum_l": 0.0,
    "runner_len_mm": 300.0,
+   "runner_len_short_mm": 250.0,
+   "flap": false,
+   "flap_open_rpm": 4100.0,
+   "flap_close_rpm": 3750.0,
    "runner_d_mm": 50.0,
    "n_valves": 2,
    "diam_mm": 35.0,

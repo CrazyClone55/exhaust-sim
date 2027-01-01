@@ -176,6 +176,8 @@ def main():
             "engine": {"T_part_rpm_gain": 0.5, "source_flow": "out"},
             "sim": {"loss_scale": 0.6, "junction_mdot_floor": 0.004, "dispersion": 0.0},
             "core_stage0": True},
+        "lumped intake tract + resonance flap": {
+            "engine": {"intake": {"model": "lumped", "flap": True}}, "sim": {}},
     }
     sub = [p for p in points if (p["rpm"], p["load"]) in
            {(3000, 0.0), (4500, 0.15), (6000, 1.0)}]

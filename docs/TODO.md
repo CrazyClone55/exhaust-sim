@@ -151,7 +151,8 @@ in `web/studio_template.html` (`web/ref.json` re-baselined; parity OK).
 **Status (2027-01-01) — Upgrade 2, slice 1 landed: lumped intake tract (plenum CV + throttle +
 runner column + intake valve).**  `docs/research/enginelab_upgrade2_notes.md`.  New
 `exhaustsim/intake0d.py` (numpy only) replaces the static `ve_curve` lookup as the charge law
-(`engine.intake.model = "lumped"`, the preset default; `"static"` keeps the Upgrade 1 charge
+(`engine.intake.model = "lumped"`, the preset default at slice 1 — *superseded by slice 2 below:
+the preset default is `"static"` again*; `"static"` keeps the Upgrade 1 charge
 bit-identical — `web/ref.json` deltas 0.0 dB, old `LINEAR_SHA` digests reproduce exactly).
 * **Model.**  S54 = six individual throttles: per-cylinder throttle (the same Willans butterfly
   law / idle area as Upgrade 1) → plenum CV `(m, T)` of `A_r L_r` = 0.589 L → runner column
@@ -187,6 +188,40 @@ bit-identical — `web/ref.json` deltas 0.0 dB, old `LINEAR_SHA` digests reprodu
   exact ram peak rpm), time-resolved `P_pl` inside the event fed to the cycle (dynamic CV is
   validated only), overrun afterfire/burble, wall heat transfer, the 8000 rpm partial-load
   level, `corr(rpm, dBA)`.
+
+**Status (2027-01-01) — Upgrade 2, slice 2 landed: two-stage variable intake (resonance flap);
+default flipped back to the static measured charge.**  `docs/research/enginelab_upgrade2_notes.md`
+(slice 2 section).
+* **Model.**  `engine.intake.flap` selects a DISA-style two-stage runner: long path
+  `runner_len` 300 mm below the band, short path `runner_len_short` 250 mm from 4100 rpm
+  (`flap_state`, hysteresis 3750–4100 rpm held on `prev`; both lengths [estimated]); optional
+  shared airbox CV `airbox_l` (L, per-cylinder CV = `airbox_l/n_cyl`, [not published], effect
+  < 0.002 ve).  JSON keys: `flap`, `runner_len_short_mm`, `flap_open_rpm`, `flap_close_rpm`,
+  `airbox_l`; mirrored in the JS (`c0dFlapState`, `c0dIntakeTract`).  Sources: the resonance
+  flap is documented for the **M52TU/M54** (BMW ST036/ST055, Pelican: closed < 3750 rpm, open
+  ≥ 4100 rpm [literature]), the **S54** has six ITBs on a fixed airbox and no flap in the MS
+  S54 DME document — so the mechanism is an engine option, the stock preset ships `flap: false`.
+* **Result (no static override, no fitting).**  `ve` peak 6000 rpm single runner (1.154) /
+  6500 rpm with flap (1.135) vs 4900 rpm measured; `max|dve|` 2000–7500 rpm **0.0725** both
+  (target ≤ 0.04); torque peak 371.3 N·m (flap 362.3) @ 5500 vs 365 @ 4900.  Geometry alone
+  cannot meet the target → **default is `model = "static"` again** (`data/e46m3_stock.json`),
+  `model = "lumped"` + `flap: true` stays available as the opt-in physics path.
+* **Anchors** (SPL / dBA) return to the Upgrade 1 baseline bit-for-bit: 870/0 82.32/63.60; 749.3/1.0
+  108.82/85.13; 3000 WOT 114.09/100.31; 6000 WOT 107.10/97.02; 5925/0 98.49/91.48; 8000 WOT
+  108.64/103.98; 8000/0 97.01/90.81.  Network-only anchors unchanged (pole 41.64, slope 13.83,
+  SwRI 5.61).
+* **Gates:** `tests/recalibrate.py` **9 PASS / 1 FAIL** (same load-sweep gate: 8000/0.5 = 108.7
+  dBA, worst fall 3.1 dB 0.75 → 1.0; idle 63.6 dBA PASS, 8000 load-0 split 13.2 dB PASS);
+  `tests/test_js_parity.py` **PARITY OK** (new variant "lumped intake tract + resonance flap",
+  tonal Δ 0.000 dB); `web/build.py` + `web/ref.py` re-baselined (reason: intake default back to the
+  measured charge); `tests/test_intake.py` +4 tests (flap states/hysteresis, ve continuity
+  across the switch, peak-rpm pin, default-selection pin); `tests/test_cylinder0d.py` lumped
+  block now explicit `intake_model="lumped"`.  Re-pinned on the restored charge:
+  `LINEAR_SHA` back to the pre-Upgrade-2 digests (6000 `7eddfe96…`, 3000/0.5 `86a2e36e…`),
+  `tests/test_noise.py` 6000 WOT target back to 95.7 dB (0.1163 kg/s).  Full suite `pytest -q`:
+  **282 passed, 9 xfailed** (278 at slice 1 + 4 new intake tests), exit 0 (`/tmp/gate_el2b.txt`).
+* **Still open:** 1-D runner waves (ram peak rpm, low-rpm collapse), a real two-duct DISA
+  network instead of a length step, time-resolved `P_pl`, real S54 cam/airbox geometry.
 
 ## Deferred: technical review & work order (external review of `f55e48b`)
 Spec: `docs/research/technical_review_work_order.md` (user 2026-12-30). Triage after the

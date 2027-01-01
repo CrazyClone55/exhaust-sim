@@ -29,6 +29,15 @@ Two plenum solutions are provided:
     the within-cycle dip (the intake suction pulse) and :func:`lift_off`
     marches the same map cycle by cycle after the throttle snaps shut.
 
+Two-stage runner (``eng.flap``, Upgrade 2 slice 2): a DISA-style resonance
+flap selects the long runner path (``eng.runner_len``) below
+``eng.flap_close_rpm`` and the short one (``eng.runner_len_short``) at or
+above ``eng.flap_open_rpm``; inside the band the state is held (hysteresis,
+:func:`flap_state`).  The S54B32 has no such flap (fixed plenum, six
+individual throttle bodies); the mechanism is available for engines that do
+(M52TU/M54 DISA), with the geometry [estimated] - BMW does not publish the
+two runner lengths.
+
 All scalar ``math`` (fast enough for a converged residual loop).
 """
 from __future__ import annotations
@@ -52,6 +61,8 @@ PLENUM_HEAT_K = 0.0        # [estimated] plenum wall heating (K above T_AMB)
 T_MIN_K = 60.0             # numerical temperature floor
 DEG = math.pi / 180.0
 P_MIN_PA = 500.0           # lower bracket of the plenum pressure search [estimated]
+FLAP_OPEN_RPM = 4100.0     # [literature] DISA flap opens at 4100 rpm (Pelican Parts, M54 DISA)
+FLAP_CLOSE_RPM = 3750.0    # [literature] DISA flap closes below 3750 rpm (same)
 
 
 def _vol_dvol(eng, th_deg):
@@ -100,10 +111,34 @@ def iv_lift_fn(eng, dur=None):
     return cam_lift_fn(shim, float(eng.iv_dur if dur is None else dur))
 
 
+def flap_state(eng, rpm, prev=None):
+    """Resonance-flap state: 0 = long runner (closed), 1 = short runner (open).
+
+    Hysteresis: the flap is open at ``rpm >= flap_open_rpm`` (4100 rpm
+    [literature], M54 DISA), closed at ``rpm <= flap_close_rpm`` (3750 rpm
+    [literature]).  Inside the band the previous state ``prev`` is held; with
+    no history (``prev=None``, e.g. a single-point cycle evaluation) the long
+    path is selected, which is the state a sweep rising from idle keeps until
+    ``flap_open_rpm``.  ``eng.flap`` False always gives the long path.
+    """
+    if not bool(getattr(eng, "flap", False)):
+        return 0
+    lo = float(getattr(eng, "flap_close_rpm", FLAP_CLOSE_RPM))
+    hi = float(getattr(eng, "flap_open_rpm", FLAP_OPEN_RPM))
+    if lo > hi:
+        lo, hi = hi, lo
+    rpm = float(rpm)
+    if rpm >= hi:
+        return 1
+    if rpm <= lo:
+        return 0
+    return 1 if prev == 1 else 0
+
+
 class IntakeTract:
     """Geometry and tables of one cylinder's intake tract at one rpm."""
 
-    def __init__(self, eng, rpm, dth=None):
+    def __init__(self, eng, rpm, dth=None, flap_prev=None):
         self.eng = eng
         self.rpm = rpm = float(rpm)
         self.gamma = gamma = float(eng.gamma)
@@ -125,7 +160,9 @@ class IntakeTract:
         self.cd = float(eng.iv_cd)
         self.D_r = float(eng.runner_d)
         self.A_r = math.pi * self.D_r ** 2 / 4.0
-        self.L_r = float(eng.runner_len)
+        # two-stage runner: long path (flap closed) or short path (flap open)
+        self.flap = flap_state(eng, rpm, flap_prev)
+        self.L_r = float(eng.runner_len_short) if self.flap else float(eng.runner_len)
         self.A_L = self.A_r / self.L_r
         self.dth = float(getattr(eng, "intake_dth", 2.0) if dth is None else dth)
         self.nstep = max(int(math.ceil(self.dur / self.dth)), 8)
@@ -133,7 +170,15 @@ class IntakeTract:
         self.itb = bool(getattr(eng, "itb", True))
         self.T_pl0 = float(ph.T_AMB) + PLENUM_HEAT_K
         self.V_runner = self.A_r * self.L_r
-        self.V_cv = self.V_runner if self.itb else float(eng.plenum_l)
+        if self.itb:
+            # one CV per cylinder: the runner volume, or 1/n_cyl of a shared
+            # airbox plenum when ``eng.airbox_l`` > 0 (airbox total volume)
+            box = float(getattr(eng, "airbox_l", 0.0))
+            ncyl = max(int(getattr(eng, "n_cyl", 1) or 1), 1)
+            self.V_cv = box / ncyl if box > 0.0 else self.V_runner
+        else:
+            self.V_cv = float(eng.plenum_l)
+        self.airbox_l = float(getattr(eng, "airbox_l", 0.0))
         # crank-slider constants (inline volume in the substep loop)
         self._ap = math.pi * eng.bore * eng.bore / 4.0
         self._vd = self._ap * eng.stroke

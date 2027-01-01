@@ -96,8 +96,17 @@ class EngineParams:
     intake_model: str = "static"
     itb: bool = True             # individual throttle body per cylinder
     plenum_l: float = 0.0        # shared-plenum volume (L) when itb is False
-    runner_len: float = 0.30     # m  [estimated] intake runner length
+    runner_len: float = 0.30     # m  [estimated] intake runner length (long path)
     runner_d: float = 0.050      # m  [estimated] runner diameter
+    # ---- two-stage variable intake (EngineLab Upgrade 2, slice 2) ---------
+    # DISA-style resonance flap: long path below flap_close_rpm, short path
+    # at/above flap_open_rpm, hysteresis band in between.  Provenance in
+    # exhaustsim/intake0d.flap_state and docs/research/enginelab_upgrade2_notes.md.
+    flap: bool = False           # off: the S54B32 has a fixed-plenum ITB intake
+    runner_len_short: float = 0.25   # m  [estimated] short path (flap open)
+    flap_open_rpm: float = 4100.0    # [literature] M54 DISA opens at 4100 rpm
+    flap_close_rpm: float = 3750.0   # [literature] M54 DISA closes below 3750 rpm
+    airbox_l: float = 0.0        # L shared airbox plenum for the ITB layout (0 = runner volume)
     iv_dur: float = 250.0        # deg seat-to-seat [estimated]
     iv_lift: float = 0.0105      # m  [estimated]
     iv_diam: float = 0.035       # m  intake valve diameter [estimated]

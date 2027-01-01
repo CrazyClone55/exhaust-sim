@@ -14,29 +14,29 @@ Preset constants in force
 
 WOT (load 1.0) rpm curve
     rpm   dB SPL      dBA
-   1500    112.7     94.8
-   2000    115.6     97.8
-   2500    114.4     98.9
-   3000    113.6     99.9
-   3500    105.4     95.7
-   4000    104.9     98.1
-   4500    103.5     94.2
-   5000    102.9     93.2
+   1500    111.4     93.9
+   2000    115.2     97.5
+   2500    114.4     99.0
+   3000    114.1    100.3
+   3500    105.6     95.5
+   4000    105.2     98.2
+   4500    103.9     94.4
+   5000    103.1     93.2
    5500    104.5     94.9
-   6000    107.3     97.0
-   6500    107.8     98.5
-   7000    105.8    100.2
-   7500    107.9    102.7
-   8000    107.2    102.6
+   6000    107.1     97.0
+   6500    107.7     98.6
+   7000    106.0    100.4
+   7500    108.3    103.1
+   8000    108.6    104.0
 
   shape metrics
-    correlation(rpm, dB SPL) = -0.579
-    correlation(rpm, dBA)    = +0.472
-    max |step| dB SPL / dBA  = 8.3 / 4.2
-    peak dBA at              = 7500 rpm
-    8000 rpm                 = 107.2 dB SPL / 102.6 dBA
-      n6 (400 Hz) 107.0 dB, n3 (200 Hz) 86.1 dB, A-weight(n6) -4.8 dB; SPL-dBA = 4.6 dB
-    6000 rpm                 = 107.3 dB SPL / 97.0 dBA
+    correlation(rpm, dB SPL) = -0.515
+    correlation(rpm, dBA)    = +0.526
+    max |step| dB SPL / dBA  = 8.5 / 4.8
+    peak dBA at              = 8000 rpm
+    8000 rpm                 = 108.6 dB SPL / 104.0 dBA
+      n6 (400 Hz) 108.5 dB, n3 (200 Hz) 85.6 dB, A-weight(n6) -4.8 dB; SPL-dBA = 4.7 dB
+    6000 rpm                 = 107.1 dB SPL / 97.0 dBA
     static-test anchor (5925 rpm, 0.5 m, NO LOAD) = 93 dBA -> 90 dBA at 1 m half-space
     5925 rpm load 0 - anchor = +1.5 dB(A)   (model 98.5 dB SPL / 91.5 dBA)
     WOT 6000 rpm - anchor    = +7.0 dB(A)   (WOT is a PREDICTION: the anchor is a no-load test)
@@ -44,39 +44,39 @@ WOT (load 1.0) rpm curve
 Load sweep 0 .. 1 (step 0.25): dB SPL / dBA
   3000 rpm:
     load     0.00   0.25   0.50   0.75   1.00
-    dB SPL   92.0   92.0  106.8  111.3  113.6
-    dBA      77.5   80.5   94.1   97.8   99.9
-    dBA step  +2.9 +13.7  +3.7  +2.1
+    dB SPL   92.0   91.7  106.7  111.6  114.1
+    dBA      77.4   80.0   94.0   98.1  100.3
+    dBA step  +2.6 +14.0  +4.1  +2.2
   6000 rpm:
     load     0.00   0.25   0.50   0.75   1.00
-    dB SPL   98.8  101.8  104.4  106.0  107.3
-    dBA      91.9   91.3   97.5   97.7   97.0
-    dBA step  -0.6  +6.2  +0.3  -0.8
+    dB SPL   98.9  101.9  104.3  106.0  107.1
+    dBA      91.9   91.2   97.4   97.8   97.0
+    dBA step  -0.7  +6.2  +0.3  -0.7
   8000 rpm:
     load     0.00   0.25   0.50   0.75   1.00
-    dB SPL   97.0  103.6  113.4  111.3  107.2
-    dBA      90.8   99.3  108.7  106.6  102.6
-    dBA step  +8.5  +9.4  -2.1  -4.0
+    dB SPL   97.0  103.7  113.4  111.8  108.6
+    dBA      90.8   99.3  108.7  107.1  104.0
+    dBA step  +8.5  +9.4  -1.6  -3.1
 
-Idle 870 rpm, load 0: 82.9 dB SPL / 64.5 dBA
+Idle 870 rpm, load 0: 82.3 dB SPL / 63.6 dBA
 
 Acceptance checks
-  [PASS] (a) 6000 rpm WOT matches measured 107.5 dB SPL / 97.2 dBA (±1.5 dB): 107.3 / 97.0
-  [PASS] (a) 8000 rpm WOT at least 5 dB above 1500 rpm (no high-rpm collapse): 102.6 vs 94.8 dBA
-  [PASS] (a) max local WOT step <= 12 dB and WOT max < 110 dBA (no explosion): 8.3 / 4.2 dB, max 102.7 dBA
-  [PASS] (a) 8000 rpm in 95-110 dB SPL, 85-105 dBA (SPL ceiling + A-weight of n6): 107.2 / 102.6
-  [PASS] (a) 8000 rpm firing order n6 dominant (>=3 dB over n3): n6 107.0 vs n3 86.1 dB (+21.0)
+  [PASS] (a) 6000 rpm WOT matches measured 107.5 dB SPL / 97.2 dBA (±1.5 dB): 107.1 / 97.0
+  [PASS] (a) 8000 rpm WOT at least 5 dB above 1500 rpm (no high-rpm collapse): 104.0 vs 93.9 dBA
+  [PASS] (a) max local WOT step <= 12 dB and WOT max < 110 dBA (no explosion): 8.5 / 4.8 dB, max 104.0 dBA
+  [PASS] (a) 8000 rpm in 95-110 dB SPL, 85-105 dBA (SPL ceiling + A-weight of n6): 108.6 / 104.0
+  [PASS] (a) 8000 rpm firing order n6 dominant (>=3 dB over n3): n6 108.5 vs n3 85.6 dB (+22.9)
   [PASS] (a) 5925 rpm load 0 within 3 dB of 90 dBA anchor: 91.5 dBA (+1.5); WOT 6000 = 97.0 dBA prediction
-  [FAIL] (b) A-weighted load sweep non-decreasing (<=2 dB jitter): 3000: worst fall -2.1 dB; 6000: worst fall +0.8 dB; 8000: worst fall +4.0 dB
-  [PASS] (b) 8000 rpm load 0 at least 6 dB below WOT: 11.8 dB
-  [PASS] (c) idle 870 load 0 in 60-75 dBA: 64.5 dBA
-  [PASS] (c) idle not louder than 3000 rpm cruise (load 0.25): idle 64.5 vs 3000/0.25 80.5 dBA
+  [FAIL] (b) A-weighted load sweep non-decreasing (<=2 dB jitter): 3000: worst fall -2.2 dB; 6000: worst fall +0.7 dB; 8000: worst fall +3.1 dB
+  [PASS] (b) 8000 rpm load 0 at least 6 dB below WOT: 13.2 dB
+  [PASS] (c) idle 870 load 0 in 60-75 dBA: 63.6 dBA
+  [PASS] (c) idle not louder than 3000 rpm cruise (load 0.25): idle 63.6 vs 3000/0.25 80.0 dBA
 
 Order decomposition (top orders, tonal dB SPL)
-   1500 rpm  total  112.7 dB: n6 @ 75 Hz 111.7, n12 @ 150 Hz 104.7, n30 @ 375 Hz 94.7, n9 @ 112 Hz 94.4
-   3000 rpm  total  113.6 dB: n6 @ 150 Hz 113.6, n12 @ 300 Hz 94.4, n3 @ 75 Hz 88.2, n18 @ 450 Hz 77.9
-   4000 rpm  total  104.9 dB: n12 @ 400 Hz 102.0, n3 @ 100 Hz 98.7, n6 @ 200 Hz 98.5, n30 @ 1000 Hz 85.0
-   6000 rpm  total  107.3 dB: n3 @ 150 Hz 105.7, n6 @ 300 Hz 102.0, n8 @ 400 Hz 85.9, n21 @ 1050 Hz 78.7
-   7000 rpm  total  105.8 dB: n6 @ 350 Hz 104.5, n3 @ 175 Hz 98.6, n18 @ 1050 Hz 93.7, n8 @ 467 Hz 81.5
-   8000 rpm  total  107.2 dB: n6 @ 400 Hz 107.0, n15 @ 1000 Hz 87.4, n3 @ 200 Hz 86.1, n9 @ 600 Hz 85.4
+   1500 rpm  total  111.4 dB: n6 @ 75 Hz 110.4, n12 @ 150 Hz 103.2, n30 @ 375 Hz 94.6, n9 @ 112 Hz 93.1
+   3000 rpm  total  114.1 dB: n6 @ 150 Hz 114.0, n12 @ 300 Hz 94.1, n3 @ 75 Hz 88.7, n18 @ 450 Hz 79.1
+   4000 rpm  total  105.2 dB: n12 @ 400 Hz 102.1, n3 @ 100 Hz 99.4, n6 @ 200 Hz 98.7, n30 @ 1000 Hz 85.8
+   6000 rpm  total  107.1 dB: n3 @ 150 Hz 105.3, n6 @ 300 Hz 102.3, n8 @ 400 Hz 86.1, n21 @ 1050 Hz 78.8
+   7000 rpm  total  106.0 dB: n6 @ 350 Hz 104.8, n3 @ 175 Hz 98.4, n18 @ 1050 Hz 93.4, n8 @ 467 Hz 81.8
+   8000 rpm  total  108.6 dB: n6 @ 400 Hz 108.5, n15 @ 1000 Hz 88.0, n3 @ 200 Hz 85.6, n9 @ 600 Hz 84.0
 

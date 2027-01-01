@@ -1,6 +1,7 @@
 """Tests for the parallel intake tract (exhaustsim.intake)."""
 from __future__ import annotations
 
+import json
 import math
 
 import numpy as np
@@ -288,6 +289,24 @@ from exhaustsim import cylinder0d as c0d
 from exhaustsim import intake0d as i0
 
 
+@pytest.fixture(scope="session")
+def eng_l(preset):
+    """Stock engine forced onto the lumped tract (the preset ships static)."""
+    import copy
+    p = copy.deepcopy(preset)
+    p["engine"]["intake"]["model"] = "lumped"
+    return sweep.engine_from_dict(p["engine"])
+
+
+@pytest.fixture(scope="session")
+def eng_flap(preset):
+    """Engine with the two-stage resonance flap enabled (lumped tract)."""
+    import copy
+    p = copy.deepcopy(preset)
+    p["engine"]["intake"].update({"model": "lumped", "flap": True})
+    return sweep.engine_from_dict(p["engine"])
+
+
 def _cyl_state(eng, rpm, load):
     """(m_res, T_ivo) of a settled cycle at (rpm, load) - seeds an event."""
     r = c0d.cylinder_cycle(eng, float(rpm), load)
@@ -298,7 +317,8 @@ def _cyl_state(eng, rpm, load):
     return r, g, r["m_res"], T_ivo
 
 
-def test_lumped_plenum_mass_and_energy_conservation(eng):
+def test_lumped_plenum_mass_and_energy_conservation(eng_l):
+    eng = eng_l
     """Dynamic CV: m_pl - m_pl0 = dm_thr - dm_val and U_pl - U_pl0 = dU_thr - dU_val."""
     r, g, m_res, T_ivo = _cyl_state(eng, 3000.0, 1.0)
     A_thr = c0d.throttle_manifold_ratio(eng, 3000.0, 1.0)[1]
@@ -315,7 +335,8 @@ def test_lumped_plenum_mass_and_energy_conservation(eng):
     assert 0.8 * ev["p_pl0"] < ev["p_pl"] < 1.05 * ph.P_ATM
 
 
-def test_throttle_law_monotone_in_load_and_area(eng):
+def test_throttle_law_monotone_in_load_and_area(eng_l):
+    eng = eng_l
     loads = [0.0, 0.1, 0.25, 0.5, 0.75, 1.0]
     A = [c0d.throttle_manifold_ratio(eng, 3000.0, l)[1] for l in loads]
     assert all(b > a for a, b in zip(A, A[1:]))
@@ -331,7 +352,8 @@ def test_throttle_law_monotone_in_load_and_area(eng):
     assert g.throttle_flow(0.9e5, g.T_pl0, 0.0) == 0.0
 
 
-def test_ram_charging_ve_peak_present(eng, preset):
+def test_ram_charging_ve_peak_present(eng_l, preset):
+    eng = eng_l
     """Lumped trapped mass -> ve(rpm) with the runner's ram peak (no ve_curve)."""
     ve = {}
     for rpm in (1500.0, 4000.0, 6000.0, 8000.0):
@@ -347,7 +369,8 @@ def test_ram_charging_ve_peak_present(eng, preset):
     assert r["ve_int"] > 0.9
 
 
-def test_idle_plenum_pressure(eng):
+def test_idle_plenum_pressure(eng_l):
+    eng = eng_l
     """Idle plenum ~0.35 bar measured; the lumped tract lands at ~0.29 bar."""
     r, g, m_res, T_ivo = _cyl_state(eng, 870.0, 0.0)
     A_idle = c0d.idle_throttle_area(eng)
@@ -357,7 +380,8 @@ def test_idle_plenum_pressure(eng):
     assert r["p_pl"] == pytest.approx(s["p_pl"], rel=0.02)
 
 
-def test_lift_off_plenum_vacuum(eng):
+def test_lift_off_plenum_vacuum(eng_l):
+    eng = eng_l
     """Throttle snapped shut from WOT: deep vacuum within a few cycles."""
     r, g, m_res, T_ivo = _cyl_state(eng, 8000.0, 1.0)
     A_idle = c0d.idle_throttle_area(eng)
@@ -368,7 +392,8 @@ def test_lift_off_plenum_vacuum(eng):
     assert lo["p_last"] < lo["p_hist"][0]
 
 
-def test_intake_reversion_bidirectional(eng):
+def test_intake_reversion_bidirectional(eng_l):
+    eng = eng_l
     """Runner P below cylinder P -> flow reverses into the runner at IVO."""
     r, g, m_res, T_ivo = _cyl_state(eng, 3000.0, 1.0)
     A_thr = c0d.throttle_manifold_ratio(eng, 3000.0, 1.0)[1]
@@ -382,7 +407,8 @@ def test_intake_reversion_bidirectional(eng):
     assert g.mss(0.9e5, g.T_pl0, 0.5e5, 900.0, 1e-4) > 0.0
 
 
-def test_trapped_mass_grid_convergence(eng):
+def test_trapped_mass_grid_convergence(eng_l):
+    eng = eng_l
     """m_air is grid-converged in the cycle substep count."""
     r, g, m_res, T_ivo = _cyl_state(eng, 3000.0, 1.0)
     A_thr = c0d.throttle_manifold_ratio(eng, 3000.0, 1.0)[1]
@@ -392,7 +418,7 @@ def test_trapped_mass_grid_convergence(eng):
     assert spread < 2e-3                               # 0.2 % across 4x refinement
 
 
-def test_static_model_bit_identical(eng, preset):
+def test_static_model_bit_identical(eng_l, preset):
     """intake_model="static" keeps the ve_curve charge: hash of a frame at HEAD."""
     import copy
     import hashlib
@@ -407,5 +433,130 @@ def test_static_model_bit_identical(eng, preset):
     # static charge: m_air = x_man * ve_curve * rho * Vd, so ve_int = x_man * ve
     assert r["ve_int"] == pytest.approx(r["x_man"] * r["ve"], rel=1e-12)
     assert r["p_pl"] == 0.0
-    rl = c0d.cylinder_cycle(eng, 3000.0, 0.5)
+    rl = c0d.cylinder_cycle(eng_l, 3000.0, 0.5)
     assert rl["intake_model"] == "lumped" and rl["p_pl"] > 0.0 and rl["n_bal"] > 0
+
+
+# ===========================================================================
+# EngineLab Upgrade 2, slice 2 - two-stage variable intake (resonance flap)
+# ===========================================================================
+def test_flap_switch_selects_the_two_runner_states_with_hysteresis(eng_flap):
+    """DISA-style flap: long path below 3750 rpm, short path from 4100 rpm,
+    previous state held inside the band; sharp state change at the edges."""
+    e = eng_flap
+    assert e.flap is True and e.flap_close_rpm == 3750.0 and e.flap_open_rpm == 4100.0
+    # outside the band the state is unambiguous and independent of history
+    for rpm in (1000.0, 3000.0, 3750.0):
+        g = i0.IntakeTract(e, rpm)
+        assert g.flap == 0 and g.L_r == pytest.approx(e.runner_len)          # 300 mm long path
+    for rpm in (4100.0, 5000.0, 8000.0):
+        g = i0.IntakeTract(e, rpm)
+        assert g.flap == 1 and g.L_r == pytest.approx(e.runner_len_short)    # 250 mm short path
+    # inertance really changes with the state
+    gl, gs = i0.IntakeTract(e, 3000.0), i0.IntakeTract(e, 6000.0)
+    assert gs.A_L == pytest.approx(gl.A_L * e.runner_len / e.runner_len_short, rel=1e-12)
+    # hysteresis band 3750 < rpm < 4100: hold the previous state ...
+    for rpm in (3751.0, 3900.0, 4099.0):
+        assert i0.flap_state(e, rpm, prev=0) == 0
+        assert i0.flap_state(e, rpm, prev=1) == 1
+        assert i0.IntakeTract(e, rpm).flap == 0            # no history -> long path
+    # ... so a sweep up opens at 4100 and a sweep down closes only at 3750
+    assert [i0.flap_state(e, r, prev=0) for r in (3000, 3900, 4099, 4100)] == [0, 0, 0, 1]
+    assert [i0.flap_state(e, r, prev=1) for r in (5000, 4100, 3900, 3751, 3750)] == [1, 1, 1, 1, 0]
+    # the stock S54 preset has no flap: the state is always the long path
+    import copy
+    from exhaustsim import sweep as sw
+    q = json.loads(open(preset_path()).read())
+    assert q["engine"]["intake"]["flap"] is False
+    e0 = sw.engine_from_dict(copy.deepcopy(q["engine"]))
+    assert i0.flap_state(e0, 8000.0, prev=1) == 0
+    assert i0.IntakeTract(e0, 8000.0).L_r == pytest.approx(e0.runner_len)
+
+
+def preset_path():
+    import pathlib
+    return pathlib.Path(__file__).resolve().parents[1] / "data" / "e46m3_stock.json"
+
+
+def test_flap_switch_ve_continuity(eng_flap):
+    """ve(rpm) is continuous across the 4100 rpm switch: the runner length step
+    300 -> 250 mm moves the trapped VE by ~0.013, not a discontinuity."""
+    e = eng_flap
+    vb = c0d.cylinder_cycle(e, 4099.0, 1.0)["ve_int"]
+    va = c0d.cylinder_cycle(e, 4101.0, 1.0)["ve_int"]
+    assert vb > va                                   # long path charges slightly better
+    assert 0.0 < vb - va < 0.025                     # measured 0.0131
+    # the step is small next to the rpm ramp itself: the uninterrupted long-path
+    # curve climbs ~0.15 between 3000 and 6000 rpm, the switch moves it ~0.013
+    ramp = c0d.cylinder_cycle(e, 6000.0, 1.0)["ve_int"] - c0d.cylinder_cycle(e, 3000.0, 1.0)["ve_int"]
+    assert (vb - va) < 0.2 * ramp
+    # and both sides sit on the single-path (no-flap) curve within 0.02: the
+    # runner-length step is a kink in the slope, not a jump in the charge
+    import copy
+    from exhaustsim import sweep as sw
+    q = json.loads(open(preset_path()).read())
+    q["engine"]["intake"].update({"model": "lumped", "flap": False})
+    e_noflap = sw.engine_from_dict(copy.deepcopy(q["engine"]))
+    v_lo = c0d.cylinder_cycle(e_noflap, 4099.0, 1.0)["ve_int"]
+    v_hi = c0d.cylinder_cycle(e_noflap, 4101.0, 1.0)["ve_int"]
+    assert abs(vb - v_lo) < 1e-9                     # below the switch = long path
+    assert 0.0 < v_hi - va < 0.025                   # above it = the shorter runner
+    assert abs(va - v_lo) < 0.02 and abs(vb - v_hi) < 0.02
+
+
+@pytest.fixture(scope="session")
+def lumped_ve(preset):
+    """Lumped WOT ve(rpm) every 500 rpm (no flap, no static override)."""
+    import copy
+    p = copy.deepcopy(preset)
+    p["engine"]["intake"]["model"] = "lumped"
+    e = sweep.engine_from_dict(p["engine"])
+    return {rpm: c0d.cylinder_cycle(e, float(rpm), 1.0)["ve_int"]
+            for rpm in range(1000, 8001, 500)}
+
+
+def test_lumped_peak_rpm_location(preset, lumped_ve, eng_flap):
+    """Geometry alone does not put the lumped VE peak on the dyno peak.
+
+    Measured S54: torque peak 365 Nm at 4900 rpm (ve_curve peaks 1.150 at
+    4900).  The single-runner lumped tract peaks at 6000 rpm and misses the
+    measured curve by up to 0.072 in 2000-7500 rpm; the two-stage flap moves
+    the peak further out (6500) and only trims |dve| to 0.072.  This pins the
+    mismatch that keeps the preset on ``model = "static"``.
+    """
+    curve = preset["engine"]["ve_curve"]
+    x = np.array([q[0] for q in curve]); y = np.array([q[1] for q in curve])
+    peak_meas = float(x[int(np.argmax(y))])
+    assert peak_meas == 4900.0
+    rpm_peak = max(lumped_ve, key=lambda r: lumped_ve[r])
+    assert rpm_peak == 6000
+    assert abs(rpm_peak - peak_meas) > 500.0        # outside the +-500 rpm target
+    dev = {r: lumped_ve[r] - float(np.interp(r, x, y)) for r in lumped_ve}
+    band = [r for r in lumped_ve if 2000 <= r <= 7500]
+    worst = max(abs(dev[r]) for r in band)
+    assert worst == pytest.approx(0.0725, abs=0.005)  # target was <= 0.04
+    assert worst > 0.04
+    assert dev[4000] < -0.05 and dev[1500] > 0.10     # the shape error in words
+    # flap on does not rescue it: peak 6500, same 0.0725 at 4000
+    ve_flap = {r: c0d.cylinder_cycle(eng_flap, float(r), 1.0)["ve_int"]
+               for r in (3000, 4000, 5000, 6000, 6500, 7500)}
+    assert max(ve_flap, key=lambda r: ve_flap[r]) == 6500
+    assert abs(ve_flap[4000] - float(np.interp(4000, x, y))) > 0.05
+
+
+def test_default_selection_pin(preset):
+    """The stock preset ships the static measured charge; lumped is opt-in."""
+    assert preset["engine"]["intake"]["model"] == "static"
+    e = sweep.engine_from_dict(preset["engine"])
+    assert e.intake_model == "static" and e.flap is False
+    r = c0d.cylinder_cycle(e, 3000.0, 1.0)
+    assert r["intake_model"] == "static" and r["n_bal"] == 0 and r["p_pl"] == 0.0
+    # ve follows the measured curve exactly at WOT
+    assert r["ve_int"] == pytest.approx(float(np.interp(3000.0, [q[0] for q in preset["engine"]["ve_curve"]],
+                                                        [q[1] for q in preset["engine"]["ve_curve"]])))
+    # the lumped tract stays available through the preset key
+    import copy
+    p = copy.deepcopy(preset)
+    p["engine"]["intake"]["model"] = "lumped"
+    rl = c0d.cylinder_cycle(sweep.engine_from_dict(p["engine"]), 3000.0, 1.0)
+    assert rl["intake_model"] == "lumped" and rl["p_pl"] > 0.0
