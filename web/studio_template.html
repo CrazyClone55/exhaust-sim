@@ -2386,6 +2386,7 @@ const MASTER={
   COMP_ATTACK_S:0.050, COMP_RELEASE_S:0.120, COMP_RATIO:2.0,  /* [spec]/[estimated] */
   COMP_THRESH_DB:112.0, COMP_MAKEUP_DB:8.0,                   /* [estimated] */
   PEAK_MAX:0.98, REVERB_WET_DEFAULT:0.12, C_AMB:343.0,        /* [spec]/[literature] */
+  DC_BLOCK_FC:20.0,                                            /* [estimated] */
   REVERB_TAPS:[[0.50,-9.0,4000.0],[1.00,-13.0,2500.0],[1.70,-17.0,1800.0],
                [2.60,-21.0,1200.0],[3.80,-25.0,900.0]]        /* [estimated] */
 };
@@ -2469,6 +2470,13 @@ function mLevels(x,fs,splRef){
   return {peak_dbfs:pkDb-sdb, rms_dbfs:rmsDb-sdb, crest_db:pkDb-rmsDb,
           spl_db:20*Math.log10(Math.max(rms,1e-12)/P_REF)};
 }
+function mDcBlock(x,fs,fc){
+  fc=(fc==null)?MASTER.DC_BLOCK_FC:fc;
+  const R=Math.exp(-2*Math.PI*fc/fs), y=new Float64Array(x.length);
+  let px=0, py=0;
+  for(let i=0;i<x.length;i++){ const v=x[i]; py=v-px+R*py; px=v; y[i]=py; }
+  return y;
+}
 function masterChain(chans,fs,splRef,opts){
   opts=opts||{}; const o=Object.assign({reverbWet:MASTER.REVERB_WET_DEFAULT,
     shelfGainDb:MASTER.SHELF_GAIN_DB, makeupDb:MASTER.COMP_MAKEUP_DB,
@@ -2482,6 +2490,7 @@ function masterChain(chans,fs,splRef,opts){
   if(o.comp){ const r=mCompress(c,fs,MASTER.COMP_ATTACK_S,MASTER.COMP_RELEASE_S,
       MASTER.COMP_RATIO,MASTER.COMP_THRESH_DB,o.makeupDb); c=r.chans; info.comp=r.info; }
   else { const g=Math.pow(10,o.makeupDb/20); c=c.map(a=>a.map? a.map(v=>v*g):Float64Array.from(a,v=>v*g)); }
+  c=c.map(a=>mDcBlock(a,fs,MASTER.DC_BLOCK_FC));
   let after=mLevels(c,fs,splRef);
   const lim=20*Math.log10(o.peakMax);
   if(o.peakMax!=null && after.peak_dbfs>lim){
@@ -2516,7 +2525,7 @@ function encodeWav(samples,fs,scale,right){
 /* expose for tests */
 if(typeof window!=="undefined") window.Exh={engineFromDict,exhaustPulse,bankSource,buildNetwork,computeG,frameTransfer,frameTransferSingle,
   makeSchedule,renderFrames,synthesizeFD,frameLevels,orderList,encodeWav,aWeightDb,frameLevels,cycleJitter,mulberry32,
-  masterChain,mShelf,mCompress,mSaturate,mReverbIr,mReverb,mLevels,MASTER};
+  masterChain,mShelf,mCompress,mSaturate,mReverbIr,mReverb,mDcBlock,mLevels,MASTER};
 
 /* CORE-END */
 /* =====================================================================

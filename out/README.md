@@ -42,7 +42,7 @@ high rpm).
 `reverb (wet 0.12, 5-tap early-reflection outdoor IR) → low shelf (100 Hz,
 +4 dB, slope 0.70) → capsule saturation (C1 tanh soft knee at 115 dB SPL,
 asymptote 118 dB SPL) → 2:1 compressor (thr 112 dB SPL, attack 50 ms, release
-120 ms, stereo-linked) → +8 dB make-up → linked peak trim (0.98 FS)`.
+120 ms, stereo-linked) → +8 dB make-up → 20 Hz one-pole DC blocker → linked peak trim (0.98 FS)`.
 Stereo is two observer positions 0.18 m apart (left ear y = 0.81 m, right ear
 y = 0.99 m at the stock mic), each rendered with the full exterior physics
 (per-tip `r/c`, `1/r`, `ka`, Miki ground reflection), no panning.

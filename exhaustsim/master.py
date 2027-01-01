@@ -55,6 +55,11 @@ COMP_MAKEUP_DB = 8.0         # [estimated] fixed make-up -> flagship dyno_pull l
 
 # --- 5. output guard ------------------------------------------------------
 PEAK_MAX = 0.98              # [spec] clip-free: no sample at full scale
+# 20 Hz one-pole DC blocker after the amp stages [estimated, standard value]:
+# the C1 tanh saturation has an asymmetric asymptote pair, so a loud sustained
+# section gets a small negative DC component (measured 3.8e-3 FS on the shifts
+# render, -48 dBFS, 19 LSB, before this stage); an audio file must not carry it.
+DC_BLOCK_FC_HZ = 20.0
 
 # --- 1. reverb ------------------------------------------------------------
 REVERB_WET_DEFAULT = 0.12    # [spec] sim.reverb_wet default
@@ -202,7 +207,9 @@ def compress(x, fs=48000, attack_s=COMP_ATTACK_S, release_s=COMP_RELEASE_S,
     else:
         y = x * g
     return y, {"gr_max_db": float(gr_max), "gr_mean_db": float(gr_sum / max(n, 1)),
-               "makeup_db": float(makeup_db), "thresh_db": float(thresh_db),
+               "makeup_db": float(makeup_db),
+            "dc_block_fc_hz": DC_BLOCK_FC_HZ,
+            "dc_block_fc_hz": DC_BLOCK_FC_HZ, "thresh_db": float(thresh_db),
                "ratio": float(ratio)}
 
 
@@ -263,6 +270,37 @@ def apply_reverb(x, fs=48000, wet=REVERB_WET_DEFAULT, ir=None):
 
 
 # ---------------------------------------------------------------------------
+# DC blocker
+# ---------------------------------------------------------------------------
+def dc_block(x, fs=48000, fc=DC_BLOCK_FC_HZ):
+    """First-order DC blocker y[n] = x[n] - x[n-1] + R y[n-1], R = exp(-2*pi*fc/fs).
+
+    Applied per channel after the amp stages (shelf, saturation, compressor,
+    make-up) and before the peak guard.  At 20 Hz the pole is two decades below
+    the 150 Hz firing content and 0.1 dB down at 400 Hz, so it removes only the
+    offset the asymmetric saturation creates; the same filter runs on both
+    channels, so the inter-channel phase relation is untouched.
+    """
+    x = np.asarray(x, float)
+    if x.ndim == 2:
+        return np.stack([dc_block(x[:, i], fs, fc) for i in range(x.shape[1])], axis=1)
+    if not x.size:
+        return x.copy()
+    R = float(np.exp(-2.0 * np.pi * fc / fs))
+    # one-pole recurrence written out so the JS mirror (mDcBlock) runs the same
+    # arithmetic in the same order (no scipy dependency: numpy only)
+    y = np.empty_like(x)
+    px = 0.0
+    py = 0.0
+    for i in range(x.size):
+        v = float(x[i])
+        py = v - px + R * py
+        px = v
+        y[i] = py
+    return y
+
+
+# ---------------------------------------------------------------------------
 # levels / statistics
 # ---------------------------------------------------------------------------
 def levels(x, fs=48000, spl_ref_db=SPL_REF_DEFAULT):
@@ -294,7 +332,8 @@ def master(x, fs=48000, spl_ref_db=SPL_REF_DEFAULT, reverb_wet=0.0,
     x = np.asarray(x, float)
     n = len(x)
     before = levels(x, fs, spl_ref_db)
-    info = {"chain": ["reverb", "shelf", "saturation", "compressor", "makeup", "peak_guard"],
+    info = {"chain": ["reverb", "shelf", "saturation", "compressor", "makeup",
+                      "dc_block", "peak_guard"],
             "fs": int(fs), "spl_ref_db": float(spl_ref_db),
             "reverb_wet": float(reverb_wet),
             "shelf_fc_hz": SHELF_FC_HZ, "shelf_gain_db": float(shelf_gain_db),
@@ -302,6 +341,8 @@ def master(x, fs=48000, spl_ref_db=SPL_REF_DEFAULT, reverb_wet=0.0,
             "comp_attack_s": COMP_ATTACK_S, "comp_release_s": COMP_RELEASE_S,
             "comp_ratio": COMP_RATIO, "comp_thresh_db": COMP_THRESH_DB,
             "makeup_db": float(makeup_db),
+            "dc_block_fc_hz": DC_BLOCK_FC_HZ,
+            "dc_block_fc_hz": DC_BLOCK_FC_HZ,
             "reverb_taps": len(REVERB_TAPS) if reverb_wet > 0.0 else 0,
             "peak_limited": False,
             "before": before}
@@ -323,6 +364,7 @@ def master(x, fs=48000, spl_ref_db=SPL_REF_DEFAULT, reverb_wet=0.0,
     else:
         y = y * 10.0 ** (makeup_db / 20.0)
     info["comp"] = cinfo
+    y = dc_block(y, fs, DC_BLOCK_FC_HZ)
     after = levels(y, fs, spl_ref_db)
     # peak guard: a global linked trim, never a sample clip
     if peak_max is not None and after["peak_dbfs"] > 20.0 * np.log10(peak_max):

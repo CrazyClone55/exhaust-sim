@@ -306,7 +306,7 @@ lines).  New `exhaustsim/master.py` (NumPy only, deterministic), `exhaustsim/ste
 * **Chain.**  reverb (wet 0.12, 5-tap documented early-reflection IR, unit energy) -> low
   shelf (RBJ biquad 100 Hz +4 dB slope 0.70) -> capsule saturation (C1 tanh knee 115 dB SPL,
   asymptote 118) -> 2:1 compressor (thr 112 dB SPL, 50 ms / 120 ms, stereo-linked) -> +8 dB
-  make-up -> linked peak trim 0.98 FS.  Constants labelled in the notes ([spec] /
+  make-up -> 20 Hz DC blocker -> linked peak trim 0.98 FS.  Constants labelled in the notes ([spec] /
   [estimated] / [literature]); measured detector bias 1.271x mean square (+1.044 dB).
 * **Measured (mastered stereo files).**  `dyno_pull` rms -21.58 -> -15.24 dBFS, peak
   -11.01 -> -5.77, crest 10.57 -> 9.47 dB; `gears_2_3` -23.14 -> -16.11, crest 11.97 ->

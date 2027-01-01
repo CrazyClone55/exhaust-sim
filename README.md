@@ -151,7 +151,7 @@ grid stays fast).
 | `--frame-dt` | 0.02 | seconds per solver frame |
 | `--fmax` | 7000 | highest harmonic |
 | `--out` | `out/sweep.wav` | WAV path (16-bit PCM; 2-channel mastered stereo by default, 1-channel with `--mono`/`--raw-pa`) |
-| `--master` / `--no-master` | on | psychoacoustic master chain: early-reflection reverb, 100 Hz +4 dB low shelf, soft-knee capsule saturation at 115 dB SPL, 2:1 50 ms compressor, +8 dB make-up, 0.98 FS peak trim (`exhaustsim/master.py`, NumPy only).  Off unless `--raw-pa` or `--mono` is given |
+| `--master` / `--no-master` | on | psychoacoustic master chain: early-reflection reverb, 100 Hz +4 dB low shelf, soft-knee capsule saturation at 115 dB SPL, 2:1 50 ms compressor, +8 dB make-up, 20 Hz one-pole DC blocker, 0.98 FS peak trim (`exhaustsim/master.py`, NumPy only).  Off unless `--raw-pa` or `--mono` is given |
 | `--stereo` / `--no-stereo` | on | true dual-ear observer: two mic positions 0.18 m apart, each with its own per-tip `r/c`, `1/r`, `ka` and Miki ground reflection — no panning.  Off unless `--raw-pa` or `--mono` |
 | `--reverb-wet` | 0.12 (`sim.reverb_wet`) | dry/wet mix of the documented 5-tap outdoor early-reflection IR (0 bypasses exactly) |
 | `--ear-spacing` | 0.18 | metres between the two ear positions (0 collapses them: identical channels) |
@@ -474,7 +474,7 @@ also checks two modified presets against live Python: the knobs that are off by 
   2.9–22.2 ms, unit energy) → 2nd-order low shelf 100 Hz +4 dB (slope 0.70) → soft-knee
   capsule saturation (identity below 115 dB SPL, C1 tanh asymptote at 118 dB SPL) → 2:1
   stereo-linked compressor (threshold 112 dB SPL, attack 50 ms, release 120 ms) → +8 dB
-  make-up → linked peak trim to 0.98 FS (`exhaustsim/master.py`, NumPy only, deterministic;
+  make-up → 20 Hz one-pole DC blocker → linked peak trim to 0.98 FS (`exhaustsim/master.py`, NumPy only, deterministic;
   the studio's JS mirror reproduces it).  Every constant is labelled [spec] / [estimated] /
   [literature] in `docs/research/enginelab_upgrade5_notes.md`, which also has the measured
   before/after levels, crest factors, ILD/ITD and the measured compressor-detector bias

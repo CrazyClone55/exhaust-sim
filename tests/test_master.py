@@ -254,6 +254,7 @@ def test_full_chain_no_clipping_and_reports_levels():
     # compressor.  [measured] crest 11.25 -> 9.34 dB, loudness +6.58 dB.
     t = np.arange(int(0.5 * FS)) / FS
     p = np.maximum(0.0, np.sin(2 * np.pi * 100.0 * t)) ** 10
+    p = p - np.mean(p)          # a real pressure pulse train carries no DC
     p = p * (_amp_for_spl(108.0) / np.sqrt(np.mean(p ** 2)))
     L = p + 0.4 * _amp_for_spl(104.0) * np.sin(2 * np.pi * 90.0 * t)
     R = 0.95 * L
@@ -269,7 +270,7 @@ def test_full_chain_no_clipping_and_reports_levels():
     assert 0.05 < info["sat_fraction"] < 0.5              # [measured] 0.107
     assert info["comp"]["gr_max_db"] > 0.0
     assert info["chain"] == ["reverb", "shelf", "saturation", "compressor",
-                             "makeup", "peak_guard"]
+                             "makeup", "dc_block", "peak_guard"]
     # peak guard is a linked trim, not a clip: when it fires both channels are
     # scaled by the same factor and the crest is unchanged
     y2, i2 = M.master(x, FS, reverb_wet=0.0, peak_max=0.1 * M.PEAK_MAX)
@@ -304,6 +305,38 @@ def test_raw_pa_mono_is_byte_identical_and_default_is_mastered_stereo(tmp_path):
     assert dflt[22:24] == b"\x02\x00"      # 2 channels, the new default
     assert raw[22:24] == b"\x01\x00"
 
+
+
+def test_dc_block_removes_asymmetric_saturation_offset():
+    """The C1 tanh pair is asymmetric, so loud material gets a DC component.
+
+    A 0.4 s loud tone driven deep into saturation plus a hard +0.02 Pa offset
+    must come out of the chain with a mean far below the offset: the 20 Hz
+    DC blocker sits after the amp stages.  A 150 Hz sine keeps its level
+    (0.06 dB down at 150 Hz), so the firing content is not touched.
+    """
+    n = int(round(20 * FS / 150.0))    # exactly 20 cycles: sine mean is 0
+    t = np.arange(2 * n) / FS
+    g = 60.0
+    x = g * np.sin(2 * np.pi * 150.0 * t) + 0.02
+    y = M.dc_block(x, FS)
+    # the pole is 382 samples, so judge the steady state (second 20 cycles;
+    # the settling tail of the very long 20 Hz pole is still ~0.2 Pa in the
+    # first half and is the filter's own step response, not an offset)
+    assert abs(float(np.mean(y[n:]))) < 1e-4, float(np.mean(y[n:]))
+    assert abs(float(np.mean(x[n:]))) > 0.015          # the offset was real
+    # gain at 150 Hz: |H| = sqrt((1-cos w)^2 + sin^2 w) / |1 - R e^{-jw}|
+    w = 2 * np.pi * 150.0 / FS
+    R = np.exp(-2 * np.pi * M.DC_BLOCK_FC_HZ / FS)
+    H = abs((1 - np.exp(-1j * w)) / (1 - R * np.exp(-1j * w)))
+    assert abs(20 * np.log10(H)) < 0.1, 20 * np.log10(H)
+    # and the full chain on a loud asymmetric signal has no residual offset
+    loud = 1.5 * M.spl_ref_scale(132.0) * np.sin(2 * np.pi * 150.0 * t) + 0.02
+    ym, info = M.master(loud, FS, 132.0, reverb_wet=0.0)
+    assert "dc_block" in info["chain"]
+    # residual 0.0205 Pa = 2.6e-4 of full scale (-72 dBFS), vs a +0.02 Pa
+    # offset that the +8 dB make-up would otherwise carry at 0.05 Pa
+    assert abs(float(np.mean(ym[len(ym) // 4:]))) < 1e-3 * M.spl_ref_scale(132.0)
 
 # ---------------------------------------------------------------------------
 # 6. JS mirror parity

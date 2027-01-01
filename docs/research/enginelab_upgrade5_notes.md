@@ -18,6 +18,13 @@ zeroes the reverb, so `--raw-pa --mono` == `--no-master --no-stereo` byte for by
 -> 4 compressor (2:1, thr 112 dB SPL, 50/120 ms, stereo-linked) -> 5 make-up +8 dB ->
 6 peak guard (linked trim to 0.98 FS; a sample never reaches FS).
 
+A 20 Hz one-pole DC blocker sits between the make-up gain and the peak guard.  The
+C1 tanh saturation has an asymmetric asymptote pair (118 vs ~112 dB SPL), so loud
+sustained material gets a small negative DC component: measured 3.8e-3 FS on
+`out/dynamic_shifts.wav` (-48 dBFS, 19 LSB) before the blocker, which
+`tests/check_audio.py` flags.  At 150 Hz the blocker is 0.06 dB down and it is the
+same filter on both channels, so level and inter-channel phase are untouched.
+
 | constant | value | label |
 |---|---|---|
 | `SPL_REF_DEFAULT` / `PEAK_MAX` | 132 dB SPL / 0.98 FS | **[spec]** `--spl-ref` default, **[spec]** clip-free |
