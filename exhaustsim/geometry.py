@@ -646,8 +646,48 @@ def build_network(params: dict, op: OpPoint, mode: str = "sym"):
     # ---------------- catalyst (US: one can per bank, 2 monoliths) ----------
     cat = ex.get("cat", {})
     if cat.get("enabled", True) and cat.get("L", 0.0) > 0:
-        add_chain("cat", cat["L"], cat["body_d"], loss_a=cat.get("loss_a", 1.0),
-                  loss_p=cat.get("loss_p", 0.5), nseg=3)
+        if str(cat.get("model", "lossy_pipe")) == "monolith":
+            from .monolith import monolith_geometry
+            mg = monolith_geometry(cat)
+            L_can = float(cat["L"]) * MM
+            n_brick = int(cat.get("n_sec", 2))
+            L_brick = float(cat.get("brick_L", 120.0)) * MM
+            if n_brick < 1 or L_brick <= 0.0:
+                raise ValueError("cat.n_sec / cat.brick_L must define >= 1 brick")
+            gap = (L_can - n_brick * L_brick) / (n_brick + 1)
+            if gap < -1e-9:
+                raise ValueError(
+                    f"cat.L={cat['L']} mm cannot hold {n_brick} x {L_brick/MM:g} mm "
+                    "bricks")
+            gap = max(gap, 0.0)
+            d_body = float(cat["body_d"]) * MM
+            # inlet expansion + first gas gap; add_chain supplies the collector
+            # junction loss and the 0.6*sqrt(S_small/pi) area-change end corr.
+            add_chain("cat", gap / MM, cat["body_d"], nseg=1)
+            zparams = {
+                "cell_density_cpsi": mg["cpsi"], "wall_mm": mg["wall_m"] / MM,
+                "open_area_ratio": mg["open_area_ratio"],
+                "brick_d": mg["brick_d_m"] / MM,
+            }
+            for k in range(n_brick):
+                lab = f"cat_brick{k}"
+                nx = f"n_{lab}"
+                x0, x1 = st["x"], st["x"] + L_brick
+                net.add(Edge(a=st["node"], b=nx, length=L_brick, diam=d_body,
+                             T_in=T(x0), T_out=T(x1), mdot=mdot,
+                             end_corr=mg["end_corr_m"], nseg=1,
+                             kind="monolith", Z_model="narrow_channel",
+                             Z_params=dict(zparams), label=lab))
+                st["node"], st["d"], st["x"] = nx, d_body, x1
+                if k < n_brick - 1:
+                    add_chain(f"cat_gap{k}", gap / MM, cat["body_d"],
+                              nseg=1, junc=False)
+            # outlet gas gap to the can exit
+            add_chain("cat_out", gap / MM, cat["body_d"], nseg=1, junc=False)
+        else:
+            add_chain("cat", cat["L"], cat["body_d"],
+                      loss_a=cat.get("loss_a", 1.0),
+                      loss_p=cat.get("loss_p", 0.5), nseg=3)
 
     # ---------------- section 1 ---------------------------------------------
     s1 = ex.get("section1", {})

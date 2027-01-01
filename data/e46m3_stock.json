@@ -173,11 +173,18 @@
   },
   "cat": {
    "enabled": true,
+   "model": "lossy_pipe",
    "L": 260.0,
    "body_d": 120.0,
    "n_sec": 2,
+   "brick_d": 110.0,
+   "brick_L": 120.0,
+   "cell_density_cpsi": 400.0,
+   "wall_mm": 0.165,
+   "open_area_ratio": 0.757,
    "loss_a": 1.5,
-   "loss_p": 0.5
+   "loss_p": 0.5,
+   "note": "cat.model=\"lossy_pipe\" is the calibrated default (fitted loss_a/loss_p); set model=\"monolith\" for 2 x 400 cpsi bricks: 400 cpsi / 0.165 mm wall / OFA 0.757 [literature: NGK 6.5/400]; 2 x 110 mm dia x 120 mm bricks in a 260 x 120 mm can [estimated]; see docs/research/catalyst_monolith_notes.md"
   },
   "section1": {
    "L": 350.0,

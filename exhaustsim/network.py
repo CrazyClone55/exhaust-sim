@@ -36,9 +36,9 @@ class Edge:
     R_ac: float = 0.0             # series acoustic resistance [Pa s/m^3] (length 0)
     R_ser: float = 0.0            # lumped series resistance at mid-length [Pa s/m^3]
                                   # (mean-flow dissipation on a duct with length > 0)
-    # --- Branch 5 lumped elements (only when kind != "duct") -----------------
-    kind: str = "duct"            # "duct" | "lumped_shunt" | "lumped_series"
-    Z_model: str = ""             # "helmholtz" | "perforate_seg" | "resistance"
+    # --- Branch 5 lumped elements / catalyst monolith ------------------------
+    kind: str = "duct"            # "duct" | "lumped_shunt" | "lumped_series" | "monolith"
+    Z_model: str = ""             # "helmholtz" | "perforate_seg" | "resistance" | "narrow_channel"
     Z_params: dict = field(default_factory=dict)
 
     @property
@@ -186,6 +186,9 @@ def edge_transfer_matrix(e: Edge, f, p=ph.P_ATM, gamma=ph.GAMMA):
     nf = f.size
     if e.kind in ("lumped_shunt", "lumped_series"):
         return _series_impedance_matrix(f, lumped_impedance(e, f, p, gamma))
+    if e.kind == "monolith":
+        from .monolith import monolith_matrix
+        return monolith_matrix(e, f, p, gamma)
     seg = _edge_segments(e, f, p, gamma)
     T = np.zeros((nf, 2, 2), complex)
     T[:, 0, 0] = 1.0
@@ -452,6 +455,9 @@ def edge_field(e: Edge, f, xi, p_a, p_b, p=ph.P_ATM, gamma=ph.GAMMA, seg=None):
         p_xi = p_a + xi * (p_b - p_a)
         U_xi = (p_a - p_b) / e.R_ac
         return p_xi, U_xi
+    if e.kind == "monolith":
+        from .monolith import monolith_field
+        return monolith_field(e, f, xi, p_a, p_b, p, gamma)
     if seg is None:
         seg = _edge_segments(e, f, p, gamma)
     nseg = seg["nseg"]
