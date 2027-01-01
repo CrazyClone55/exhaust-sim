@@ -797,6 +797,22 @@ def build_network(params: dict, op: OpPoint, mode: str = "sym"):
     meta = {"x_total": st["x"], "src_nodes": src_nodes, "tails": tails,
             "d_muffler_eq": d_muf, "n_prim": n_prim, "mode": mode,
             "grounded": grounded, "header": header_meta}
+    # ---- Branch 6: vibroacoustic pipe-shell (only when sim.shell present) --
+    # The whole branch hangs off ``sim.shell``: absent => nothing is added to
+    # ``tails`` or ``meta`` and the legacy return value is bit-identical.
+    shells = []
+    if sim.get("shell") is not None:
+        from . import shell_vib as sv
+        tip_nodes = [t["node"] for t in tails if t.get("rad", True)]
+        xs = sv.axial_positions(net, tip_nodes, st["x"])
+        shells = sv.shell_sections(
+            params, net, sim, {"d_mic": d_mic, "y_mic": y_mic, "z_mic": z_mic},
+            xs, st["x"])
+        for sd in shells:
+            tails.append({"node": sd["node_a"], "node_b": sd["node_b"],
+                          "diam": sd["d"], "r": sd["r_mic"], "side": 1,
+                          "rad": False, "shell": sd})
+        meta["shells"] = shells
     return net, src_nodes, tails, meta
 
 

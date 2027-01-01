@@ -84,18 +84,45 @@ def engine_from_dict(d: dict) -> EngineParams:
 # ----------------------------------------------------------------------------
 # Schedules
 # ----------------------------------------------------------------------------
+# Per-frame rpm-change guard for make_schedule (finding A, part 2).  Only
+# very fast segments are subdivided: when |d rpm| / dur exceeds
+# RAMP_RATE_LIMIT_RPM_S, the segment is resampled so that no frame changes
+# rpm by more than RAMP_DRPM_MAX.  Both are ESTIMATED engineering limits
+# (not fitted): 8000 rpm/s sits above the fastest stock gears shift
+# (~7000 rpm/s) and every pull in out/, and 40 rpm/frame comes from the
+# measured 8000->5300 rpm / 0.3 s interpolation error sweep (80-90 frames
+# needed for < -25 dB up to 4 kHz; 68 frames gives ~ -32 dB).
+RAMP_RATE_LIMIT_RPM_S = 8000.0
+RAMP_DRPM_MAX = 40.0
+
+
 def make_schedule(segments, frame_dt=0.02):
     """segments: list of {"dur": s, "rpm": (r0,r1) | r, "load": (l0,l1) | l,
-    "gear": int (optional), "shape": "lin"} -> dict of frame arrays."""
+    "gear": int (optional), "shape": "lin"} -> dict of frame arrays.
+
+    Sample ``k`` of a segment sits at ``t0 + k * dur / n`` for ``k = 0..n-1``
+    (``n = round(dur / frame_dt)``, at least 1); the closing sample of the whole
+    schedule sits at the final ``t0 + dur`` and carries the last segment's end
+    value (so a ramp reaches its target rpm instead of repeating its last
+    interior sample).  Total duration and frame count are therefore unchanged
+    from the legacy schedule; only the closing value and the sub-frame ramp
+    values are evaluated over the full interval instead of stopping one frame
+    short.
+    """
     t, rpm, load, gear = [], [], [], []
     t0 = 0.0
     g_last = 1
+    r_end, l_end = 0.0, 0.0
     for seg in segments:
         dur = float(seg.get("dur", 1.0))
         n = max(1, int(round(dur / frame_dt)))
-        u = np.linspace(0.0, 1.0, n, endpoint=False)
         r = seg.get("rpm", 1000.0)
         r0, r1 = (r if isinstance(r, (list, tuple)) else (r, r))
+        # rpm-rate guard: refine a fast segment so no frame changes rpm by more
+        # than the estimated limit; unchanged for the stock schedules.
+        if abs(r1 - r0) > 0.0 and abs(r1 - r0) / dur > RAMP_RATE_LIMIT_RPM_S:
+            n = max(n, int(np.ceil(abs(r1 - r0) / RAMP_DRPM_MAX)))
+        u = np.arange(n, dtype=float) / n
         l = seg.get("load", 1.0)
         l0, l1 = (l if isinstance(l, (list, tuple)) else (l, l))
         gv = int(seg.get("gear", g_last))
@@ -109,11 +136,13 @@ def make_schedule(segments, frame_dt=0.02):
         rpm.append(rr)
         load.append(ll)
         t0 += dur
-    # final sample
+        r_end, l_end = float(r1), float(l1)
+    # closing sample at the end of the last segment: the endpoint value, not a
+    # repeat of the last interior sample (k = n - 1 at t0 - dur/n).
     t.append(np.array([t0]))
-    rpm.append(np.array([rpm[-1][-1]]))
-    load.append(np.array([load[-1][-1]]))
-    gear.append(np.array([gv]))
+    rpm.append(np.array([r_end]))
+    load.append(np.array([l_end]))
+    gear.append(np.array([g_last]))
     return {"t": np.concatenate(t), "rpm": np.concatenate(rpm),
             "load": np.concatenate(load), "gear": np.concatenate(gear)}
 
@@ -162,11 +191,67 @@ class FrameData:
     # per-frame direct-audio data (solver="td" and TDOptions.direct_audio):
     # list of dicts with the far-field one-cycle waveform at fs and its band edge
     td_direct: list = None
-    # optional audio-rate cycle-frequency trace (t_fine, f_cycle_fine) from a
-    # dynamic schedule (dynamics.py): synthesize() integrates the harmonic phase
-    # from it instead of interpolating fd.f_cycle between the coarse frames, so
-    # the crank-speed ripple is not aliased by the frame grid
     fine: tuple = None
+    # port -> microphone acoustic delay of this render's mean operating point
+    # [s], derived from the geometry and gas temperature by delay_tau(); 0.0 on
+    # hand-built FrameData so synthetic tests keep their direct interpolation.
+    tau_delay: float = 0.0
+
+
+DELAY_QUAD_PTS = 2048   # quadrature points for the gas-path delay integral
+
+
+def delay_tau(params, mdot_bank, T_port):
+    """Port-to-microphone acoustic delay [s], derived from the network geometry.
+
+    The delay is a physical path integral, not a fitted constant:
+
+    * gas path: ``integral dx / c(T(x))`` over the primary runners from the
+      valves to the collector plus ``meta['x_total']`` (collector, pipe,
+      muffler, tailpipe; it starts at the collector inlet), with the cooled-gas
+      profile ``T(x) = T_wall + (T_port - T_wall) exp(-x / L_cool)`` used by
+      :func:`_frame_transfer_single`;
+    * microphone distance: harmonic mean of the tail-tip-to-mic straight-line
+      distances ``r`` in the network's ``tails`` list divided by the ambient
+      sound speed.  The coherent far-field sum weights each tail by 1/r, so
+      the amplitude-weighted mean arrival distance is n / sum(1/r) rather than
+      the arithmetic mean.
+
+    ``mdot_bank`` and ``T_port`` are arrays over frames (or scalars); the
+    mean values select the cooling length and gas temperature for the single
+    fixed delay used across the render.
+    """
+    mb = float(np.mean(mdot_bank))
+    tp = float(np.mean(T_port))
+    sim = params.get("sim", {}) or {}
+    T_amb = float(sim.get("T_amb_K", ph.T_AMB))
+    L_cool = float(cooling_length(sim, mb))
+    op = OpPoint(rpm=0.0, load=1.0, mdot_bank=mb, T_port=tp, T_amb=T_amb,
+                 L_cool=L_cool, wall_frac=float(sim.get("T_wall_frac", 0.0)))
+    _net, _src_nodes, tails, meta = build_network(params, op, mode="sym")
+    x_total = float(meta["x_total"])
+    T_wall = T_amb + float(sim.get("T_wall_frac", 0.0)) * (tp - T_amb)
+    # source nodes sit at the end of each primary runner; meta.x_total starts
+    # at the collector inlet, so add the primary-runner path from the valve.
+    hd = params.get("exhaust", {}).get("header", {})
+    prim = hd.get("primary_L", 0.0)
+    prim = list(prim) if isinstance(prim, (list, tuple)) else [prim]
+    prim = [max(float(v), 0.0) * 1e-3 for v in prim] or [0.0]
+    L_core = float(np.mean(prim))
+    L_all = x_total + L_core
+    xs = (np.arange(DELAY_QUAD_PTS) + 0.5) * (L_all / DELAY_QUAD_PTS)
+    Tprof = T_wall + (tp - T_wall) * np.exp(-np.maximum(xs, 0.0) / max(L_cool, 0.1))
+    cprof = np.sqrt(ph.GAMMA * ph.R_AIR * Tprof)
+    tau_gas = float(np.sum((L_all / DELAY_QUAD_PTS) / cprof))
+    rr = np.array([float(t["r"]) for t in tails], float)
+    r_mic = float(len(rr) / np.sum(1.0 / np.maximum(rr, 1e-9))) if len(rr) else 0.0
+    c_amb = float(np.sqrt(ph.GAMMA * ph.R_AIR * T_amb))
+    return tau_gas + r_mic / c_amb
+
+
+def _with_tau(fd: FrameData, params) -> FrameData:
+    fd.tau_delay = float(delay_tau(params, fd.mdot_bank, fd.T_port))
+    return fd
 
 
 def _flow_pulse_from_cycle(mdot_cycle, n_cyl):
@@ -746,12 +831,12 @@ def _render_td_batch(params, eng: EngineParams, sched, f_max, tdopts, keys, pos,
                "unique_points": len(keys), "wall_s": float(sum(i["wall_s"] for i in info_list)),
                "frames": n_fr, "points": per_frame,
                "cycles_max": int(opts.cycles), "tol": float(opts.tol)}
-    return FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
+    return _with_tau(FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
                      n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
                      mdot_bank=mdot_b, T_port=T_port_b,
                      flow_pulse=np.array(flow_rows), flow_reps=float(n_cyl),
                      td_info=td_info,
-                     td_direct=(direct_rows if direct_rows else None))
+                     td_direct=(direct_rows if direct_rows else None)), params)
 
 
 def _render_td(params, eng: EngineParams, sched, f_max, verbose=True, tdopts=None):
@@ -857,12 +942,12 @@ def _render_td(params, eng: EngineParams, sched, f_max, verbose=True, tdopts=Non
                "frames": n_fr, "points": per_frame,
                "cycles_max": None if tdopts is None else int(tdopts.cycles),
                "tol": None if tdopts is None else float(tdopts.tol)}
-    return FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
+    return _with_tau(FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
                      n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
                      mdot_bank=mdot_b, T_port=T_port_b,
                      flow_pulse=np.array(flow_rows), flow_reps=float(n_cyl),
                      td_info=td_info,
-                     td_direct=(direct_rows if direct_rows else None))
+                     td_direct=(direct_rows if direct_rows else None)), params)
 
 
 def _render_batched(params, eng: EngineParams, sched, f_max, verbose=True):
@@ -936,10 +1021,10 @@ def _render_batched(params, eng: EngineParams, sched, f_max, verbose=True):
         T_port_b[i] = src["T_port"][j0]
         flow_b[i] = flow_tab[j0]
 
-    return FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
+    return _with_tau(FrameData(t=tf, rpm=rpm_f, load=load_f, gear=sched["gear"], A=A,
                      n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
                      mdot_bank=mdot_b, T_port=T_port_b,
-                     flow_pulse=flow_b, flow_reps=float(n_cyl))
+                     flow_pulse=flow_b, flow_reps=float(n_cyl)), params)
 
 
 def _attach_fine(fd, sched):
@@ -995,7 +1080,8 @@ def render(params, schedule, fs=48000, frame_dt=0.02, f_max=7000.0, verbose=True
                    n_orders=np.arange(n_global + 1), f_cycle=f_cycle_f,
                    mdot_bank=mdot_b, T_port=T_port_b,
                    flow_pulse=np.array(flow_rows), flow_reps=float(n_cyl))
-    return _attach_fine(fd, sched)
+    fd = _attach_fine(fd, sched)
+    return _with_tau(fd, params)
 
 
 def synthesize(fd: FrameData, fs=48000, f_max=7000.0, prune_db=-90.0, verbose=True,
@@ -1048,14 +1134,30 @@ def synthesize(fd: FrameData, fs=48000, f_max=7000.0, prune_db=-90.0, verbose=Tr
         z_k = np.exp(-1j * (2.0 * np.pi / 720.0) * tim_deg)
 
     out = np.zeros(n_samp)
+    # Acoustic-delay factor (review finding A): A_n(t) contains the port->mic
+    # delay phase exp(-j 2 pi n f_cycle tau), which rotates quickly with rpm.
+    # Factor it out before interpolating between frames and restore it at the
+    # instantaneous cycle frequency.  tau comes from the geometry
+    # (sweep.delay_tau -> FrameData.tau_delay), not a fitted constant.  A
+    # steady render (constant f_cycle) skips the round trip and is bit-exact.
+    tau = float(getattr(fd, "tau_delay", 0.0) or 0.0)
+    use_delay = tau > 0.0 and float(np.ptp(fd.f_cycle)) > 0.0
     if verbose:
-        print(f"  synthesizing {len(keep)} harmonics -> {n_samp} samples")
+        print(f"  synthesizing {len(keep)} harmonics -> {n_samp} samples"
+              + (f", delay tau={tau * 1e3:.2f} ms" if use_delay else ""))
     for n in keep:
         an = A[:, n]
-        # drop samples beyond the frame's cutoff (already zero) - interpolate complex
-        re = np.interp(ts, fd.t, an.real)
-        im = np.interp(ts, fd.t, an.imag)
-        env = re + 1j * im
+        if use_delay:
+            ang_f = 2.0 * np.pi * n * fd.f_cycle * tau
+            b = an * np.exp(1j * ang_f)
+            re = np.interp(ts, fd.t, b.real)
+            im = np.interp(ts, fd.t, b.imag)
+            env = (re + 1j * im) * np.exp(-1j * (2.0 * np.pi * n * tau) * fcyc)
+        else:
+            # drop samples beyond the frame's cutoff (already zero) - interpolate complex
+            re = np.interp(ts, fd.t, an.real)
+            im = np.interp(ts, fd.t, an.imag)
+            env = re + 1j * im
         if n * fcyc.max() > f_max * 1.02:
             # harmonic enters/leaves band: mask where instantaneous freq too high
             mask = (n * fcyc) <= f_max

@@ -330,10 +330,14 @@ lines).  New `exhaustsim/master.py` (NumPy only, deterministic), `exhaustsim/ste
 ## Deferred: technical review & work order (external review of `f55e48b`)
 Spec: `docs/research/technical_review_work_order.md` (user 2026-12-30). Triage after the
 current branches; reproduce each finding on HEAD before changing code. Headline items:
-- Bugs: (A) remove the ~11 ms acoustic delay before interpolating harmonics in
-  `sweep.synthesize` (+ JS `synthesize`), (B) ramp endpoints never reach target rpm
-  (`make_schedule` `endpoint=False` + JS `makeSchedule`), (C) tones 4π vs noise 2π radiation
-  convention + axial vs slant mic distance mismatch.
+- Bugs: (A) DONE — delay derived from geometry (primary runners + `meta.x_total` gas path
+  + harmonic-mean tail/mic distance) is factored out before interpolation and restored at
+  the instantaneous `f_cycle` in `sweep.synthesize` and JS `synthesizeFD`; rpm-rate guard
+  subdivides extreme transients (ESTIMATED 8000 rpm/s → 40 rpm/frame). (B) DONE — ramp
+  endpoints reach target rpm identically at 50/20/2 ms frames in `make_schedule` and JS
+  `makeSchedule`. (C) OPEN — tones 4π vs noise 2π radiation convention + axial vs slant
+  mic distance mismatch. See `docs/research/technical_review_work_order.md` for measured
+  before/after tables and `tests/test_ramp_synthesis.py`.
 - Physics: (D/E) nonlinear source section (overlaps Branch 4 TD solver), (F) `source_flow`
   `net` default + fuel-cut/burble/afterfire on overrun, (G) real cycle-to-cycle variation
   (seeded), (H) muffler internals instead of fitted `loss_a`, (I) broadband noise follow the
@@ -341,12 +345,19 @@ current branches; reproduce each finding on HEAD before changing code. Headline 
 - Work order tasks 1–7 with acceptance criteria, plus validation gaps (needs real-car
   recordings; mic position must stay fixed during tuning; README 1.5th-order claim is wrong).
 
-## Deferred feature: fluid-dynamics visualization exporter
-Spec: `docs/research/fluid_viz_exporter.md` (user 2026-12-30). `exhaustsim/viz.py` +
-`--viz-mp4 out/pull.mp4`: record 60 fps `P(x,t)`, `T(x,t)`, `u(x,t)` from the Branch 4 TD
-solver plus mic waveform/spectrogram; render a 3-panel Matplotlib animation (temperature /
-shock schematic, x-t wave diagram, scrolling waveform + rpm/load/dBA telemetry) muxed with
-the WAV into an MP4; animate real pressure-wave colormaps in the `web/studio.html` schematic.
+## Shipped: fluid-dynamics visualization exporter (branch `feat/fluid-viz-exporter`)
+Spec: `docs/research/fluid_viz_exporter.md` (now marked IMPLEMENTED, with results).
+`exhaustsim/viz.py` + `--viz-mp4 PATH` / `--viz-cache` / `--viz-from-cache` /
+`--viz-fps` / `--viz-fields` / `--viz-size` (TD solver only): records 60 fps `p(x,t)`,
+`T(x,t)`, `u(x,t)` straight from the Branch 4 TD state (`U = [ρ, ρu, ρE]`, one frame =
+`fs/fps` audio samples of marching, no post-hoc interpolation), caches them with the
+static cell map (bank, segment label, arc length, area, dx) in an `.npz`, and renders a
+3-panel Matplotlib animation — pipe schematic coloured by `T` with `p − p_amb` pulse
+markers, space-time `p(s,t)` diagram, scrolling mic waveform + rpm/load/dBA telemetry —
+muxed with the rendered WAV into H.264/yuv420p MP4. Tests: `tests/test_viz.py`.
+Example: `out/viz_dyno_pull.mp4`.
+Still deferred (optional): the live **web-studio** schematic animation of the solver
+frames in `web/studio.html` (`web/studio_template.html` untouched).
 
 ## Known issues / small items (unowned)
 - `tests/validate_spectrum.py` — 6 PASS / 2 WARN / 8 FAIL on the 0-D cylinder default

@@ -169,6 +169,12 @@ grid stays fast).
 | `--td-cycles` | 8 | TD cycles advanced per operating point (clamped up to `--td-min-cycles`) |
 | `--td-min-cycles` | 3 | TD minimum cycles per operating point |
 | `--td-tol` | 1e-3 | TD per-order cycle-to-cycle convergence tolerance (reported as `dA_max`; the run stops after `--td-cycles` regardless, `converged` flags whether it met the tolerance) |
+| `--viz-mp4 PATH` | none | render the fluid-dynamics animation (3-panel Matplotlib: pipe schematic by T + pressure pulses, space-time x-t diagram, scrolling mic waveform + rpm/load/dBA telemetry) and mux it with the rendered WAV into an H.264/yuv420p MP4. `--solver td`, `sweep` only; see "Fluid-dynamics visualization" below |
+| `--viz-cache PATH` | none | also save the per-frame `p`, `T`, `u` fields and the static cell map to an `.npz` (re-render later with `--viz-from-cache`) |
+| `--viz-from-cache PATH` | none | re-render the MP4 from a `--viz-cache` `.npz`; no solver run, no WAV |
+| `--viz-fps` | 60 | frames per second of the animation and of the TD state recording |
+| `--viz-fields` | `p,T,u` | comma list of fields to record/render |
+| `--viz-size` | 1280x720 | output video size in pixels |
 
 `--schedule dynamic` (Upgrade 4 slice 1) does not prescribe rpm — it integrates the crank
 `J dω/dt = Σ_b T_gas(φ; rpm, load) − T_fric(rpm) − T_load` from the 0-D cylinder's cycle
@@ -722,6 +728,43 @@ device-agnostic, guarded import; numpy parity 1e-14–1e-20, floors identical). 
 slower than numpy (≈2.2 vs 1.0 ms per rhs on the 968-cell grid, kernel-launch bound) — it
 exists for CUDA; the harvest loop itself still runs on numpy, the torch hook is at kernel
 level (`backend.td_advance`).
+
+## Fluid-dynamics visualization (`--solver td`, `--viz-mp4`)
+
+`python3 -m exhaustsim sweep --solver td --schedule dyno --rpm 1500 8000 --dur 2.5
+--viz-mp4 out/viz_dyno_pull.mp4 --viz-cache out/viz_dyno_pull.npz` records the Branch 4 TD
+state at the animation frame rate (`fs / fps` = 800 audio samples per frame at 48 kHz / 60 fps,
+i.e. every `n_sub · 800` solver substeps, not post-hoc interpolated) and renders a three-panel
+Matplotlib animation muxed with the rendered WAV (`exhaustsim/viz.py`, design note
+`docs/research/fluid_viz_exporter.md`):
+
+1. **top** — pipe schematic from the TD cell map (every cell left-to-right per bank, height
+   ∝ √area): colour = gas temperature `T`, marker size/glow = `p − p_amb`, so blowdown pulses
+   can be followed through the headers, collector, resonator, muffler and tailpipes;
+2. **middle** — space-time diagram, `pcolormesh` of `p(s, t)` against arc length `s`, growing
+   one column per frame;
+3. **bottom** — scrolling mic waveform (the WAV that is muxed in) with rpm / load / dBA / SPL
+   telemetry.
+
+The recording is opt-in: without `--viz-mp4`/`--viz-cache` no recorder code runs and the WAV
+and JSON output are byte-identical (`tests/test_viz.py::test_recorder_is_noop`). `--viz-cache`
+writes the per-frame `p`, `T`, `u` arrays, per-frame rpm/load and the static cell map
+(bank, label, arc-length x, area, dx) to an `.npz`; `--viz-from-cache PATH --viz-mp4 out.mp4`
+re-renders from that file with no solver run. Frames are piped to `ffmpeg` as rawvideo →
+libx264/yuv420p with AAC audio and `-shortest`; if `ffmpeg` is missing (or `EXHAUSTSIM_FFMPEG`
+is unset and none is on `PATH`) the renderer writes a PNG sequence next to the requested path
+and says so, rather than leaving a broken MP4. Matplotlib is an optional dependency: the
+exporter and its tests skip cleanly when it is not installed.
+
+Known caveat: the pitch varies with rpm/load, so the WAV is not stretched to the video; at
+60 fps the frame rate is fixed by `--viz-fps`.
+
+Known caveat (recording, not audio): the TD state is only physical for the 2–4 valve cycles
+the audio path marches from a linear-field warm start ── over a long continuous march the
+lumped dead-end branches drift out of band. The recorder therefore re-warms the state from
+the linear field at the current operating point every 0.25 s (`restart_s`) and holds `T`,
+`ρ`, `u` inside a physical band as a safety net (`meta["march"]["limiter"]` in the `.npz`;
+cells ever touched are drawn grey). Neither touches the acoustic model or the audio path.
 
 ## Known limitations and unvalidated items
 

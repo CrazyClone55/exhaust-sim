@@ -1,0 +1,628 @@
+{
+ "preset": "data/e46m3_stock.json",
+ "preset_name": "BMW E46 M3 (S54B32) - US-spec stock, research-backed",
+ "dx_mm": 4.0,
+ "n_sides": 64,
+ "files": {
+  "header": {
+   "file": "e46m3_stock_header_primaries.stl",
+   "bytes": 345684,
+   "n_triangles": 6912,
+   "volume_mm3": 1017175.2329808626,
+   "area_mm2": 116558.19087028712,
+   "watertight": true,
+   "solids": [
+    {
+     "tag": "header.primary.0",
+     "role": "fluid",
+     "n_triangles": 2304,
+     "analytic_volume_mm3": 339766.3870783898,
+     "mesh_volume_mm3": 339058.4109935768,
+     "rel_err": -0.0020837143158886637,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "header.primary.1",
+     "role": "fluid",
+     "n_triangles": 2304,
+     "analytic_volume_mm3": 361270.58879221196,
+     "mesh_volume_mm3": 360528.08541143686,
+     "rel_err": -0.0020552555447633184,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "header.primary.2",
+     "role": "fluid",
+     "n_triangles": 2304,
+     "analytic_volume_mm3": 318262.1853645677,
+     "mesh_volume_mm3": 317588.7365758484,
+     "rel_err": -0.0021160188664821103,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    }
+   ]
+  },
+  "collector": {
+   "file": "e46m3_stock_collector.stl",
+   "bytes": 12884,
+   "n_triangles": 256,
+   "volume_mm3": 437750.599833314,
+   "area_mm2": 33140.37459404043,
+   "watertight": true,
+   "solids": [
+    {
+     "tag": "header.collector",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 438454.585569458,
+     "mesh_volume_mm3": 437750.599833314,
+     "rel_err": -0.0016056069643556865,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    }
+   ]
+  },
+  "muffler": {
+   "file": "e46m3_stock_muffler.stl",
+   "bytes": 103684,
+   "n_triangles": 2072,
+   "volume_mm3": 1119429.2448976014,
+   "area_mm2": 2242117.1219663555,
+   "watertight": true,
+   "solids": [
+    {
+     "tag": "muffler.shell",
+     "role": "material",
+     "n_triangles": 24,
+     "analytic_volume_mm3": 963708.0,
+     "mesh_volume_mm3": 963708.0,
+     "rel_err": 0.0,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.cavity",
+     "role": "fluid",
+     "n_triangles": 12,
+     "analytic_volume_mm3": 41036292.0,
+     "mesh_volume_mm3": 41036292.0,
+     "rel_err": 0.0,
+     "watertight": true,
+     "export": false,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.duct.0",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 857390.900647112,
+     "mesh_volume_mm3": 856014.2678458337,
+     "rel_err": -0.0016056069643838886,
+     "watertight": true,
+     "export": false,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.baffle.0",
+     "role": "material",
+     "n_triangles": 512,
+     "analytic_volume_mm3": 31702.24136712169,
+     "mesh_volume_mm3": 31623.806681293503,
+     "rel_err": -0.0024741053769633606,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.core",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 857390.900647112,
+     "mesh_volume_mm3": 856014.2678458343,
+     "rel_err": -0.0016056069643832099,
+     "watertight": true,
+     "export": false,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.sleeve",
+     "role": "material",
+     "n_triangles": 512,
+     "analytic_volume_mm3": 61223.35763315789,
+     "mesh_volume_mm3": 61125.05698375913,
+     "rel_err": -0.0016056069643837598,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.baffle.1",
+     "role": "material",
+     "n_triangles": 512,
+     "analytic_volume_mm3": 31702.24136712169,
+     "mesh_volume_mm3": 31623.806681294955,
+     "rel_err": -0.0024741053769175734,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.baffle.2",
+     "role": "material",
+     "n_triangles": 512,
+     "analytic_volume_mm3": 31426.566611769187,
+     "mesh_volume_mm3": 31348.57455124978,
+     "rel_err": -0.0024817238702174284,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.duct.1",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 169646.00329384883,
+     "mesh_volume_mm3": 169373.61848948064,
+     "rel_err": -0.0016056069643821081,
+     "watertight": true,
+     "export": false,
+     "axis": "x"
+    }
+   ]
+  },
+  "system": {
+   "file": "e46m3_stock_system.stl",
+   "bytes": 1012484,
+   "n_triangles": 20248,
+   "volume_mm3": 20240481.491075035,
+   "area_mm2": 3702786.181570215,
+   "watertight": true,
+   "solids": [
+    {
+     "tag": "header.primary.0",
+     "role": "fluid",
+     "n_triangles": 2304,
+     "analytic_volume_mm3": 339766.3870783898,
+     "mesh_volume_mm3": 339058.4109935768,
+     "rel_err": -0.0020837143158886637,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "header.primary.1",
+     "role": "fluid",
+     "n_triangles": 2304,
+     "analytic_volume_mm3": 361270.58879221196,
+     "mesh_volume_mm3": 360528.08541143686,
+     "rel_err": -0.0020552555447633184,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "header.primary.2",
+     "role": "fluid",
+     "n_triangles": 2304,
+     "analytic_volume_mm3": 318262.1853645677,
+     "mesh_volume_mm3": 317588.7365758484,
+     "rel_err": -0.0021160188664821103,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "header.primary.0#1",
+     "role": "fluid",
+     "n_triangles": 2304,
+     "analytic_volume_mm3": 339766.3870783898,
+     "mesh_volume_mm3": 339058.41099368996,
+     "rel_err": -0.002083714315555624,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "header.primary.1#1",
+     "role": "fluid",
+     "n_triangles": 2304,
+     "analytic_volume_mm3": 361270.58879221196,
+     "mesh_volume_mm3": 360528.0854114114,
+     "rel_err": -0.002055255544833728,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "header.primary.2#1",
+     "role": "fluid",
+     "n_triangles": 2304,
+     "analytic_volume_mm3": 318262.1853645677,
+     "mesh_volume_mm3": 317588.73657587945,
+     "rel_err": -0.002116018866384629,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "header.collector",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 438454.585569458,
+     "mesh_volume_mm3": 437750.599833314,
+     "rel_err": -0.0016056069643556865,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "header.collector#1",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 438454.585569458,
+     "mesh_volume_mm3": 437750.5998333034,
+     "rel_err": -0.0016056069643798482,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "cat.0",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 2940530.7237600465,
+     "mesh_volume_mm3": 2935809.3871510066,
+     "rel_err": -0.0016056069643791255,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "section1.0",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 801577.3655634357,
+     "mesh_volume_mm3": 800290.347362788,
+     "rel_err": -0.0016056069643920292,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "mid_front.0",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 1403467.2480830702,
+     "mesh_volume_mm3": 1401213.8312952665,
+     "rel_err": -0.0016056069643815875,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "mid_rear.0",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 1786231.0430148167,
+     "mesh_volume_mm3": 1783363.0580121558,
+     "rel_err": -0.0016056069643825472,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "cat.1",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 2940530.7237600465,
+     "mesh_volume_mm3": 2935809.3871510066,
+     "rel_err": -0.0016056069643791255,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "section1.1",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 1099306.1013441402,
+     "mesh_volume_mm3": 1097541.0478118372,
+     "rel_err": -0.0016056069643795455,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "mid_front.1",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 1403467.2480830702,
+     "mesh_volume_mm3": 1401213.8312952567,
+     "rel_err": -0.0016056069643885552,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "mid_rear.1",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 1786231.0430148167,
+     "mesh_volume_mm3": 1783363.058012152,
+     "rel_err": -0.0016056069643846328,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "hpipe",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 196485.41473162983,
+     "mesh_volume_mm3": 196169.93638133537,
+     "rel_err": -0.0016056069643915294,
+     "watertight": true,
+     "export": true,
+     "axis": "y"
+    },
+    {
+     "tag": "resonator.can",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 1725000.0000000002,
+     "mesh_volume_mm3": 1722230.3279864404,
+     "rel_err": -0.0016056069643825182,
+     "watertight": true,
+     "export": false,
+     "axis": "x"
+    },
+    {
+     "tag": "resonator.shell",
+     "role": "material",
+     "n_triangles": 512,
+     "analytic_volume_mm3": 69886.97653798212,
+     "mesh_volume_mm3": 69774.76552173006,
+     "rel_err": -0.0016056069644259181,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "resonator.core",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 586904.4855620111,
+     "mesh_volume_mm3": 585962.1476325644,
+     "rel_err": -0.001605606964384242,
+     "watertight": true,
+     "export": false,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.shell",
+     "role": "material",
+     "n_triangles": 24,
+     "analytic_volume_mm3": 963708.0,
+     "mesh_volume_mm3": 963708.0,
+     "rel_err": 0.0,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.cavity",
+     "role": "fluid",
+     "n_triangles": 12,
+     "analytic_volume_mm3": 41036292.0,
+     "mesh_volume_mm3": 41036292.0,
+     "rel_err": 0.0,
+     "watertight": true,
+     "export": false,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.duct.0",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 857390.900647112,
+     "mesh_volume_mm3": 856014.2678458337,
+     "rel_err": -0.0016056069643838886,
+     "watertight": true,
+     "export": false,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.baffle.0",
+     "role": "material",
+     "n_triangles": 512,
+     "analytic_volume_mm3": 31702.24136712169,
+     "mesh_volume_mm3": 31623.806681293503,
+     "rel_err": -0.0024741053769633606,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.core",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 857390.900647112,
+     "mesh_volume_mm3": 856014.2678458343,
+     "rel_err": -0.0016056069643832099,
+     "watertight": true,
+     "export": false,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.sleeve",
+     "role": "material",
+     "n_triangles": 512,
+     "analytic_volume_mm3": 61223.35763315789,
+     "mesh_volume_mm3": 61125.05698375913,
+     "rel_err": -0.0016056069643837598,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.baffle.1",
+     "role": "material",
+     "n_triangles": 512,
+     "analytic_volume_mm3": 31702.24136712169,
+     "mesh_volume_mm3": 31623.806681294955,
+     "rel_err": -0.0024741053769175734,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.baffle.2",
+     "role": "material",
+     "n_triangles": 512,
+     "analytic_volume_mm3": 31426.566611769187,
+     "mesh_volume_mm3": 31348.57455124978,
+     "rel_err": -0.0024817238702174284,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "muffler.duct.1",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 169646.00329384883,
+     "mesh_volume_mm3": 169373.61848948064,
+     "rel_err": -0.0016056069643821081,
+     "watertight": true,
+     "export": false,
+     "axis": "x"
+    },
+    {
+     "tag": "tailpipe.0",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 452389.3421169302,
+     "mesh_volume_mm3": 451662.98263863754,
+     "rel_err": -0.001605606964332271,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "tailpipe.1",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 452389.3421169302,
+     "mesh_volume_mm3": 451662.9826386262,
+     "rel_err": -0.0016056069643573612,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "tailpipe.2",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 452389.3421169302,
+     "mesh_volume_mm3": 451662.98263857333,
+     "rel_err": -0.001605606964474191,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    },
+    {
+     "tag": "tailpipe.3",
+     "role": "fluid",
+     "n_triangles": 256,
+     "analytic_volume_mm3": 452389.3421169302,
+     "mesh_volume_mm3": 451662.9826385986,
+     "rel_err": -0.0016056069644183495,
+     "watertight": true,
+     "export": true,
+     "axis": "x"
+    }
+   ]
+  }
+ },
+ "scenes": {
+  "muffler_module": {
+   "dx_mm": 4.0,
+   "origin_mm": [
+    -602.0,
+    -102.0,
+    240.5
+   ],
+   "shape": [
+    551,
+    51,
+    45
+   ],
+   "n_fluid_cells": 672815,
+   "n_cells_bbox": 1264545,
+   "fluid_volume_mm3": 43060160.0,
+   "fluid_volume_L": 43.06016,
+   "budget_factor": 1.35,
+   "budget_cells": 908300.2500000001,
+   "sha256": "7bce66024f42b56c422de5b2279f086235d71733e6f92324759873cdcca518ca"
+  },
+  "manifold_module": {
+   "dx_mm": 4.0,
+   "origin_mm": [
+    -3132.2522203923063,
+    -69.0,
+    288.1380400399838
+   ],
+   "shape": [
+    402,
+    38,
+    32
+   ],
+   "n_fluid_cells": 66693,
+   "n_cells_bbox": 488832,
+   "fluid_volume_mm3": 4268352.0,
+   "fluid_volume_L": 4.268352,
+   "budget_factor": 1.35,
+   "budget_cells": 90035.55,
+   "sha256": "4ea8717200c7486e7c0795f67cd90d32971e9fed68cb3688412870476bd667d1"
+  },
+  "system": {
+   "dx_mm": 4.0,
+   "origin_mm": [
+    -3132.2522203923063,
+    -782.0,
+    240.5
+   ],
+   "shape": [
+    974,
+    391,
+    45
+   ],
+   "n_fluid_cells": 937088,
+   "n_cells_bbox": 17137530,
+   "fluid_volume_mm3": 59973632.0,
+   "fluid_volume_L": 59.973632,
+   "budget_factor": 1.35,
+   "budget_cells": 1265068.8,
+   "sha256": "56f7e2796b609b3e9a8730144bae89515d9ce2c4530502e78071dd6ffe834118"
+  }
+ },
+ "layout": {
+  "bank_y_mm": 40.0,
+  "axis_z_mm": 330.0,
+  "can_center_x_mm": 0.0,
+  "cat_stagger_mm": 130.0,
+  "primary_bend_r_mm": 60.0,
+  "primary_bend_deg": 90.0,
+  "res_shell_wall_mm": 1.0,
+  "stub_default_mm": 120.0,
+  "module_duct_L_mm": 1000.0,
+  "module_duct_d_mm": 60.0
+ }
+}

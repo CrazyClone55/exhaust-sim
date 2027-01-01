@@ -221,12 +221,40 @@ def broadband_from_flow(params: dict, mdot_bank: float, T_port: float):
     return lv["spl_db"], lv["dba"], lv["f_pk"]
 
 
+def shell_at_point(params: dict, rpm: float, load: float):
+    """Branch-6 shell-borne broadband level at the mic, or ``None`` if off.
+
+    Only present when the preset carries ``sim.shell`` (absent => the legacy
+    path is untouched).  The four octave-ish shell bands of
+    :func:`exhaustsim.shell_vib.shell_band_levels` are power-summed (SPL) and
+    A-weighted at their band centres 750/1.5k/3k/6k Hz to give a dBA value;
+    ``sim.shell.gains_db`` is the calibration knob of spec 4.3 (default 0).
+    """
+    sh = ((params or {}).get("sim") or {}).get("shell")
+    if sh is None:
+        return None
+    from . import shell_vib as _sv
+    lv = _sv.preset_shell_report(params, rpm, load)
+    keys = ("band_0_5_1k", "band_1_2k", "band_2_4k", "band_4_8k")
+    g = float(sh.get("gains_db", 0.0))
+    b = np.array([float(lv[k]) + g for k in keys])
+    aw = a_weight(np.array([750.0, 1500.0, 3000.0, 6000.0]))
+    spl_db = float(10.0 * np.log10(max(float(np.sum(10.0 ** (b / 10.0))), 1e-30)))
+    dba = float(10.0 * np.log10(max(float(np.sum(10.0 ** ((b + aw) / 10.0))), 1e-30)))
+    return {"spl_db": spl_db, "dba": dba, "gains_db": g, "bands": lv}
+
+
 def broadband_at_point(params: dict, rpm: float, load: float):
     """(noise_spl_db, noise_dba, f_pk) at one steady operating point."""
     from .sweep import bank_source, engine_from_dict
     eng = engine_from_dict(params["engine"])
     src = bank_source(eng, float(rpm), float(load))
-    return broadband_from_flow(params, src["mdot_bank"], src["T_port"])
+    ns, nd, fpk = broadband_from_flow(params, src["mdot_bank"], src["T_port"])
+    sh = shell_at_point(params, rpm, load)
+    if sh is not None:
+        ns = combine_spl(ns, sh["spl_db"])
+        nd = combine_spl(nd, sh["dba"])
+    return ns, nd, fpk
 
 
 def format_levels(tonal_spl, tonal_dba, noise_spl, noise_dba, total_spl, total_dba):

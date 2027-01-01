@@ -2127,22 +2127,73 @@ function frameTransfer(params,eng,rpm,load,nmax,cache){
 
 /* ---------------- schedule + synthesis ---------------- */
 function makeSchedule(segs,frameDt){
-  const t=[],rpm=[],load=[],gear=[]; let t0=0, gLast=1;
+  /* Mirror of sweep.make_schedule: sample k sits at t0 + k*dur/n for k=0..n-1
+     (n = round(dur/frameDt)); the closing sample is the last segment's end
+     value at t0 + dur, so ramps reach their target rpm.  Frame count and total
+     duration are unchanged. */
+  const t=[],rpm=[],load=[],gear=[]; let t0=0, gLast=1, rEnd=0, lEnd=0;
   for(const seg of segs){
-    const dur=seg.dur??1, n=Math.max(1,Math.round(dur/frameDt));
+    const dur=seg.dur??1; let n=Math.max(1,Math.round(dur/frameDt));
     const r=seg.rpm??1000, r0=Array.isArray(r)?r[0]:r, r1=Array.isArray(r)?r[1]:r;
+    /* rpm-rate guard (mirror of sweep.make_schedule): only segments faster
+       than 8000 rpm/s are resampled down to 40 rpm/frame; estimated limits. */
+    if(Math.abs(r1-r0)>0 && Math.abs(r1-r0)/dur>8000.0){
+      n=Math.max(n,Math.ceil(Math.abs(r1-r0)/40.0));
+    }
     const l=seg.load??1, l0=Array.isArray(l)?l[0]:l, l1=Array.isArray(l)?l[1]:l;
     const gv=seg.gear??gLast; gLast=gv;
-    for(let i=0;i<n;i++){ const u=i/n; t.push(t0+u*dur); rpm.push(r0+(r1-r0)*u); load.push(l0+(l1-l0)*u); gear.push(gv); }
-    t0+=dur;
+    const expShape=(seg.shape==="exp")&&(r0>0)&&(r1>0);
+    for(let i=0;i<n;i++){
+      const u=i/n;
+      t.push(t0+u*dur);
+      rpm.push(expShape ? r0*Math.pow(r1/r0,u) : r0+(r1-r0)*u);
+      load.push(l0+(l1-l0)*u); gear.push(gv);
+    }
+    t0+=dur; rEnd=r1; lEnd=l1;
   }
-  t.push(t0); rpm.push(rpm[rpm.length-1]); load.push(load[load.length-1]); gear.push(gear[gear.length-1]);
+  t.push(t0); rpm.push(rEnd); load.push(lEnd); gear.push(gLast);
   return {t:Float64Array.from(t),rpm:Float64Array.from(rpm),load:Float64Array.from(load),gear:Float64Array.from(gear)};
 }
 function aWeightDb(f){
   const f2=f*f, num=Math.pow(12194,2)*f2*f2;
   const den=(f2+20.6*20.6)*Math.sqrt((f2+107.7*107.7)*(f2+737.9*737.9))*(f2+12194*12194);
   return 20*Math.log10(Math.max(num/den,1e-12))+2.0;
+}
+/* Port->mic acoustic delay [s], mirror of sweep.delay_tau: gas path integral
+   from network meta.x_total + harmonic mean tail-to-mic distance (coherent 1/r
+   weighting); both from buildNetwork geometry, not a hardcoded constant. */
+const DELAY_QUAD_PTS=2048;
+function delayTau(params,mdotBank,TPort){
+  const sim=params.sim||{};
+  const mb=Number(mdotBank), tp=Number(TPort);
+  const T_amb=sim.T_amb_K??T_AMB;
+  const L0=sim.L_cool_m??4.0, ref=sim.L_cool_mdot_ref??0.22, gg=sim.L_cool_flow_gain??0.9;
+  const ratio=Math.max(mb,0.01)/Math.max(ref,1e-6);
+  const L_cool=L0*Math.min(Math.max(1+gg*(ratio-1),0.25),2.5);
+  const wf=sim.T_wall_frac??0.0, Tw=T_amb+wf*(tp-T_amb);
+  const op={rpm:0,load:1,mdot_bank:mb,T_port:tp,T_amb,L_cool,wall_frac:wf,
+            T:x=>Tw+(tp-Tw)*Math.exp(-Math.max(x,0)/Math.max(L_cool,0.1))};
+  const net=buildNetwork(params,op,"sym");
+  const x_total=net.meta.x_total;
+  // source->collector primary runner path (meta.x_total starts at collector)
+  const hdr=(params.exhaust||{}).header||{};
+  let prim=hdr.primary_L??0;
+  prim=Array.isArray(prim)?prim:[prim];
+  prim=prim.map(v=>Math.max(Number(v),0)*1e-3);
+  if(!prim.length) prim=[0];
+  const Lcore=prim.reduce((a,b)=>a+b,0)/prim.length;
+  const Lall=x_total+Lcore;
+  const dx=Lall/DELAY_QUAD_PTS;
+  let tauGas=0;
+  for(let i=0;i<DELAY_QUAD_PTS;i++){
+    const x=(i+0.5)*dx;
+    const T=Tw+(tp-Tw)*Math.exp(-Math.max(x,0)/Math.max(L_cool,0.1));
+    tauGas+=dx/cSound(T);
+  }
+  let sumInv=0;
+  for(const t of net.tails) sumInv+=1/Math.max(t.r,1e-9);
+  const rMic=net.tails.length>0 ? net.tails.length/sumInv : 0;
+  return tauGas + rMic/cSound(T_amb);
 }
 function renderFrames(params,segs,frameDt,fMax,onProgress){
   const eng=engineFromDict(params.engine);
@@ -2163,8 +2214,10 @@ function renderFrames(params,segs,frameDt,fMax,onProgress){
     frameA.push(r); mdot[i]=r.mdot_bank; Tport[i]=r.T_port;
     if(onProgress && (i%4===0)) onProgress(i/nfr);
   }
+  const tauDelay=delayTau(params,mdot.reduce((a,b)=>a+b,0)/Math.max(nfr,1),
+                           Tport.reduce((a,b)=>a+b,0)/Math.max(nfr,1));
   return {t:sched.t,rpm:sched.rpm,load:sched.load,gear:sched.gear,fcyc,frameA,mdot,Tport,nGlobal,
-          sim:params.sim||{}};
+          sim:params.sim||{},tauDelay};
 }
 /* deterministic PRNG (mulberry32) + Box-Muller normals; shared by the
    per-cycle jitter and the UI-layer overrun pops so browser renders repeat. */
@@ -2213,6 +2266,8 @@ function synthesizeFD(fd,fs,fMax,pruneDb,onProgress,params){
     fcyc[i]=fd.fcyc[j]+(fd.fcyc[j+1]-fd.fcyc[j])*Math.min(Math.max(u,0),1);
   }
   let acc=0; for(let i=0;i<nSamp;i++){ acc+=fcyc[i]; Phi[i]=2*Math.PI*acc/fs; }
+  /* match sweep.synthesize: Phi -= Phi[0] (phase starts at zero) */
+  const phi0=Phi[0]; for(let i=0;i<nSamp;i++) Phi[i]-=phi0;
   // reference amplitude for pruning
   let ref=0;
   for(const fr of fd.frameA) for(let n=1;n<fr.Ur.length;n++){ const m=Math.hypot(fr.Ur[n],fr.Ui[n]); if(m>ref) ref=m; }
@@ -2220,6 +2275,11 @@ function synthesizeFD(fd,fs,fMax,pruneDb,onProgress,params){
   const thresh=ref*Math.pow(10,pruneDb/20);
   const nMaxAll=fd.nGlobal;
   const discarded=[];
+  /* acoustic-delay factoring: remove exp(-j 2 pi n f_cycle tau) before
+     interpolating frames, restore at instantaneous fcyc; tau from geometry */
+  const tauDelay=Number(fd.tauDelay??0)||0;
+  let useDelay=tauDelay>0;
+  if(useDelay){ let mn=Infinity,mx=-Infinity; for(let i=0;i<fd.fcyc.length;i++){ if(fd.fcyc[i]<mn) mn=fd.fcyc[i]; if(fd.fcyc[i]>mx) mx=fd.fcyc[i]; } if(mx-mn<=0) useDelay=false; }
   // per-cycle jitter (mirror of sweep.synthesize with sim.cycle_jitter_*)
   const sim=(params&&params.sim)||fd.sim||{};
   const jitAmp=Number(sim.cycle_jitter_amp??0.0);
@@ -2252,7 +2312,19 @@ function synthesizeFD(fd,fs,fMax,pruneDb,onProgress,params){
       const a0=fd.frameA[jj], a1=fd.frameA[jj+1];
       const r0=n<a0.Ur.length?a0.Ur[n]:0, r1=n<a1.Ur.length?a1.Ur[n]:0;
       const i0=n<a0.Ui.length?a0.Ui[n]:0, i1=n<a1.Ui.length?a1.Ui[n]:0;
-      let envR=r0+(r1-r0)*u, envI=i0+(i1-i0)*u;
+      let br0=r0, bi0=i0, br1=r1, bi1=i1;
+      if(useDelay){
+        const th0=2*Math.PI*n*fd.fcyc[jj]*tauDelay, th1=2*Math.PI*n*fd.fcyc[jj+1]*tauDelay;
+        const c0=Math.cos(th0), s0=Math.sin(th0), c1=Math.cos(th1), s1=Math.sin(th1);
+        br0=r0*c0-i0*s0; bi0=r0*s0+i0*c0;
+        br1=r1*c1-i1*s1; bi1=r1*s1+i1*c1;
+      }
+      let envR=br0+(br1-br0)*u, envI=bi0+(bi1-bi0)*u;
+      if(useDelay){
+        const th=2*Math.PI*n*fcyc[i]*tauDelay, c=Math.cos(th), s=Math.sin(th);
+        const er=envR*c+envI*s, ei=envI*c-envR*s;
+        envR=er; envI=ei;
+      }
       if(n*fcyc[i]>fMax) { envR=0; envI=0; }
       re[i]=envR; im[i]=envI;
     }

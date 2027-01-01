@@ -463,4 +463,15 @@ def flow_noise(fd: FrameData, params: dict, fs: int = 48000, seed: int = 7):
     st["pulse_mod"] = mod is not None
     st["rms_pa"] = float(np.sqrt(np.mean(out ** 2)))
     st["p_rms_target"] = float(np.sqrt(np.mean(st["p_rms"] ** 2)))
+
+    # Branch 6 (spec 3.6): one extra shaped-noise source for the shell-borne
+    # broadband (TBL drive).  Only present when the preset carries sim.shell;
+    # it is additive and uses its own RNG stream, so every sim.shell-off render
+    # above is bit-identical to Branch 5.
+    if ((params or {}).get("sim") or {}).get("shell") is not None:
+        from . import shell_vib as _sv
+        sh = _sv.flow_noise_shell(fd, params, fs=fs, seed=seed, n_samp=len(out))
+        st["shell_pa"] = sh
+        st["shell_rms_pa"] = float(np.sqrt(np.mean(sh ** 2)))
+        out = out + sh
     return out, st

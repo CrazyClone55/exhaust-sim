@@ -446,7 +446,19 @@ x(t) = Σ_n Re{ A_n(t) · exp(+j n Φ(t)) }
 
 Complex `A_n` are linearly interpolated in time between frames; harmonics 90 dB below the
 strongest are dropped; a harmonic is masked where `n·f_cycle(t) > f_max`. Continuous phase
-keeps engine orders phase-continuous through rpm ramps and shifts.
+keeps engine orders phase-continuous through rpm ramps and shifts. Because `A_n` carries the
+port-to-mic delay phase `exp(−j2π n f_cycle τ)` that rotates quickly with rpm, `synthesize`
+factors it out before interpolating (`A_n · exp(+j2π n f_cycle τ)`) and restores it at the
+instantaneous `f_cycle` afterwards. τ is derived per render by `sweep.delay_tau` from the gas
+path (`header.primary_L` plus `meta.x_total`, with the exponential port-temperature decay
+`T(x) = T_wall + (T_port − T_wall)exp(−x/L_cool)` and `∫dx/c(T)`) plus the harmonic-mean
+tail-to-mic distance over ambient `c` (≈10.6 ms for the stock E46). A steady render (constant
+`f_cycle`) skips the round trip and is bit-identical to the old path. `make_schedule` also
+refines only extreme transients: segments faster than the ESTIMATED 8000 rpm/s limit are
+subdivided to ≤40 rpm/frame (ESTIMATED from the measured interpolation error), while normal
+ramps and stock renders keep their frame counts; sample `k` sits at `t0 + k·dur/n` and the
+closing sample carries the target rpm. The JS `makeSchedule`/`synthesizeFD` mirrors both rules
+and starts harmonic phase at zero (`Φ −= Φ[0]`) like the Python core.
 
 Per-cycle jitter (Branch 2; `source.cycle_jitter`, on in every preset with
 `sim.cycle_jitter_amp` 0.03, `sim.cycle_jitter_deg` 0.5, seed `sim.cycle_jitter_seed` 7;
@@ -671,7 +683,132 @@ device-agnostic tensors and numpy parity 1e-14–1e-20 (identical floors); on CP
 ≈2× slower than numpy on the 968-cell grid (kernel-launch bound). The harvest loop still
 runs on numpy; `backend.td_advance` is the kernel-level hook for a CUDA path.
 
-## 9. Crank dynamics (`--schedule dynamic`, Upgrade 4 slice 1)
+## 9. Vibroacoustic pipe-shell radiation (Branch 6, `sim.shell`)
+
+`exhaustsim/shell_vib.py` adds the *wall* to the plane-wave model: internal pressure
+fluctuations (the tonal orders) and the turbulent boundary layer (the broadband) excite the
+pipe shell, which radiates to the microphone from its own surface. The whole branch is gated
+on `sim.shell` in the preset JSON. **Absent ⇒ off**: no shell sections are built, no extra
+tail is added to the network, and the air-path frame transfer, the synthesis chain and the
+linear digests are bit-identical to Branch 5 (pinned by
+`tests/test_shell_vib.py::test_legacy_bit_identical` at the 6000 rpm WOT / 160-order point).
+The shell path is host-side numpy post-processing (§3.7); it does not enter the torch
+kernels, the studio HTML or the TD solver. Design study:
+`docs/research/branch6_vibroacoustic_pipe_shell.md` (Revision 3: the Drive A absolute level, the
+mode-shape normalisation and the two `ρ_a c_a` factors of (P-20)/(P-21) are corrected there;
+A1/A2/A3 and every broadband number are unchanged).
+Wall material data: `research/e46m3_exhaust_wall_materials.md`.
+
+**Shell parameters (P-1)–(P-7).** Per section, from the preset's `exhaust.pipe_materials`
+block (`wall_thickness_mm`, `youngs_modulus_gpa`, `density`, `structural_damping`, `grade`)
+or the built-in alloy row: areal density `μ = ρh`, plate stiffness
+`D = Eh³/(12(1−ν²))`, longitudinal plate speed `c_L = √(E/(ρ(1−ν²)))`, mean radius
+`a = d/2 + h/2`. Ring frequency `f_ring = c_L/(2πa)`; acoustic coincidence
+`f_c = c_a²/(2π)·√(μ/D)`; and the modal dispersion relation
+
+    ω² = (D/μ) k⁴ + (c_L²/a²) (k_a a)²,   k_a² = k² − (n/a)²,  k_m = mπ/L,
+
+solved for each circumferential `n` and axial `m` — the cylinder's own equation, not the
+flat-plate one, so modes are counted (and summed) exactly where they fall. For the 57 mm
+reference tube: `f_ring` 28.1–29.7 kHz across the alloys [literature], well above the audio
+band, so the pipes are stiffness-controlled throughout. Poisson ratio is not a preset key;
+it is resolved from the alloy named in `grade` (304 0.29, CP-Ti 0.35, mild 0.31, 409 can 0.28
+[literature]) unless the block carries `poisson_ratio`.
+
+**Modal density, overlap, radiation (P-8)–(P-15).** Modal density `n(f) = N(f±Δ)/2Δ` with
+`Δ = 0.4 f` (counting window that reproduces the Revision 2 normalisation; the flat-plate
+asymptote `A_s/(4π)√(μ/D)` is an upper bound). Modal overlap `Mor = η n f` — 0.26 for 1 mm
+304 and 0.16 for 16 ga mild steel at 6 kHz, 0.33 for 0.8 mm Ti and 0.70 for the can: modes
+are isolated, the classic modal-sum regime. Radiation efficiency follows Szechenyi
+`σ = 0.12 (f/f_ring)^{5/3}` below `f_ring` and saturates to 1 above it (clipped to
+`[1e-6, 1]`), giving `σ(4 kHz) = 0.0047`, `σ(20k)/σ(2k) = 46.4`; `σ_mode: "maidanik"` is the
+alternative closure. Damping is one structural loss factor **per build class**: `η = 0.01`
+for pipes, `η = 0.02` for can/cavity shells (`sim.shell.can_damping`, default 0.02) — the
+same for every alloy, because the alloy difference is geometry and density, not loss.
+Decay `T60 = 6.91/(ηω)` = 27.5 ms for a pipe and 13.8 ms for a can at 4 kHz; the modal
+3 dB half-width is `Δf₃dB = η f`.
+
+**Drive A — internal pressure (P-16), (P-19), (P-22), (P-23).** Each order's complex
+pressure at the section centre projects on the mode `(m,n)` through the axial integral
+`I_m(k) = a_m((−1)^m e^{ikL} − 1)/(k² − a_m²)`, `a_m = mπ/L`, giving the modal force
+`F_mn = 2π a w_n I_m p̂`, and drives a single-degree resonator per mode with
+`H_mn = jω/(ω_mn² − ω² + jη ω ω_mn)`. The wall velocity is the power sum over modes
+`⟨v²⟩ = Σ_mn g_n |H_mn|² |F_mn|²/(μ A_s)²`, `g_n = A_s/N_mn = 2 (n = 0), 4 (n ≥ 1)`, where
+`N_mn = ∫ψ_mn² dA = A_s/2 (n = 0), A_s/4 (n ≥ 1)` is the mode-shape normalisation and the
+circumferential weights `w_n = {1, 0.25, 0.12, 0.06}` (n = 0..3; higher `n` carry no net
+force) enter `F_mn` only — the modal mass is `μ N_mn`, not `μ A_s w_n`. Radiated power and
+far-field pressure are (P-20)/(P-21), `Π_rad = ρ_a c_a σ A_s ⟨v²⟩` [W] and
+`p² = ρ_a c_a Π_rad/(4π r_s²)` [Pa²] — **two** factors of `ρ_a c_a`, one per equation: the
+first turns ⟨v²⟩ into a power through the radiation resistance, the second turns the
+intensity into a mean-square pressure. `radiated_power`, `far_field_p2`,
+`modal_transfer` and `tbl_far_field` all share that pair. This path is **off by default**
+(`sim.shell.tonal`): it only does something when the preset asks for the per-order shell
+contribution. Anchor (spec §4.1 Table A, Revision 3): a 94 dB (1 Pa rms) *in-band* internal
+field on one 0.35 m × 57 mm section (`c_g` 520 m/s, mic 1.27 m, `η` 0.01) reads **+16.0 dB**
+re 20 µPa for `ss304` over 4–8 kHz (+21.1 `ti_thin`, +13.7 `mild_16ga`) — 28–33 dB below the
+49.4 dB air path — with `⟨v²⟩` = 1.09e-12 m²/s² (10.1 dB *below* the mass law
+`p̂²/(ωμ)²`; the wall is stiffness-controlled below `f_ring`) and `Π_rad` = 2.6e-13 W. The
+alloy order is `ti_thin > ti > ss304 > ss304_125 > ss304_15 > mild_16ga`
+(`ti_thin − ss304` = +5.1 dB at 4–8 kHz). Two limits pin the normalisation: a uniform
+pressure far above `f_ring` returns the mass law `p̂²/(ωμ)²` (+0.56 dB at 120–240 kHz,
+`test_modal_sum_mass_law_limit`), and at a lone `n ≥ 1` resonance
+`⟨v²⟩ = |H|²|F|²/(μ² A_s N_mn)` (`test_modal_normalisation_single_mode`).
+
+**Drive B — turbulent boundary layer (P-17)–(P-21).** The broadband source is the wall
+pressure spectrum of a fully turbulent pipe flow. The friction velocity is from Blasius,
+`f_D = 0.3164 Re^{−1/4}`, `τ_w = f_D ρ U²/8`, the rms wall pressure
+`p_w = k_TBL τ_w` with `k_TBL = 3` [literature], its peak frequency
+`f_p = St_p U/d` with `St_p = 0.2` [literature], and the shape
+`S_pp(f) = p_w² s(f/f_p)`, `s = q²` below `f_p` and `s = q^{−0.9}` above it (Chase overlap
+slope), normalised so `∫ s df = p_w²` over 20 Hz–20 kHz. The input power into the shell is
+the sub-convective / super-convective pair of (P-18) using the convective wavenumber
+`k_c = ω/U_c`, `U_c = 0.7 U` [literature] and the plate flexural wavenumber
+`k_p = (ω√(μ/D))^{1/2}`,
+
+    Π_in = A_s S_pp/(2πfμ)·(U_c/c_p)³·(1/6 + (U_c/(2πf Λ))²)   for U_c < c_p,
+    Π_in = A_s S_pp/(π²fμ)·(U_c/c_p)                               for U_c ≥ c_p,
+
+with `c_p = ω/k_p` and the correlation length `Λ` of (P-19) [literature]. The mean-square
+velocity follows from the steady energy balance `⟨v²⟩ = Π_in/(ω η μ A_s)` and the mic
+pressure from (P-20)/(P-21),
+
+    p_far²(f) = (ρ_a c_a)² σ(f) A_s ⟨v²⟩ / (4π r_s)²,
+
+per section; the broadband shell field is the power sum over sections and over the section
+centres (25 Hz grid, 20 Hz–8 kHz).
+
+**Combination.** The two drives are never summed in amplitude: Drive A is a power sum over
+modes and a coherent sum over sections (each section carries its own delay phase), Drive B
+is a power sum over sections. The shell level is
+then power-summed with the air path (`audio.combine_spl`) in the four shell bands
+0.5–1 / 1–2 / 2–4 / 4–8 kHz; `sim.shell.gains_db` (default 0) shifts the shell path only,
+and is the calibration knob of the spec's §4.3 (a 0 dB setting is what the acceptance
+fixtures use). The air path itself is never modified — there is no double counting: the
+shell is an independent radiator, not a path back into the duct.
+
+**Audio (spec §3.6).** `noise.flow_noise` gains one extra shaped-noise source when
+`sim.shell` is present: `shell_vib.flow_noise_shell` renders the four shell bands of the
+TBL drive as shaped noise on the model's own spectrum (the sections' `tbl_far_field` summed
+at the loudest operating-point knot, normalised per band), with the band levels interpolated
+over up to eight schedule knots and each WOLA block RMS-calibrated to the modelled
+`√ΣP_b(t)` (4096-sample Hann frames). It is added *after* the air noise has been calibrated
+and uses its own RNG stream (`seed + 1_000_003`), so the air noise of a `sim.shell` preset
+is bit-identical to the same render without the block, and a render without `sim.shell`
+never enters this code at all. Measured on the `e46m3_ti_shell` / `e46m3_mild_shell`
+fixtures the rendered shell source reproduces the model's band table within 0.3 dB (26.6 vs
+26.7 dB at 4–8 kHz, thin Ti) and is 8.6 dB apart between the two fixtures at 4–8 kHz.
+
+**Preset keys and CLI.** `sim.shell = {default_material, sigma_mode, tonal, gains_db,
+can_damping}` (all optional: `default_material` "ss304", `sigma_mode` "szechenyi", `tonal`
+false, `gains_db` 0.0, `can_damping` 0.02), and per group
+`exhaust.pipe_materials.<main|mid_rear|muffler|tailpipe> = {grade, wall_thickness_mm,
+youngs_modulus_gpa, density, structural_damping[, poisson_ratio]}`. `--shell` on
+`analyze`/`sweep` forces `sim.shell = {}` (the stock graph then reads the `ss304` column),
+and `analyze` adds a `shell` block to its JSON: the four band levels, the loudest sections
+at 4–8 kHz, `f_ring_hz`, `f_c_hz`, `mu`, `sigma_4k`, `t60_4k_ms`, `mor_4_8k`, `U_max`,
+`gains_db`.
+
+## 10. Crank dynamics (`--schedule dynamic`, Upgrade 4 slice 1)
 
 `exhaustsim/dynamics.py` replaces a prescribed rpm schedule with the crank-speed
 equation

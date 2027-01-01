@@ -1,0 +1,252 @@
+{
+ "file": "e46m3_stock_muffler.stl",
+ "bytes": 103684,
+ "units": "mm",
+ "format": "binary STL",
+ "frame": "vehicle: x aft, y right, z up, z=0 ground, origin rear-axle centreline",
+ "part": "muffler",
+ "roles_written": [
+  "material"
+ ],
+ "n_triangles": 2072,
+ "volume_mm3": 1119429.2448976014,
+ "area_mm2": 2242117.1219663555,
+ "watertight": true,
+ "dimension_source": "exhaust.muffler.L, width, height, wall, topology.elements",
+ "solids": [
+  {
+   "tag": "muffler.shell",
+   "section": "muffler.shell",
+   "role": "material",
+   "axis": "x",
+   "export": true,
+   "n_triangles": 24,
+   "analytic_volume_mm3": 963708.0,
+   "mesh_volume_mm3": 963708.0,
+   "rel_err": 0.0,
+   "gross_volume_mm3": 42000000.0,
+   "area_mm2": 1927424.0,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 4,
+   "bounds_min_mm": [
+    -600.0,
+    -100.0,
+    242.5
+   ],
+   "bounds_max_mm": [
+    600.0,
+    100.0,
+    417.5
+   ]
+  },
+  {
+   "tag": "muffler.cavity",
+   "section": "muffler",
+   "role": "fluid",
+   "axis": "x",
+   "export": false,
+   "n_triangles": 12,
+   "analytic_volume_mm3": 41036292.0,
+   "mesh_volume_mm3": 41036292.0,
+   "rel_err": 0.0,
+   "gross_volume_mm3": 42000000.0,
+   "area_mm2": 957424.0,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 2,
+   "bounds_min_mm": [
+    -599.0,
+    -99.0,
+    243.5
+   ],
+   "bounds_max_mm": [
+    599.0,
+    99.0,
+    416.5
+   ]
+  },
+  {
+   "tag": "muffler.duct.0",
+   "section": "muffler.internal",
+   "role": "fluid",
+   "axis": "x",
+   "export": false,
+   "n_triangles": 256,
+   "analytic_volume_mm3": 857390.900647112,
+   "mesh_volume_mm3": 856014.2678458337,
+   "rel_err": -0.0016056069643838886,
+   "gross_volume_mm3": null,
+   "area_mm2": 65238.945340889295,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 2,
+   "bounds_min_mm": [
+    -599.0,
+    -28.5,
+    301.5
+   ],
+   "bounds_max_mm": [
+    -263.0,
+    28.5,
+    358.5
+   ]
+  },
+  {
+   "tag": "muffler.baffle.0",
+   "section": "muffler.baffle",
+   "role": "material",
+   "axis": "x",
+   "export": true,
+   "n_triangles": 512,
+   "analytic_volume_mm3": 31702.24136712169,
+   "mesh_volume_mm3": 31623.806681293503,
+   "rel_err": -0.0024741053769633606,
+   "gross_volume_mm3": null,
+   "area_mm2": 64157.59281153471,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 0,
+   "bounds_min_mm": [
+    -263.5,
+    -99.0,
+    243.5
+   ],
+   "bounds_max_mm": [
+    -262.5,
+    99.0,
+    416.5
+   ]
+  },
+  {
+   "tag": "muffler.core",
+   "section": "muffler.internal",
+   "role": "fluid",
+   "axis": "x",
+   "export": false,
+   "n_triangles": 256,
+   "analytic_volume_mm3": 857390.900647112,
+   "mesh_volume_mm3": 856014.2678458343,
+   "rel_err": -0.0016056069643832099,
+   "gross_volume_mm3": null,
+   "area_mm2": 65238.945340889295,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 2,
+   "bounds_min_mm": [
+    -263.0,
+    -28.5,
+    301.5
+   ],
+   "bounds_max_mm": [
+    73.0,
+    28.5,
+    358.5
+   ]
+  },
+  {
+   "tag": "muffler.sleeve",
+   "section": "muffler.internal",
+   "role": "material",
+   "axis": "x",
+   "export": true,
+   "n_triangles": 512,
+   "analytic_volume_mm3": 61223.35763315789,
+   "mesh_volume_mm3": 61125.05698375913,
+   "rel_err": -0.0016056069643837598,
+   "gross_volume_mm3": null,
+   "area_mm2": 122761.38679837176,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 0,
+   "bounds_min_mm": [
+    -263.0,
+    -29.5,
+    300.5
+   ],
+   "bounds_max_mm": [
+    73.0,
+    29.5,
+    359.5
+   ]
+  },
+  {
+   "tag": "muffler.baffle.1",
+   "section": "muffler.baffle",
+   "role": "material",
+   "axis": "x",
+   "export": true,
+   "n_triangles": 512,
+   "analytic_volume_mm3": 31702.24136712169,
+   "mesh_volume_mm3": 31623.806681294955,
+   "rel_err": -0.0024741053769175734,
+   "gross_volume_mm3": null,
+   "area_mm2": 64157.59281153471,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 0,
+   "bounds_min_mm": [
+    72.5,
+    -99.0,
+    243.5
+   ],
+   "bounds_max_mm": [
+    73.5,
+    99.0,
+    416.5
+   ]
+  },
+  {
+   "tag": "muffler.baffle.2",
+   "section": "muffler.baffle",
+   "role": "material",
+   "axis": "x",
+   "export": true,
+   "n_triangles": 512,
+   "analytic_volume_mm3": 31426.566611769187,
+   "mesh_volume_mm3": 31348.57455124978,
+   "rel_err": -0.0024817238702174284,
+   "gross_volume_mm3": null,
+   "area_mm2": 63616.54954491477,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 0,
+   "bounds_min_mm": [
+    300.5,
+    -99.0,
+    243.5
+   ],
+   "bounds_max_mm": [
+    301.5,
+    99.0,
+    416.5
+   ]
+  },
+  {
+   "tag": "muffler.duct.1",
+   "section": "muffler.internal",
+   "role": "fluid",
+   "axis": "x",
+   "export": false,
+   "n_triangles": 256,
+   "analytic_volume_mm3": 169646.00329384883,
+   "mesh_volume_mm3": 169373.61848948064,
+   "rel_err": -0.0016056069643821081,
+   "gross_volume_mm3": null,
+   "area_mm2": 16950.979448019803,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 2,
+   "bounds_min_mm": [
+    301.0,
+    -30.0,
+    300.0
+   ],
+   "bounds_max_mm": [
+    361.0,
+    30.0,
+    360.0
+   ]
+  }
+ ]
+}

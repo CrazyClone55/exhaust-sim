@@ -1,0 +1,45 @@
+{
+ "file": "e46m3_stock_collector.stl",
+ "bytes": 12884,
+ "units": "mm",
+ "format": "binary STL",
+ "frame": "vehicle: x aft, y right, z up, z=0 ground, origin rear-axle centreline",
+ "part": "collector",
+ "roles_written": [
+  "fluid",
+  "material"
+ ],
+ "n_triangles": 256,
+ "volume_mm3": 437750.599833314,
+ "area_mm2": 33140.37459404043,
+ "watertight": true,
+ "dimension_source": "exhaust.header.collector_L, collector_d, primary_d",
+ "solids": [
+  {
+   "tag": "header.collector",
+   "section": "header.collector",
+   "role": "fluid",
+   "axis": "x",
+   "export": true,
+   "n_triangles": 256,
+   "analytic_volume_mm3": 438454.585569458,
+   "mesh_volume_mm3": 437750.599833314,
+   "rel_err": -0.0016056069643556865,
+   "gross_volume_mm3": null,
+   "area_mm2": 33140.37459404043,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 2,
+   "bounds_min_mm": [
+    -2810.0,
+    -1.3619599600161507,
+    290.1380400399838
+   ],
+   "bounds_max_mm": [
+    -2690.0,
+    78.36195996001615,
+    369.8619599600162
+   ]
+  }
+ ]
+}

@@ -27,6 +27,54 @@ the cited source, **[literature]** textbook/handbook value, **[estimated]** deri
 first principles or a prototype, **[fitted]** tuned to match a reference; **[spec]** is a
 decision of this document.
 
+### Revision 3 — Drive A absolute level re-derived from first principles (2027-01-01)
+
+The implementation written from (P-23) and Table A disagreed by **73 dB** in the 4–8 kHz band
+(Table A: `ss304` −57.3 dB; the modal sum as specified: +16.6 dB). A dimensional audit shows
+that the table was wrong, not the sum. Three independent errors in the prototype that
+generated Table A, plus one in the printed (P-23):
+
+| # | what changed | Revisions 1–2 | Revision 3 | effect on the numbers |
+|---|---|---|---|---|
+| 1 | factors of `ρ_a c_a` in (P-20)+(P-21) | Revision 2 deleted one, reading the prototype's `(ρ_a c_a)²` as a double count | **both are required**: `Π_rad = ρ_a c_a σ A_s⟨v²⟩` [W] then `p² = ρ_a c_a Π_rad/(4πr²)` [Pa²]. The first turns a mean-square velocity into a radiated power (through the radiation impedance `ρ_a c_a`), the second turns an acoustic intensity into a mean-square pressure | every Table A entry **+26.15 dB**, i.e. back to the Revision 1 arithmetic |
+| 2 | band statistic | band **mean** of the spectrum | band **integral** `∫|p(f)|²df`, i.e. the rms level over the band — what "band SPL" means everywhere else in this repo | **+36.02 dB** at 4–8 kHz (the mean of a Q = 100 resonant response sits that far below its in-band rms) |
+| 3 | modal normalisation | `⟨v²⟩ = Σ_mn w_n|H|²|F|²/(μ A_s w_n)²` (P-23 as printed; the prototype had a further ⟨v²⟩/4) | `⟨v²⟩ = Σ_mn g_n |H|²|F|²/(μ A_s)²`, `g_n = A_s/N_mn = 2 (n = 0), 4 (n ≥ 1)`, `N_mn = ∫ψ_mn² dA = A_s/2 (n = 0), A_s/4 (n ≥ 1)` | **+6.0 dB** (prototype) / **−4…−5.6 dB** (the shipped `w_n` code, which over-weighted n = 2, 3 and under-weighted n = 0) |
+| 4 | `sim.shell.tonal` default | `false`, "≈ 100 dB below the air path" | `false` still, but the margin is **28–33 dB** | no acceptance number moves (§4.3) |
+
+The switch chain, measured at 4–8 kHz on `ss304` (band integral, `p̂ = 1 Pa`, r_mic = 1.27 m):
+published **−57.3** → +26.15 (second `ρ_a c_a`) → +36.02 (band integral) → +6.02 (⟨v²⟩
+normalisation) → +5.1 (prototype mode bank: `c_n = π` for n ≥ 1, n ≤ 3, its own `σ_ring(f_m)`)
+→ **+16.00 dB**.
+
+What the corrected table says physically: a 94 dB *in-band* internal pressure on a
+0.35 m × 57 mm `ss304` section radiates **+16.0 dB SPL** at 1.27 m over 4–8 kHz
+(`Π_rad` = 2.6e-13 W, band-averaged `⟨v²⟩` = 1.09e-12 m²/s² = 10.1 dB *below* the mass law
+`p²/(ωμ)²`, because the wall is stiffness-controlled below its 28 kHz ring frequency), and
+`ti_thin` **+21.1 dB**. A 94 dB internal field cannot radiate 110 dB, so the pre-Revision 3
+implementation's "+16.6 dB" was not the error it looked like — but its `⟨v²⟩` was still 4–5 dB
+off the normalisation of (P-23) that obeys the mass law.
+
+Two things to be explicit about, because they decide what this revision does **not** change:
+
+* Errors 1 and 2 are **strictly multiplicative and common to every alloy** (+26.15 and
+  +36.02 dB for all six rows), so they leave every delta and the alloy ordering untouched.
+  Error 3 is **not** common (`g_n` depends on the circumferential mix of the modes in the
+  band), so the Drive A deltas move by ≤ 2 dB: `ti_thin − mild_16ga` at 4–8 kHz +8.3 → **+7.4**;
+  `ti_thin − ss304` +5.6 → **+5.1**; `ss304 − mild_16ga` +2.7 → **+2.3**. The ordering is
+  unchanged (`ti_thin > ti > ss304 > ss304_125 > ss304_15 > mild_16ga`). None of these is an
+  acceptance quantity.
+* **No acceptance number changes.** A1 (+15.2 dB), A2 (+6.9 dB), A3 (strict ordering), the
+  `gains_db = 0` total-band deltas (+1.338 dB `ti`, +0.224 dB `mild`), Table B and every
+  §4.2/§4.3 entry come from Drive B, whose chain (P-18) → `⟨v²⟩ = Π_in/(ωημA_s)` → (P-20) →
+  (P-21) was already consistent with the two `ρ_a c_a` factors. `tbl_far_field` now calls the
+  same `far_field_p2` helper as the tonal path, numerically identical to 1e-15, so the
+  broadband numbers are bit-for-bit unchanged.
+* (P-23) is reprinted below in the `g_n` form; the old `/(μ A_s w_n)²` denominator could not
+  be right, since `F_mn` already carries `w_n` — the modal mass is `μ N_mn`, independent of
+  the drive weights. The `g_n` form is the one that returns `p̂²/(ωμ)²` for a uniform pressure
+  far above `f_ring` (test `test_modal_sum_mass_law_limit`, measured +0.56 dB at 120–240 kHz,
+  η = 0.05).
+
 ### Revision 2 — reconciled with `research/e46m3_exhaust_wall_materials.md` (2027-01-01)
 
 A parallel materials survey (387 lines, sourced; reference 15) cross-checked the Revision 1
@@ -38,7 +86,7 @@ changed, and which numbers moved:
 | 1 | Ti modulus / density / ν | 114 GPa, 4500 kg/m³, ν 0.34 | **105 GPa, 4510 kg/m³, ν 0.35** (the CP1/CP2 tube actually sold; 114 GPa kept as the Gr2/Gr5 upper bound) | `c_L` 5352 → 5151 m/s; `f_ring` 29.5 → 28.4 kHz; Ti levels −0.5 dB |
 | 2 | mild-steel rows | `mild` 1.2 mm + `mild_thick` 2.0 mm | **one row `mild_16ga` = 1.52 mm** (16 ga, the thickest commercial aluminised tube found; the 2.0 mm row is deleted, the id changed) | reference 4–8 kHz 19.4 → 14.5 dB; A1 +16.8 → **+15.2 dB** |
 | 3 | `structural_damping` | alloy-dependent 0.002 / 0.004 / 0.005 / 0.008 | **one value per build class: η = 0.01 pipes, 0.02 can shells, all alloys** (§2.4) | deletes 6.0 dB of the Revision 1 Ti-vs-mild contrast; every shell level −3 dB (pipes) / −4 dB (cans); **T60 is now identical for all alloys and A4 is replaced** |
-| 4 | Table A arithmetic | prototype multiplied by ρ_a c_a twice (in `Π_rad` and again in the pressure conversion) | corrected: p² = ρ_a c_a Π_rad/(4πr²) with Π_rad = ρ_a c_a σ A_s⟨v²⟩ once (P-21) | every Table A entry **−26.1 dB**; `sim.shell.tonal` defaults **off** (§2.6) |
+| 4 | Table A arithmetic | prototype multiplied by ρ_a c_a twice (in `Π_rad` and again in the pressure conversion) | *wrong at the time and superseded by Revision 3*: one factor of ρ_a c_a is required in *each* of (P-20) and (P-21) | Revision 2 itself took −26.1 dB off every Table A entry; **Revision 3 puts it back (+26.15 dB)** and fixes the two further errors (band mean, normalisation). `sim.shell.tonal` still defaults **off** |
 | 5 | mode-table census | built-ins `ss304, ss304_thin, ti, ti_thin, mild, mild_thick` | `ss304, ss304_125, ss304_15, ti, ti_thin, mild_16ga` | §2.1, §2.3, §4 tables re-derived from (P-7)–(P-8) |
 
 Net effect: the acceptance criterion is still met on the shell component and the margins are
@@ -156,7 +204,7 @@ contract, §3.7):
 | `default_material` | – | `"ss304"` | one of the built-ins in §1.3 (`ss304`, `ss304_125`, `ss304_15`, `ti`, `ti_thin`, `mild_16ga`) |
 | `gains_db` | dB | `0.0` | calibration knob on the shell path, see §4.3 |
 | `tbl` | bool | `true` | include the turbulent-wall-pressure drive (§2.7) |
-| `tonal` | bool | **`false`** (Revision 2) | include the internal-acoustic-pressure drive (§2.6); 100 dB below the air path when it is on, see §4.1 |
+| `tonal` | bool | **`false`** (Revision 2) | include the internal-acoustic-pressure drive (§2.6); **28–33 dB** below the air path when it is on (Revision 3), see §4.1 |
 | `n_max`, `m_max` | – | 8, 400 | circumferential / axial mode truncation (§2.3) |
 | `ground` | bool | `false` | specular ground reflection on the shell field (§2.8) |
 | `sigma_mode` | – | `"szechenyi"` | radiation-efficiency law, see §2.5 |
@@ -472,17 +520,19 @@ first duct cut-off (`n = 1`, `f = c_g/(2π a)` ≈ 2.9 kHz with the network's ho
 520 m/s) the true internal field is no longer a plane wave; the weights are the surrogate.
 Label [estimated], flagged in §7.
 
-**This drive alone is not enough — and after Revision 2 it is not close** (see §4.1). With
-`η = 0.01` and the corrected pressure conversion (P-21), a 1 Pa rms internal field (94 dB)
-puts the plane-wave tonal shell at **−51.8 dB SPL** for `ti_thin` at 4–8 kHz and −57.3 dB for
-`ss304`, against 49.4 dB for the whole air path: **≈ 100 dB below**. The reason is physical,
-not arithmetic: a 1 mm wall is mass-controlled (`v ≈ p/(ωμ)`), and at 4 kHz the axial
-projection of a mode is only `|I_m| ≈ 0.04 m` (vs `L/2` at axial resonance, because the
-circumferential index carries most of the wavenumber), so the resonances never reach even the
-mass-law velocity. It is kept because it is exact, cheap and it is the only drive that
-survives below ~200 Hz where the TBL spectrum `s(q) ∝ q²` vanishes, but **[spec] Revision 2
-defaults `sim.shell.tonal` to `false`** and Table A is a diagnostic, not a level. The audible
-4–8 kHz shell is Drive B (§2.7) plus the tonal *comb* that the same modal bank imposes on it.
+**This drive alone is not enough — and after Revision 3 the margin is 28 dB, not 100** (see
+§4.1). With `η = 0.01` and the two-factor conversion (P-20)+(P-21), a 1 Pa rms internal field
+(94 dB, *in-band*) puts the plane-wave tonal shell at **+21.1 dB SPL** for `ti_thin` at 4–8 kHz
+and +16.0 dB for `ss304`, against 49.4 dB for the whole air path: **28–33 dB below**. The
+reason it is not louder is physical: at 4–8 kHz the 1 mm wall is stiffness-controlled
+(`f_ring` = 28 kHz), so the band-averaged `⟨v²⟩` is 10 dB *below* the mass law
+`p̂²/(ωμ)²` (`1.1e-12` vs `1.1e-11 m²/s²` for `ss304`), and at 4 kHz the axial projection of
+a mode is only `|I_m| ≈ 0.04 m` (vs `L/2` at axial resonance, because the circumferential
+index carries most of the wavenumber). It is kept because it is exact, cheap and it is the
+only drive that survives below ~200 Hz where the TBL spectrum `s(q) ∝ q²` vanishes, but
+**[spec] Revision 2 defaults `sim.shell.tonal` to `false`** and Table A is a diagnostic, not a
+level. The audible 4–8 kHz shell is Drive B (§2.7) plus the tonal *comb* that the same modal
+bank imposes on it.
 
 ### 2.7 Drive B — turbulent wall pressure (the real source above ~1 kHz)
 
@@ -529,12 +579,18 @@ drive (the modal bank is then driven with the equivalent modal forces that repro
 Radiated power and far-field pressure from the *band-averaged* field (§2.9):
 
 ```
-Π_rad = ρ_a c_a σ(f) A_s ⟨v²⟩                                                (P-20)
-p_rms²(r) = ρ_a c_a Π_rad / (4π r²)   (free field, 4π spreading)             (P-21)
+Π_rad = ρ_a c_a σ(f) A_s ⟨v²⟩                     [W]                        (P-20)
+p_rms²(r) = ρ_a c_a Π_rad / (4π r²)   (free field, 4π spreading)  [Pa²]      (P-21)
 ```
 
+Both factors of `ρ_a c_a` are required and neither is a double count (Revision 3): (P-20) is
+the radiation resistance `R_rad = ρ_a c_a σ A_s` [N·s/m] times `⟨v²⟩` [m²/s²] → [W]; (P-21) is
+the free-field intensity `I = Π_rad/(4πr²)` [W/m²] times `ρ_a c_a` [Pa·s/m] → [Pa²].
+
 Continuity with the tonal path: (P-20)/(P-21) are the same radiation model as the modal sum
-of (P-22); the modal sum is exact per mode, (P-20) is its band average.
+of (P-22); the modal sum is exact per mode, (P-20) is its band average. The two paths agree
+because (P-23) is normalised so that a uniform pressure returns `⟨v²⟩ → p̂²/(ωμ)²` above
+`f_ring` (Revision 3, §2.8).
 
 ### 2.8 Far field, distances, delay, and how the two paths are combined
 
@@ -553,8 +609,17 @@ shell is a distributed source, not a tail mouth) — the shell uses (P-21) direc
 
 ```
 p_shell(f) = Σ_s  ρ_a c_a · ( σ(f) A_s ⟨|v_s(f)|²⟩ )^½ / (4π r_s²)^½ · e^{−i 2π f r_s/c_a}   (P-22)
-⟨|v_s(f)|²⟩ = Σ_mn w_n |H_mn(f)|² |F_mn(f)|² / (μ A_s w_n)²   (modal sum, [Pa²])             (P-23)
+⟨|v_s(f)|²⟩ = Σ_mn g_n |H_mn(f)|² |F_mn(f)|² / (μ A_s)²   (modal sum, [m²/s²])       (P-23)
+g_n = A_s / N_mn = 2 (n = 0), 4 (n ≥ 1);  N_mn = ∫ ψ_mn² dA = A_s/2, A_s/4   (P-23b)
 ```
+
+`N_mn` is the mode-shape normalisation (axial half-sine gives `A_s/2`; axial half-sine ×
+`cos nθ` gives `A_s/4`), so `⟨|v|²⟩ = Σ_mn |H_mn|² |F_mn|² / (μ² A_s N_mn)`: the modal mass is
+`μ N_mn` and does **not** contain the drive weights `w_n` — those sit in `F_mn` only (P-16).
+Revision 3: Revisions 1–2 printed `/(μ A_s w_n)²`, which put the weight in the modal mass as
+well and could not obey the mass law. `g_n` is the form that does: at a lone resonance
+`⟨|v|²⟩ = |H|² |F|² / (μ² A_s N_mn)`, and for a uniform pressure (`k_g → 0`, `n = 0` only)
+`Σ_m |F_m|²/N_m = p̂² A_s` → `⟨|v|²⟩ → p̂²/(ωμ)²`.
 
 Sign convention and phase: **do like the existing code** — everywhere else the convention is
 `A[1:] = U * G` with the far-field factor in `network.tail_far_field_factor`; the shell path
@@ -746,34 +811,45 @@ a 49 dB band level at 4–8 kHz**, not with an A-weighted total.
 
 ### 4.1 Drive A only (internal pressure, plane wave + `w_n`) — Table A
 
-Shell-only band SPL for a **94 dB** internal pressure (`p_rms = 1 Pa` in the section), one
-0.35 m × 57 mm section, modes to 12 kHz, coherent to the mic, `η = 0.01`, conversion (P-21)
-applied **once** (Revision 1 was 26.1 dB too high here, see the Revision 2 table):
+Shell-only band SPL [dB re 20 µPa] for a **94 dB** internal pressure (`p̂ = 1 Pa` **in the
+band**), one 0.35 m × 57 mm section, `c_g = 520 m/s`, mic at `r = 1.27 m`, modes to 12 kHz
+(`n ≤ 8`, `m ≤ 400`), `η = 0.01`, coherent to the mic, band **integral** of (P-23) into
+(P-20)+(P-21) (Revision 3 numbers; the Revision 1–2 rows were 73 dB lower, see the Revision 3
+table):
 
 | id | 0.5–1 kHz | 1–2 kHz | 2–4 kHz | 4–8 kHz |
 |---|---|---|---|---|
-| `ss304` | −52.4 | −42.0 | −45.6 | −57.3 |
-| `ss304_125` | −54.8 | −45.6 | −50.0 | −58.4 |
-| `ss304_15` | −56.5 | −49.1 | −54.6 | −59.0 |
-| `ti` | −47.5 | −37.0 | −40.7 | −52.5 |
-| `ti_thin` | −42.9 | −33.9 | −36.3 | −51.8 |
-| `mild_16ga` | −57.2 | −52.2 | −57.8 | −60.0 |
+| `ss304` | +1.7 | +25.9 | +25.3 | **+16.0** |
+| `ss304_125` | −3.5 | +22.0 | +20.6 | +15.2 |
+| `ss304_15` | −6.5 | +18.3 | +15.5 | +14.7 |
+| `ti` | +6.7 | +30.8 | +30.2 | +20.9 |
+| `ti_thin` | +18.4 | +34.0 | +34.8 | **+21.1** |
+| `mild_16ga` | −8.2 | +14.5 | +11.0 | +13.7 |
 
-Deltas (2–4 kHz / 4–8 kHz): `ti_thin − mild_16ga` = **+21.5 / +8.3 dB**; `ti − mild_16ga` =
-+17.2 / +7.6; `ss304 − mild_16ga` = +12.2 / +2.7; `ti_thin − ss304` = +9.3 / +5.6;
-`ss304_15 − mild_16ga` = +3.3 / +1.0.
+Deltas (2–4 kHz / 4–8 kHz): `ti_thin − mild_16ga` = **+23.8 / +7.4 dB**; `ti − mild_16ga` =
++19.2 / +7.2; `ss304 − mild_16ga` = +14.3 / +2.3; `ti_thin − ss304` = +9.5 / +5.1;
+`ss304_15 − mild_16ga` = +4.5 / +1.1. (The band **means** — integral/bandwidth, the statistic Revisions 1–2
+reported — are 27.0 / 30.0 / 33.0 / 36.0 dB below these numbers for the four bands.)
+
+Reading the numbers: a 1 Pa in-band internal field is a *loud* internal field (94 dB at the
+wall, 28 dB below the 49.4 dB air-path band level of §4.0). Because the `Q` = 100 resonances
+concentrate the power into `η f`-wide peaks, the band integral is 36 dB above the band mean
+of the same spectrum — a single 2 Hz point can read anywhere from −10 to +40 dB around it.
 
 Two conclusions to carry forward:
 
-* In this diagnostic drive the contrast is **8–21 dB**, but the low-band number is quantised by
+* In this diagnostic drive the contrast is **7–24 dB**, but the low-band number is quantised by
   the mode count (`N(2–4 kHz)` = 9 for `ti_thin`, 1 for `mild_16ga`) — a single mode more or
-  less in the band moves it by several dB. The 4–8 kHz `+8.3 dB` is the honest tonal contrast
+  less in the band moves it by several dB. The 4–8 kHz `+7.4 dB` is the honest tonal contrast
   and it is *smaller* than Drive B's 15.2 dB because the tonal sum rewards mode density, not
-  just mass. The robust statement is therefore the ordering, not the magnitude.
-* The *absolute* level is negligible: −51.8 dB for a 94 dB internal field, against 49.4 dB for
-  the air path — the plane-wave drive puts the shell **≈ 100 dB below** the air path. This is
-  why `sim.shell.tonal` is defaulted off (§2.6). Table A's 94 dB reference is the section
-  pressure, not the tail-mouth pressure, so it cannot be read as a level for any real order.
+  just mass. The robust statement is therefore the ordering, not the magnitude. The ordering
+  (`ti_thin > ti > ss304 > ss304_125 > ss304_15 > mild_16ga`) is the same as Revision 2's.
+* The *absolute* level is **+21.1 dB** (`ti_thin`) / **+16.0 dB** (`ss304`) for a 94 dB in-band
+  internal field, against 49.4 dB for the air path — the plane-wave drive puts the shell
+  **28–33 dB below** the air path, which is still why `sim.shell.tonal` is defaulted off (§2.6).
+  Table A's 94 dB reference is the section pressure, not the tail-mouth pressure, so it cannot
+  be read as a level for any real order. For orientation: `⟨v²⟩` = 1.09e-12 m²/s² band-averaged
+  (`ss304`, 4–8 kHz), i.e. 10.1 dB below the mass law `p̂²/(ωμ)²`, `Π_rad` = 2.6e-13 W.
 
 ### 4.2 Drive B (TBL) — Table B, the branch's headline prediction
 
@@ -883,7 +959,12 @@ above, driven by the two fixture presets). No test may import `torch` (the shell
 | `test_damping_bandwidth` | `Δf_3dB = η f` (P-10): 40 Hz at 4 kHz for pipes, 80 Hz for cans, consistent with `T60` | 1 % |
 | `test_damping_uniform` | every pipe id in §1.3 has `structural_damping` = 0.010 and every can entry 0.020; no alloy-dependent η exists in `MATERIALS` (A4) | exact |
 | `test_damping_independence` | recomputing the A1 delta with η = 0.02 on both fixtures changes it by ≤ 0.05 dB (A9) | 0.05 dB |
-| `test_acoustic_drive_only_present_pressure` | Table A: with a 1 Pa section pressure the tonal shell SPL equals the tabulated value to 0.5 dB for `ss304` and `ti_thin` at 4–8 kHz (−57.3, −51.8), and `sim.shell.tonal` defaults to `False` | 0.5 dB |
+| `test_acoustic_drive_only_present_pressure` | zero drive → zero shell field, linearity in `p̂`, and `sim.shell.tonal` defaults to `False` | exact |
+| `test_table_a_absolute_level_revision3` | Table A (Revision 3): a 1 Pa in-band section pressure gives the tabulated band SPL to 1.0 dB for all six alloys in all four bands (`ss304` +16.0, `ti_thin` +21.1 at 4–8 kHz), on a 2 Hz band integral of (P-23) | 1.0 dB |
+| `test_far_field_p2_dimensional_chain` | (P-20)+(P-21): `Π_rad = 0.2635 W` at `⟨v²⟩` = 1 m²/s², σ = 0.01 on the reference section; `p² = ρ_a c_a Π_rad/(4πr²)`; doubling `ρ_a` doubles `Π_rad` and **quadruples** `p²` | rel 1e-12 / 1 % |
+| `test_tonal_path_is_far_field_p2_of_the_modal_velocity` | (P-22) identically: `|p(f)| = sqrt(far_field_p2(v², σ(f)))` for the tonal path, and `tbl_far_field` for the broadband path | rel 1e-9 |
+| `test_modal_sum_mass_law_limit` | (P-23) obeys the mass law: uniform pressure (`c_g → ∞`, `n = 0`), 120–240 kHz, η = 0.05 → `⟨v²⟩/⟨p̂²/(ωμ)²⟩` within **2 dB** (measured +0.56 dB; a factor-2 slip reads −3.0 dB and fails) | 2 dB |
+| `test_modal_normalisation_single_mode` | (P-23b): at a lone `n ≥ 1` resonance `⟨v²⟩ = |H|²|F|²/(μ² A_s N_mn)` with `N_mn = A_s/4` | rel 5 % |
 | `test_tbl_spectrum_normalisation` | ∫`S_pp` = `p_w,rms²`; slope `-0.9` above `f_p` | 1 % |
 | `test_tbl_input_power_bounds` | `Π_in > 0`, `Π_in ∝ A_s`, `Π_in ∝ S_pp`, `Π_in → 0` as `U → 0` | exact |
 | `test_no_double_counting` | adding `sim.shell` changes the air-path band SPL by < 0.01 dB | 0.01 dB |
@@ -1017,7 +1098,7 @@ absolute level carries a `gains_db` knob.
    a lower bound (a double-wall can radiates less). Follow-up: a `wall_layers` count.
 9. **Mode-shape boundary conditions.** (P-7) assumes simply supported (`sin(mπx/L)`) ends;
    real exhaust sections are continuous pipes with clamped-ish welds. Evidence that this
-   matters little: the contrast survives in both models — 8–21 dB in the tonal one (Table A,
+   matters little: the contrast survives in both models — 7–24 dB in the tonal one (Table A,
    where mode shapes *do* matter) and 15.2 dB in the SEA one (Table B, where they do not).
 10. **`audio.py` broadband shape.** The shell TBL broadband must bypass
     `noise.noise_shape_power` (that is the far-field jet shape). If it reuses it, the 4–8 kHz
