@@ -431,6 +431,11 @@ at low X gives alpha ~ f^0.405..0.5, i.e. the opposite direction).  The three af
 conflict needs a two-regime damping law calibrated against the 749.3 rpm series, the 3000 rpm
 hump and the 6000 rpm WOT level together (`docs/TODO.md`).
 
+Fresh `out/` render (tests/render_all.py): the dyno pull loudness-rise check in
+`tests/check_audio.py` (A-weighted 100 ms-block RMS, 1500-2000 -> 4000-4300 rpm) reads 1.10 dBA
+at `cc58022` and 3.43 dBA with the DB law (gate >= 4.0) - a 2.3 dB gain, still failing; the
+earlier 4.38 PASS was against stale `out/*.wav`.  54/55 audio checks pass.
+
 Re-baselined alongside the law change: `web/ref.json` regenerated (6000 WOT 106.90 dB / 97.15 dBA),
 `LINEAR_SHA` 6000 -> `7c541783...`, 3000/0.5 -> `ccafbc80...`, the faint-order phase envelope in
 `tests/test_td_integration.py` 90 -> 110 deg (measured worst 95.9 deg, n1 at 6000 rpm; 75.9 deg

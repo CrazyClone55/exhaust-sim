@@ -38,6 +38,13 @@ without the user asking; do not drop one without saying so.
   against this.  Remaining physics task: a two-regime damping law (or cavity dissipation beyond a
   1-D duct attenuation law) calibrated against the 749.3 rpm measured series, the 3000 rpm hump
   and the 6000 rpm WOT level together.
+- **Open audio check (revealed by a fresh `out/` render, 2026-01-01):** `tests/check_audio.py`
+  54 PASS / 1 FAIL — the dyno pull's A-weighted 100 ms-block RMS rises only 3.43 dBA from
+  1500–2000 to 4000–4300 rpm (gate ≥ 4 dB).  The previous PASS (4.38) was measured against
+  stale `out/*.wav`; a fresh render at `cc58022` (old two-slope law) gives 1.10 dBA, so the
+  Delany–Bazley law improved this gate by 2.3 dB but did not close it.  Note the same check
+  reports the tonal curve has a ±2 dB mid-pull ripple and the pull's whole-curve Pearson r is
+  negative (-0.572) — same non-monotone-mid-rpm physics as §7.5/§7.6.
 - **Branch 6 — `feat/vibroacoustic-pipe-shell`** (roadmap).
 - **Branch 7 — `feat/3d-aeroacoustic-cfd-fem`** (roadmap).
 
