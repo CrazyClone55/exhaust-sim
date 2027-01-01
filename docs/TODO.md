@@ -372,6 +372,34 @@ Example: `out/viz_dyno_pull.mp4`.
 Still deferred (optional): the live **web-studio** schematic animation of the solver
 frames in `web/studio.html` (`web/studio_template.html` untouched).
 
+## Shipped: slice-2 round 1 (2027-01-01, merged into `feat/complex-muffler-networks`)
+- **HRTF head shadow (Upgrade 5 slice 2, DONE, default ON with stereo)** — Brown & Duda
+  rigid-sphere head-shadow shelf per ear + Woodworth arc delay, no fitted constant;
+  `--hrtf/--no-hrtf`, `info["stereo"]["hrtf"]`, JS mirror + `chkHrtf`;
+  `docs/research/hrtf_notes.md`.  `dyno_pull` octave-band ILD 1 k 0.83 → 1.82,
+  4 k 3.49 → 6.76, 8 k 1.81 → 5.29 dB; ITD −185 → −224 µs.  `--raw-pa --mono` sha256
+  unchanged, `--no-hrtf` = slice 1, `--ear-spacing 0` bit-identical.
+- **Intake (induction) broadband noise (DONE, opt-in, default OFF)** —
+  `exhaustsim/intake_noise.py` (airbox-mouth dipole from the intake0d cycle, Helmholtz
+  58.69 Hz + runner 267.22/534.43 Hz colouring, firing-order envelope), `--intake-noise`;
+  `K_INTAKE` 0.07957 [fitted] once to the pass-by anchor; enabling lifts 6000/1
+  +1.19 dBA and 8000/1 +1.46 dBA, outside the ±1.5 dB anchor band, so the preset keeps it
+  off.  `docs/research/intake_noise_notes.md`.
+- **Physical catalyst monolith (work-order task 6, DONE as an option, default OFF)** —
+  `exhaustsim/monolith.py`: Kirchhoff/Tijdeman narrow-channel propagation through two
+  110 × 120 mm 400 cpsi bricks per bank (NGK 6.5/400 [literature], no fitted constant);
+  `cat.model = "monolith"` vs shipped `"lossy_pipe"`.  Monolith gives 6000/1 107.85/97.55,
+  8000/1 109.01/104.31, 3000/1 113.96/100.17 but 5925/0 98.50/91.50 → 101.93/94.83 (gate
+  fails), second-exhaust check −2.4 dBA without refit (fitted pipe −0.3 dBA);
+  `docs/research/catalyst_monolith_notes.md`.  Brick parameters are in all 8 presets;
+  flipping the default is an owner calibration decision.
+- **Load-law diagnosis (DONE, docs only)** — `docs/research/load_law_diagnosis.md`: the
+  8000 rpm load-sweep gate and the `dyno_pull` A-weighted rise (2.91 dBA) are one cause,
+  the mdot-proportional acoustic resistance in the primary→collector legs (71 % of
+  R_ac at 8000 WOT).  The cooling-length hypothesis is falsified (−0.11 dB).  No code or
+  gate changed; owner decisions listed (pc-junction R_ac convention, flow-independent
+  damping exclusion, gate (v) specification).
+
 ## Known issues / small items (unowned)
 - `tests/validate_spectrum.py` — 6 PASS / 2 WARN / 8 FAIL on the 0-D cylinder default
   (7 / 1 / 8 on `source_model="legacy"`; SwRI reference + half-order family; documented in

@@ -155,6 +155,8 @@ grid stays fast).
 | `--stereo` / `--no-stereo` | on | true dual-ear observer: two mic positions 0.18 m apart, each with its own per-tip `r/c`, `1/r`, `ka` and Miki ground reflection — no panning.  Off unless `--raw-pa` or `--mono` |
 | `--reverb-wet` | 0.12 (`sim.reverb_wet`) | dry/wet mix of the documented 5-tap outdoor early-reflection IR (0 bypasses exactly) |
 | `--ear-spacing` | 0.18 | metres between the two ear positions (0 collapses them: identical channels) |
+| `--hrtf` / `--no-hrtf` | on with stereo | Brown & Duda rigid-sphere head shadow + Woodworth arrival time per ear (`docs/research/hrtf_notes.md`); `--no-hrtf` = slice-1 stereo render |
+| `--intake-noise` / `--no-intake-noise` | off (`sim.intake_noise.on`) | add the induction (airbox/runner) broadband noise path (`exhaustsim/intake_noise.py`, `docs/research/intake_noise_notes.md`) |
 | `--raw-pa --mono` | off | scientific path: raw pressure in Pa, mono, no mastering, no reverb — byte-identical to the pre-Upgrade-5 output, feeds the parity/spectral gates |
 | `--csv FILE` | none | per-frame rows: time, rpm, load, gear, SPL, dBA, dominant orders |
 | `--spl-ref` | 132.0 | dB SPL that maps to 0 dBFS (the model's own 20 µPa scale, no offset) |
@@ -340,6 +342,19 @@ H branch → mid_front → resonator → mid_rear → muffler stages → 2 tailp
 (optional stages are skipped when disabled); see `docs/physics.md` §6 for the full order
 and stage dimensions.
 
+The catalyst is either the calibrated **lossy-pipe** element (`cat.model = "lossy_pipe"`,
+the shipped default in all eight presets: fitted `loss_a` / `loss_p`, §"Calibration") or the
+physical **400 cpsi ceramic monolith** (`cat.model = "monolith"`,
+`exhaustsim/monolith.py`): Kirchhoff/Tijdeman narrow-channel viscous-thermal propagation
+through two 110 mm × 120 mm bricks per bank with open-area face reflection and end
+corrections (400 cpsi, 0.165 mm wall, 0.757 OFA [literature: NGK 6.5/400]; brick length
+[estimated]), no fitted constant.  The brick geometry is carried in every preset so the
+monolith is one key away.  Measured comparison and why the default stays `lossy_pipe` (the
+monolith moves the 5925 rpm / load-0 anchor 91.50 → 94.83 dBA and the second-exhaust check
+to −2.4 dBA) are in `docs/research/catalyst_monolith_notes.md`; the flow-referenced damping
+law that both that anchor and the dyno-pull gate depend on is analysed in
+`docs/research/load_law_diagnosis.md`.
+
 ## Web studio
 
 `web/studio.html` is a single self-contained HTML file: solver, UI and plotting code inline,
@@ -469,7 +484,15 @@ also checks two modified presets against live Python: the knobs that are off by 
   48 kHz file: two observer **positions** 0.18 m apart (left ear `sim.mic.offset + 0.09`,
   right ear `offset − 0.09`, i.e. y = 0.81 / 0.99 m at the stock mic), each ear rendered with
   its own per-tip `r/c`, `1/r`, `ka` directivity and Miki porous-asphalt ground reflection —
-  no panning, no delay line (`exhaustsim/stereo.py`).  The master chain then runs, in order:
+  no panning, no delay line (`exhaustsim/stereo.py`).  Each ear is then filtered by a
+  Brown & Duda (1998) rigid-sphere **head shadow**: a first-order head-shadow shelf per ear
+  from the source azimuth (head radius 0.0875 m, pole 1247.77 Hz, α clamped at α_min = 0.1
+  for θ ≥ 150°), plus the Woodworth arc arrival-time correction (656 µs at 90°); the source
+  direction is the nearest tailpipe tip, no constant is fitted to the simulator
+  (`docs/research/hrtf_notes.md`).  Measured effect on the mastered `dyno_pull` octave-band
+  ILD: 1 k 0.83 → 1.82 dB, 4 k 3.49 → 6.76 dB, 8 k 1.81 → 5.29 dB, broadband ITD
+  −185 → −224 µs.  `--no-hrtf` reproduces the slice-1 stereo render exactly, it is skipped
+  at `--ear-spacing 0` and forced off for `--mono` / `--raw-pa`.  The master chain then runs, in order:
   dry/wet early-reflection reverb (`sim.reverb_wet` 0.12, a documented 5-tap outdoor IR at
   2.9–22.2 ms, unit energy) → 2nd-order low shelf 100 Hz +4 dB (slope 0.70) → soft-knee
   capsule saturation (identity below 115 dB SPL, C1 tanh asymptote at 118 dB SPL) → 2:1
