@@ -52,6 +52,7 @@ def engine_from_dict(d: dict) -> EngineParams:
         p_back_bar=d.get("p_back_bar", 0.08),
         ve_curve=[tuple(x) for x in d.get("ve_curve", [[1000, 0.85], [4000, 1.0], [8000, 0.95]])],
         ve_peak=d.get("ve_peak", 1.0),
+        torque_nm=[tuple(x) for x in d.get("torque_nm", [])],
         firing_dispersion_deg=d.get("firing_dispersion_deg", 0.0),
         firing_dispersion_amp=d.get("firing_dispersion_amp", 0.0),
         dphi=d.get("dphi", 0.25),

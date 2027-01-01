@@ -71,6 +71,11 @@ class EngineParams:
     ve_curve: list = field(default_factory=lambda: [(1000, 0.85), (4000, 1.0), (8000, 0.95)])
     ve_peak: float = 1.0
 
+    # measured full-load torque curve [(rpm, Nm)]; drives the 0-D manifold
+    # pressure law (Willans line, cylinder0d.throttle_manifold_ratio).  Empty ->
+    # the 0-D model falls back to an [estimated] BMEP proportional to ve_curve.
+    torque_nm: list = field(default_factory=list)
+
     # per-cylinder firing dispersion (half-widths, 0 = perfectly even firing).
     # A production bank is never even: the apparent firing angle and the pulse
     # strength differ cylinder to cylinder (the measured SwRI inline-6 shows

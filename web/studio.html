@@ -353,6 +353,7 @@ function engineFromDict(d){
     T_intake:d.T_intake_K??298, fuel_ratio:d.fuel_ratio??1.06, idle_load_floor:d.idle_load_floor??0.22,
     source_flow:d.source_flow??"clip", T_part_rpm_gain:d.T_part_rpm_gain??0.0,
     source_model:d.source_model??"cylinder0d",
+    torque_nm:d.torque_nm||[],
     ve_curve:d.ve_curve||[[1000,0.85],[4000,1.0],[8000,0.95]], ve_peak:d.ve_peak??1.0, dphi:d.dphi??0.25,
     firing_dispersion_deg:d.firing_dispersion_deg??0, firing_dispersion_amp:d.firing_dispersion_amp??0
   };
@@ -490,9 +491,66 @@ function exhaustPulseLegacy(e,rpm,load){
 const C0D = {
   LHV: 43.0e6, BURN_A: 5.0, BURN_M: 2.0, BURN_DUR: 55.0, SOC: 0.0,
   THETA_IVC: 588.0, T_WALL: 500.0, WOSCHNI_C: 3.26, WOSCHNI_V: 2.28,
-  ETA_COMB: 0.38, ETA_CFL: 0.04, NSUB_MAX: 400, NCYC: 14, RES_TOL: 2e-4,
-  NCOMP: 2.0, NEXP: 80, NLIFT: 801
+  ETA_COMB: 0.3934, ETA_CFL: 0.04, NSUB_MAX: 400, NCYC: 14, RES_TOL: 2e-4,
+  NCOMP: 2.0, NEXP: 80, NLIFT: 801,
+  /* load law (mirror of cylinder0d.py) */
+  THR_BORE: 0.050, THR_CD: 0.65, IDLE_OPEN_GAIN: 1.63,
+  FUEL_CUT_LOAD: 0.02, FUEL_CUT_RPM_FRAC: 1.5,
+  ETA_DILUTION_A: 1.0, X_RES_LIMIT: 0.55,
+  AFR_STOICH: 14.7, PHI_LEAN: 0.5, PHI_RICH: 1.8,
+  T_PORT_MIN: 450.0, BMEP_WOT_EST: 12.5e5
 };
+function c0dPsi(r,gamma){
+  r=Math.min(Math.max(r,1e-6),1.0);
+  const rc=Math.pow(2/(gamma+1),gamma/(gamma-1));
+  if(r<=rc) return Math.sqrt(gamma)*Math.pow(2/(gamma+1),(gamma+1)/(2*(gamma-1)));
+  return Math.sqrt(2*gamma/(gamma-1)*(Math.pow(r,2/gamma)-Math.pow(r,(gamma+1)/gamma)));
+}
+function c0dFlowCapacity(e,rpm,ve){
+  return (rpm/120)*ve*Math.PI*e.bore*e.bore/4*e.stroke/Math.sqrt(R_AIR*e.T_intake);
+}
+function c0dBmepWot(e,rpm){
+  const tq=e.torque_nm||[];
+  const vd=Math.PI*e.bore*e.bore/4*e.stroke;
+  if(tq.length>=2)
+    return 4*Math.PI*interp1(tq.map(q=>q[0]),tq.map(q=>q[1]),rpm)/(e.n_cyl*vd);
+  return C0D.BMEP_WOT_EST*veAt(e,rpm)/(e.ve_peak||1.0);
+}
+function c0dIdleArea(e){
+  const x=Math.min(Math.max(e.idle_load_floor,1e-3),1.0);
+  const S=c0dFlowCapacity(e,e.idle_rpm,veAt(e,e.idle_rpm));
+  return C0D.IDLE_OPEN_GAIN*x*S/c0dPsi(x,GAMMA);
+}
+/* throttle-solved manifold ratio: x*S = A*psi(x) with the Willans-line demand
+   area floored at the closed-throttle area (mirror of throttle_manifold_ratio) */
+function c0dThrottle(e,rpm,load){
+  rpm=Math.max(rpm,100.0);
+  const fl=Math.min(Math.max(load,0.0),1.0);
+  const S=c0dFlowCapacity(e,rpm,veAt(e,rpm));
+  const bm=c0dBmepWot(e,rpm);
+  const x_dem=(fl*bm+P_ATM)/(bm+P_ATM);
+  const a_idle=c0dIdleArea(e);
+  const a_bore=C0D.THR_CD*Math.PI*C0D.THR_BORE*C0D.THR_BORE/4;
+  const a_dem=(x_dem>=1.0)?Infinity:x_dem*S/c0dPsi(x_dem,GAMMA);
+  const A=Math.max(a_dem,a_idle);
+  let x;
+  if(A>a_idle) x=x_dem;
+  else {
+    let lo=1e-9, hi=1.0;
+    for(let i=0;i<64;i++){
+      const mid=0.5*(lo+hi);
+      if(mid*S-a_idle*c0dPsi(mid,GAMMA)>0.0) hi=mid; else lo=mid;
+    }
+    x=0.5*(lo+hi);
+  }
+  return {x:x, A:Math.min(A,a_bore), x_dem:x_dem};
+}
+function c0dEta(x_res,fr,cut){
+  if(cut||x_res>=C0D.X_RES_LIMIT) return 0.0;
+  const phi=(fr-1.0)*C0D.AFR_STOICH;
+  if(phi<C0D.PHI_LEAN||phi>C0D.PHI_RICH) return 0.0;
+  return C0D.ETA_COMB*(1.0-C0D.ETA_DILUTION_A*Math.max(x_res,0.0));
+}
 function c0dWiebeDx(th){
   const z=Math.max((th-C0D.SOC)/C0D.BURN_DUR,0);
   if(z<=0) return 0;
@@ -507,10 +565,12 @@ function exhaustPulseCyl0d(e,rpm,load){
   const rc=e.stroke/2, lc=e.rod_ratio*e.stroke, l2=lc*lc;
   const ve=veAt(e,rpm);
   const p_port=P_ATM+e.p_back_bar*1e5*load;
-  const fl=Math.min(Math.max(load,0),1);
-  const f_load=e.idle_load_floor+(1-e.idle_load_floor)*Math.pow(fl,0.85);
-  const m_fresh=f_load*ve*density(P_ATM,e.T_intake)*vd*e.fuel_ratio;
   const fr=e.fuel_ratio, da_per_fuel=1/(fr-1);
+  const thr=c0dThrottle(e,rpm,load);
+  const cut=(load<=C0D.FUEL_CUT_LOAD)&&(rpm>=C0D.FUEL_CUT_RPM_FRAC*e.idle_rpm);
+  const m_air=thr.x*ve*density(P_ATM,e.T_intake)*vd;
+  const m_fresh=cut?m_air:m_air*fr;
+  const m_fuel_in=cut?0.0:m_air*(fr-1);
   let phi_o,phi_c,dur;
   if(e.vanos_center.length && e.dur_seat>0){
     const rc0=interp1(e.vanos_center.map(q=>q[0]),e.vanos_center.map(q=>q[1]),rpm);
@@ -556,14 +616,16 @@ function exhaustPulseCyl0d(e,rpm,load){
   const dA=(720-C0D.THETA_IVC)/nA;
   const nExp=C0D.NEXP;
   // state
-  let m_res=0.0, T_res=e.T_intake, T_port=e.T_intake;
+  let m_res=0.0, T_res=e.T_intake, T_port=Math.max(e.T_intake,C0D.T_PORT_MIN), eta=0.0;
   const histM=[], histT=[];
   let mdot=null, mdot_out=null, mdot_in=null, T_evc=0, m_evo=0, T_evo=0, p_evo=0;
   let n_iter=0;
   for(let it=0; it<C0D.NCYC; it++){
     n_iter=it+1;
     const m_trap=m_fresh+m_res;
-    let ma=m_fresh/fr, mf=m_fresh*(1-1/fr), mb=m_res;
+    const x_res=m_res/m_trap;
+    eta=c0dEta(x_res,fr,cut);
+    let ma=m_air, mf=m_fuel_in, mb=m_res;
     let T=(m_fresh*e.T_intake+m_res*T_res)/m_trap;
     // ---- closed: IVC -> TDC ----
     let th=C0D.THETA_IVC;
@@ -580,7 +642,7 @@ function exhaustPulseCyl0d(e,rpm,load){
       th+=dA;
     }
     // ---- closed: TDC -> EVO (burn + expansion) ----
-    const mf_soc=mf, q_tot=mf_soc*C0D.LHV*C0D.ETA_COMB, fac=omega*180/Math.PI;
+    const mf_soc=mf, q_tot=mf_soc*C0D.LHV*eta, fac=omega*180/Math.PI;
     th=0.0;
     for(let k=0;k<nExp;k++){
       const th_n=(k+1)/nExp*phi_o, dth=th_n-th, dt=dth*Math.PI/180/omega, th_m=0.5*(th+th_n);
@@ -612,7 +674,7 @@ function exhaustPulseCyl0d(e,rpm,load){
     const fax=ma/m_evo, ffx=mf/m_evo, fbx=mb/m_evo;
     // ---- exhaust valve event ----
     mdot=new Float64Array(n_ev); mdot_out=new Float64Array(n_ev); mdot_in=new Float64Array(n_ev);
-    let th2=phi_o, w_out_sum=0.0, T_port_sum=0.0;
+    let th2=phi_o, w_out_sum=0.0, T_port_sum=0.0, T_pgas=T_port;
     let a_snd=Math.sqrt(gamma*R*Math.max(T,200.0));
     for(let k=0;k<n_ev-1;k++){
       const th_end=phi_o+(k+1)*dphi_e;
@@ -634,8 +696,8 @@ function exhaustPulseCyl0d(e,rpm,load){
         let A=areaAt(th2);
         let md_o=0.0, md_i=0.0;
         if(p>p_port){ if(A>0) md_o=noz(p,T,p_port,A); }
-        else { if(A>0) md_i=noz(p_port,T_port,p,A); }
-        let dU=-p*vd1[1]*omega+md_i*cp*T_port-md_o*cp*T;
+        else { if(A>0) md_i=noz(p_port,T_pgas,p,A); }
+        let dU=-p*vd1[1]*omega+md_i*cp*T_pgas-md_o*cp*T;
         let r1=-md_o/m;
         let a1=md_i*fax+r1*ma, f1=md_i*ffx+r1*mf, b1=md_i*fbx+r1*mb;
         let T1=(dU-cv*T*(md_i-md_o))/(m*cv);
@@ -648,8 +710,8 @@ function exhaustPulseCyl0d(e,rpm,load){
         A=areaAt(thm);
         md_o=0.0; md_i=0.0;
         if(p>p_port){ if(A>0) md_o=noz(p,T_m,p_port,A); }
-        else { if(A>0) md_i=noz(p_port,T_port,p,A); }
-        dU=-p*vd1[1]*omega+md_i*cp*T_port-md_o*cp*T_m;
+        else { if(A>0) md_i=noz(p_port,T_pgas,p,A); }
+        dU=-p*vd1[1]*omega+md_i*cp*T_pgas-md_o*cp*T_m;
         const r2=-md_o/m_m;
         ma+=dt*(md_i*fax+r2*ma_m);
         mf+=dt*(md_i*ffx+r2*mf_m);
@@ -690,7 +752,7 @@ function exhaustPulseCyl0d(e,rpm,load){
     mdot[0]=mdot[1]; mdot[n_ev-1]=mdot[n_ev-2];
     mdot_out[0]=mdot_out[1]; mdot_out[n_ev-1]=mdot_out[n_ev-2];
     mdot_in[0]=mdot_in[1]; mdot_in[n_ev-1]=mdot_in[n_ev-2];
-    T_port=T_evo;
+    T_port=Math.max(T_evo,C0D.T_PORT_MIN);
     // ---- EVC -> IVC recompression ----
     const m_res_new=ma+mf+mb;
     const T_res_new=T*Math.pow(V_evc/V_ivc,gamma-1.0);
@@ -707,7 +769,7 @@ function exhaustPulseCyl0d(e,rpm,load){
         const m_acc=x0-d1*d1/den;
         const e1=histT[n-2]-histT[n-3], e2=histT[n-1]-histT[n-2], denT=e2-e1;
         const T_acc=(Math.abs(denT)>1e-12)?histT[n-3]-e1*e1/denT:histT[n-1];
-        if(m_acc>=0.0&&m_acc<=0.5*m_fresh&&T_acc>=250.0&&T_acc<=1500.0&&
+        if(m_acc>=0.0&&m_acc<=1.5*m_fresh&&T_acc>=250.0&&T_acc<=1500.0&&
            Math.abs(m_acc-x2)<=2.0*Math.abs(d2)+1e-12&&
            Math.abs(T_acc-histT[n-1])<=2.0*Math.abs(e2)+1e-9){
           m_res=m_acc; T_res=T_acc;
@@ -727,7 +789,8 @@ function exhaustPulseCyl0d(e,rpm,load){
     udot[k]=m_ac/rho_port;
   }
   return {phi,mdot,mdot_out,mdot_in,udot,mass_cycle:mass,T_port,p_port,rho_port,ve,
-          dphi:dphi_e,n_iter,p_evo,T_evo};
+          dphi:dphi_e,n_iter,p_evo,T_evo,eta:eta,x_res:(m_res/(m_fresh+m_res)),
+          fuel_cut:cut,x_man:thr.x,m_air:m_air,m_fresh:m_fresh};
 }
 function bankSource(e,rpm,load,nmax){
   const pulse=exhaustPulse(e,rpm,load);

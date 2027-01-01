@@ -142,8 +142,14 @@ def test_symmetric_channel_has_monopole_low_frequency_slope():
     ns, f, G = _channels(p, 749.3, 1.0, 24)
     s = DB(G["sym"])
     # |G_sym| ~ w (monopole far field at fixed volume velocity): 5.9-8 dB/oct.
+    # The window ends *on* the peak (the fallback build peaks at 31 Hz and turns
+    # over by 37.5 Hz), so this two-octave average tracks the peak position as
+    # much as the monopole rise: 5.45 dB/oct at the legacy source's WOT port
+    # temperature, 4.92 dB/oct once the 0-D cylinder sets it (749.3 rpm WOT,
+    # T_port 992 K, x_res 0.093 -> eta 0.357; the resonance shifts ~2 % down).
+    # The bound is a no-roll-off check, not a slope calibration: 4.5-9.5.
     slope = (s[5] - s[2]) / np.log2(f[5] / f[2])
-    assert 5.0 < slope < 9.5, f"{slope:.1f} dB/oct over {f[2]:.1f}-{f[5]:.1f} Hz"
+    assert 4.5 < slope < 9.5, f"{slope:.1f} dB/oct over {f[2]:.1f}-{f[5]:.1f} Hz"
 
 
 def test_topology_adds_the_can_tailpipe_helmholtz_pole():

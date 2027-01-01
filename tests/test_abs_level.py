@@ -30,15 +30,9 @@ def _op(preset, eng, rpm, load):
 
 
 def _p_evo_bar(eng, rpm, load):
-    """Blowdown pressure at EVO from the trapped mass and T_port (source.py map)."""
+    """EVO pressure in bar, the 0-D cycle's own output (no reconstruction)."""
     s = source.bank_source(eng, float(rpm), float(load))
-    pu = s["pulse"]
-    f_load = eng.idle_load_floor + (1.0 - eng.idle_load_floor) * max(0.0, min(load, 1.0)) ** 0.85
-    ve = source.ve_at(eng, float(rpm))
-    vd = math.pi * eng.bore ** 2 / 4.0 * eng.stroke
-    m0 = f_load * ve * ph.density(ph.P_ATM, eng.T_intake) * vd * eng.fuel_ratio
-    v0 = source.cylinder_volume(eng, float(pu["phi"][0]))
-    return float(m0 * ph.R_AIR * pu["T_port"] / v0 / 1e5)
+    return float(s["pulse"]["p_evo"]) / 1e5
 
 
 # ---------------------------------------------------------------------------
@@ -128,27 +122,31 @@ def test_dba_order_sum_equals_time_domain(preset, eng):
 def test_source_pressure_ratio_is_physical(eng):
     """EVO pressure from the 0-D cylinder (source_model="cylinder0d", the default
     since EngineLab Upgrade 1, 2027-01-01): p_evo is an output of the cycle, not
-    a load-scaled placeholder.
+    a load-scaled placeholder.  The three load regimes (physical load law,
+    2027-01-01):
 
-    Legacy placeholder (kept for A/B via engine.source_model="legacy"): 5.73 bar
-    at 5925/1.0 vs 0.68 bar at 5925/0.0 (8.5x) with T_port pinned to 650 K.
-    The 0-D cylinder compresses the trapped charge to 5.87 bar at 5925/1.0
-    (x_res 0.034, T_evo 1148 K) and still releases 1.257 bar at 5925/0.0
-    (x_res 0.096, T_evo 1093 K) - above the 1.013 bar port because the exhaust
-    stroke compresses the residual charge into the small clearance volume even
-    at zero load, so the overrun event is a blowdown, not pure piston pumping
-    (it is at 870 rpm / load 0 that p_evo drops to 0.817 bar, below the port
-    pressure - see tests/test_cylinder0d.py).  Ratio 4.67x, 13.4 dB."""
+    * 5925/0.0 is an *overrun*: the injector is cut above FUEL_CUT_RPM_FRAC x
+      idle_rpm at load <= FUEL_CUT_LOAD, so the cylinder is a motoring gas pump
+      - no heat release, p_evo 0.145 bar, far *below* the 1.013 bar port, and
+      the discharge is a reversion/blow-in, not a blowdown.  The reported port
+      temperature is the [fitted] 450 K motoring floor (hot head heating the
+      pumped air; T_evo of the expanded gas is 285 K).
+    * 5925/1.0: WOT, 5.9 bar, T_evo/T_port 1147 K, x_res 0.057.
+    * 870/0.0 (see test_cylinder0d.py) idles *fired* at x_man 0.36 with a 21 %
+      residual fraction: p_evo 1.10 bar, 1.08x the port.
+
+    Ratio WOT / overrun 40.7x = 32 dB; |U6| ratio 8.3x."""
     p0 = _p_evo_bar(eng, 5925.0, 0.0)
     p1 = _p_evo_bar(eng, 5925.0, 1.0)
-    assert 1.0 < p0 < 1.6, f"no-load p_evo {p0:.3f} bar (above the 1.013 bar port)"
+    assert 0.05 < p0 < 0.30, f"overrun p_evo {p0:.3f} bar (motoring, below the port)"
     assert 4.5 < p1 < 7.0, f"WOT p_evo {p1:.3f} bar"
     ratio = p1 / p0
-    assert 3.0 < ratio < 15.0, f"p_evo ratio {ratio:.2f}x ({20*math.log10(ratio):.1f} dB)"
+    assert ratio > 20.0, f"p_evo ratio {ratio:.2f}x ({20*math.log10(ratio):.1f} dB)"
     s0 = source.bank_source(eng, 5925.0, 0.0)
     s1 = source.bank_source(eng, 5925.0, 1.0)
-    # T_port is the bulk EVO temperature of the cylinder, not a pinned 650 K.
-    assert 1000.0 < s0["T_port"] < 1150.0, f"no-load T_port {s0['T_port']:.1f} K"
+    assert s0["pulse"]["fuel_cut"] is True, "overrun must cut the injector"
+    # overrun: motoring floor temperature; WOT: bulk EVO temperature.
+    assert 430.0 < s0["T_port"] < 700.0, f"overrun T_port {s0['T_port']:.1f} K"
     assert 1100.0 < s1["T_port"] < 1200.0, f"WOT T_port {s1['T_port']:.1f} K"
     assert abs(s1["U_single"][6]) / abs(s0["U_single"][6]) > 5.0
 
@@ -189,25 +187,21 @@ def test_absolute_anchors_and_dynamic_span(preset, eng):
     wot = _op(preset, eng, 6000.0, 1.0)
     assert abs(wot["spl_dba"] - 97.2) < 1.5, f"6000 WOT dBA {wot['spl_dba']:.2f} (measured 97.2)"
     # The idle window (60-75 dBA) and the idle -> no-load span (26.5 dB measured)
-    # are asserted in test_idle_anchor_window below: with the 0-D cylinder source
-    # the idle event has no blowdown (p_evo 0.817 bar < p_port 1.013 bar) and the
-    # level is 55.4 dBA, outside the window.  See that test's xfail reason.
+    # are asserted in test_idle_anchor_window below: with the physical load law
+    # (closed-throttle idle charge + residual dilution of eta, 2027-01-01) idle
+    # is 63.6 dBA (phone 63.5) and the span 27.9 dB.
 
 
-@pytest.mark.xfail(strict=False, reason=(
-    "EngineLab Upgrade 1 (one-way 0-D cylinder, default since 2027-01-01): at "
-    "870 rpm / load 0 the cylinder reaches EVO at 0.817 bar < p_port 1.013 bar "
-    "(T_evo 953 K, x_res 0.270), so there is no blowdown - the idle pulse is "
-    "piston pumping only - and the model sits at 55.41 dBA / 80.07 dB SPL "
-    "(idle -> 5925/0 span 33.65 dB), against the pre-Upgrade 68.79 dBA.  The "
-    "68.79 dBA was the 0.25 deg grid ringing of the legacy placeholder "
-    "rectified by source_flow='clip' (converged legacy dphi=0.02: 51.9 dBA clip "
-    "/ 79.3 dBA net; one-way 0-D clip 55.4 / net 75.05 dBA).  Measured phone "
-    "anchor 63.5 dBA sits between clip and net: closing it needs the two-way "
-    "cylinder/network coupling (live TD boundary pressure driving the valve), "
-    "which is out of scope for this slice.  Nothing retuned to restore 68.8."))
 def test_idle_anchor_window_and_span(preset, eng):
-    """Idle stays in the 60-75 dBA window and keeps the measured 26.5 dB span."""
+    """Idle stays in the 60-75 dBA window and keeps the measured 26.5 dB span.
+
+    Retired xfail (EngineLab Upgrade 1, 2027-01-01): the earlier one-way 0-D
+    slice sat at 55.4 dBA because the load-0 charge was the idle-floor blend at
+    full efficiency (p_evo 0.817 bar, T_evo 953 K, x_res 0.270, no blowdown).
+    The physical load law (closed-throttle charge x_man 0.36, 21 % residual,
+    eta(0.207) = 0.312 of ETA_COMB -> p_evo 1.10 bar) puts idle at 63.6 dBA
+    against the phone-measured 63.5; IDLE_OPEN_GAIN is the only [fitted]
+    constant and is anchored to that measurement."""
     idle = _op(preset, eng, 870.0, 0.0)
     n0 = _op(preset, eng, 5925.0, 0.0)
     assert 60.0 <= idle["spl_dba"] <= 75.0, f"idle dBA {idle['spl_dba']:.2f}"
@@ -236,18 +230,13 @@ def test_overrun_tail_and_monotone_wot(preset, eng):
     assert dba.max() < 110.0, f"WOT level explosion: max {dba.max():.1f} dBA"
 
 
-@pytest.mark.xfail(strict=False, reason=(
-    "EngineLab Upgrade 1 (one-way 0-D cylinder, default since 2027-01-01): "
-    "load 0 is a hot, still-firing throttled cycle (T_evo 1110 K at 8000 rpm vs "
-    "the legacy 650 K placeholder), so the order-6 line (400 Hz) sits on the "
-    "same network resonance as at WOT: |U6| is 4.8x lower than WOT (-13.6 dB) "
-    "but g[6] only -1.1 dB, and the load split at 8000 rpm is 1.25 dB "
-    "(102.97 vs 104.22 dBA) against the >= 6 dB heuristic.  The 650 K "
-    "placeholder was not a measured anchor; closing this needs an overrun "
-    "fuel-cut cycle (no combustion above idle at load 0), which is a fuel / "
-    "throttle model and out of scope for this slice.  Not tuned away."))
 def test_high_rpm_no_load_is_well_below_wot(preset, eng):
-    """8000 rpm no-load must sit >= 6 dB below WOT (legacy placeholder did)."""
+    """8000 rpm no-load must sit >= 6 dB below WOT (legacy placeholder did).
+
+    Retired xfail (EngineLab Upgrade 1, 2027-01-01): the earlier one-way 0-D
+    slice fired at load 0 (T_evo 1110 K) and gave a 1.25 dB split.  With the
+    overrun fuel cut the load-0 cycle is a motoring gas pump (eta 0, T_port
+    450 K, |U6| 4.1x lower), the split is 13.2 dB (90.8 vs 104.0 dBA)."""
     o0 = operating_point(preset, eng, 8000.0, 0.0)
     o1 = operating_point(preset, eng, 8000.0, 1.0)
     assert o1["spl_dba"] - o0["spl_dba"] >= 6.0, (

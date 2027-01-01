@@ -100,41 +100,53 @@ Source documents (implement verbatim from these):
   5. Psychoacoustic mastering & binaural stereo spatialisation (`--master --stereo`,
      `--raw-pa --mono` scientific mode, dual-ear observer, optional outdoor IR, studio toggles).
 
-**Status (2027-01-01) — Upgrade 1, first slice landed: one-way 0-D finite cylinder chamber.**
-`docs/research/enginelab_upgrade1_notes.md`. New `exhaustsim/cylinder0d.py` (numpy only) is the
-default source (`engine.source_model = "cylinder0d"`, `"legacy"` keeps the placeholder pulse) and
-is mirrored in `web/studio_template.html` (`web/ref.json` re-baselined; parity OK).
-* The pulse (blowdown, reversion, piston pumping, port temperature, residual fraction) now comes
-  from a 720° cycle: preset crank kinematics, Wiebe burn, bidirectional choked/subcritical nozzle
-  flow on `cam_lift_fn_array` area (capped at the port), residual fixed point. `p_evo` is an
-  output: idle 0.817 bar < p_port (no blowdown), 6000 WOT 5.91 bar.
-* Grid-converged at 749.3 / 870 rpm (dphi 0.25 vs 0.02 within 0.01 dB): the S7.9 k12 error
-  `+11.7 → +5.4 dB` and the `dphi` gap 5.9 → 0.0 dB; the low-rpm xfail in `tests/test_pulse.py`
-  is retired. New `tests/test_cylinder0d.py` (8 tests).
-* Anchors: split 4.66 → **7.69 dB** (in gate); 749.3 +3.4 dB SPL (108.2 k6 vs 109.9 measured);
-  idle **55.4 dBA** (was 68.8 — the coarse-grid artifact; gate 60-75 and measured 63.5 not met;
-  `net` flow gives 75.05, so the measurement lies between clip and net);
-  `corr(rpm, dBA)` 0.44 (gate 0.9, fails for both sources). Network-only anchors unchanged.
-  `tests/recalibrate.py` 7 PASS / 3 FAIL (the two load-0 checks and the idle band encode the
-  placeholder `p_evo ∝ load`), `tests/validate_spectrum.py` 6 PASS / 2 WARN / 8 FAIL (was 7/1/8).
-* Broadband noise (`exhaustsim/noise.py`): the trapped mass (VE charge + residual, x_res 0.034 /
-  0.048) and T_port 1150 / 1172 K lift mdot +3.7 / +5.4 % at 6000 / 7000 WOT; `W ~ U_pk^8` moves
-  the calibrated `p_rms` target 94.7 → 95.7 dB, f_pk 197 → 203 / 216 → 233 Hz, the 7000 rpm WOT
-  gap 8.44 → 5.94 dB (gate 8–15), the 400–800 Hz band 89.9 vs 88.05 dB and the A-weighted
-  >1.5 kHz share −23.1 vs −24 dB. `noise_k` was not refitted; the 6000 window still passes and
-  the three 7000 rpm gates sit in one documented `xfail(strict=False)` test in `tests/test_noise.py`
-  (full suite `pytest -q`: 264 passed, 11 xfailed; base 255 / 8)
-  — refit `noise_k`/`f_pk` reference **on the 0-D flow** when the broadband calibration is revisited.
-* Gate re-pins (source change only, documented in the tests): `tests/test_td_integration.py`
-  `LINEAR_SHA` (6000: de5e95e4, 3000/0.5: ad2c671d) and faint-order phase 110 → 150° (n5 −128.4°
-  at 6000, |dB| ≤ 20); `tests/test_muffler_graph.py` nissan legacy-chain digest 27913303…;
-  `tests/test_abs_level.py` idle 60–75 dBA + 8000 rpm load-0 split ≥ 6 dB (now 1.25 dB: load 0 is
-  a hot still-firing throttled cycle, T_evo 1110 K vs the 650 K placeholder) are `xfail(strict=False)`.
-* Still open (needs the two-way coupling, not a knob): live TD boundary-cell pressure at the
-  valve, intake-side trapped mass (residual currently added on top of the VE charge), wall
-  heat transfer from a running wall temperature, an overrun fuel-cut cycle (no combustion above
-  idle at load 0), and refitting the broadband noise law on the 0-D flow. See the notes file
-  §"What a full two-way TD".
+**Status (2027-01-01) — Upgrade 1, two slices landed: one-way 0-D finite cylinder chamber
+(+ physical load law).**  `docs/research/enginelab_upgrade1_notes.md`. New
+`exhaustsim/cylinder0d.py` (numpy only) is the default source
+(`engine.source_model = "cylinder0d"`, `"legacy"` keeps the placeholder pulse) and is mirrored
+in `web/studio_template.html` (`web/ref.json` re-baselined; parity OK).
+* **Slice 1 — chamber.** The pulse (blowdown, reversion, piston pumping, port temperature,
+  residual fraction) comes from a 720° cycle: preset crank kinematics, Wiebe burn, bidirectional
+  choked/subcritical nozzle flow on `cam_lift_fn_array` area (capped at the port), residual
+  fixed point.  Grid-converged at 749.3 / 870 rpm (dphi 0.25 vs 0.02 within 0.01 dB); the S7.9
+  k12 error +11.7 → +5.9 dB and the low-rpm xfail in `tests/test_pulse.py` is retired.
+* **Slice 2 — load law.** Charge = intake air the throttle passes: `x_man S(rpm) = A_thr
+  psi(x_man)` on the Willans line of the preset's `torque_nm`, floored at the closed-throttle
+  idle area (`IDLE_OPEN_GAIN` 1.63 [fitted] to the phone idle 63.5 dBA; x_man 0.359 = 0.36 bar
+  idle manifold vs ~0.35 measured); `x_man == 1` at load 1, so the WOT charge is bit-identical.
+  Combustion efficiency `eta = 0.3934 (1 - X_res)` (0.3934 [fitted] → 6000 WOT T_evo 1150 K),
+  zero at `X_res >= 0.55` and outside phi 0.5–1.8 [literature].  Overrun (`load <= 0.02`,
+  > 1.5x idle rpm) cuts the injector: a motoring gas pump, `p_evo` 0.145–0.188 bar below the
+  port, `T_port` the [fitted] 450 K floor.  Idle is a fired closed-throttle cycle: `x_res`
+  0.207, eta 0.312, `p_evo` 1.10 bar = 1.08x port.
+* **Anchors:** idle 870/0 **63.60 dBA / 82.32 dB SPL** (measured 63.5, in the 60–75 band; was
+  55.41 after slice 1, 68.79 legacy artifact); 749.3/1.0 108.82/85.13; 683.7/0.75 105.34/82.50;
+  3000/1.0 114.09/100.31; 6000/1.0 107.10/97.02 (= measured 107.5/97.2); 8000/1.0 108.64/103.98;
+  8000/0.0 **90.81 dBA, 13.2 dB below WOT**; 5925/0.0 98.49/91.48 (+1.5 dB(A) of the 90 dBA
+  anchor); 5925 WOT − load-0 split 5.27 dB (was 7.69); `corr(rpm, dBA)` 0.440 → 0.526 (gate
+  > 0.9, fails for both).  Network-only anchors unchanged (pole 41.64 dB, slope 13.83 dB/oct);
+  SwRI 1.5x family rms 5.72 → **5.61 dB** (gate 6.0).
+* **`tests/recalibrate.py`: 9 PASS / 1 FAIL** (was 7 / 3; report regenerated).  Idle band PASS
+  63.6, 8000 load-0 split PASS 13.2 dB; the load sweep FAILs on **8000 rpm load 0.5 = 108.7 dBA**
+  (+3.1 dB worst fall to WOT): the network's 400 Hz (order-6) gain rises 7.7 dB as load falls
+  through `cooling_length(mdot_bank)` and sits on a sharp temperature-dependent feature
+  (`|G_sym|` moves 19.5 dB between `mdot` 0.1163 and 0.1384) — calibrated at WOT flows only.
+  Not tuned away; needs a measured partial-load level at high rpm or the two-way coupling.
+* **Tests:** `tests/test_cylinder0d.py` now 12 tests (throttle charge, overrun motoring pump,
+  dilution monotonicity + limits, charge/EVO ordering over load); the two idle/load-0
+  `xfail(strict=False)` in `tests/test_abs_level.py` **retired (pass)**; the 7000 rpm broadband
+  xfail stays (WOT flow unchanged → `noise_k` not refitted: the trapped mass gives +3.7 / +5.4 %
+  mdot at 6000 / 7000 WOT, gap 8.44 → 5.94 dB, 400–800 Hz band 89.9 vs 88.05 dB, A-wt >1.5 kHz
+  share −23.1 vs −24 dB).  Full suite `pytest -q`: **270 passed, 9 xfailed** (base 255 / 8).
+  Re-pins for the load law: `LINEAR_SHA` (6000 7eddfe96, 3000/0.5 86a2e36e), nissan legacy-chain
+  digest 287b316d…; `test_lf_shape.py` monopole slope bound 5.0 → 4.5 dB/oct (its window ends on
+  the resonance peak; 5.45 at the legacy port temperature, 4.92 at the 0-D 992 K).
+* **Still open** (needs the two-way coupling / measurements, not a knob): live TD boundary-cell
+  pressure at the valve, intake-side trapped mass (residual added on top of the throttle
+  charge), wall heat transfer from a running wall temperature (replaces the fitted 450 K
+  motoring port floor), the 8000 rpm partial-load level, refitting the broadband noise law on
+  the 0-D flow, `corr(rpm, dBA)`.  See the notes file §"Open items" and §"What a full two-way
+  TD".
 
 ## Deferred: technical review & work order (external review of `f55e48b`)
 Spec: `docs/research/technical_review_work_order.md` (user 2026-12-30). Triage after the
@@ -160,8 +172,8 @@ the WAV into an MP4; animate real pressure-wave colormaps in the `web/studio.htm
 ## Known issues / small items (unowned)
 - `tests/validate_spectrum.py` — 6 PASS / 2 WARN / 8 FAIL on the 0-D cylinder default
   (7 / 1 / 8 on `source_model="legacy"`; SwRI reference + half-order family; documented in
-  `docs/spectral_validation.md`). `tests/recalibrate.py` 7 PASS / 3 FAIL (idle band + the two
-  placeholder-era load-0 checks; `docs/recalibration.md` §"Upgrade 1").
+  `docs/spectral_validation.md`). `tests/recalibrate.py` 9 PASS / 1 FAIL (the 8000 rpm
+  partial-load level: load 0.5 sits 4.5 dB above WOT; `docs/recalibration.md` §"Upgrade 1").
 - `tests/recalibrate.py` `ANCHOR_6000_DBA = 90.0` and `docs/provenance.md` L136 are stale
   after the broadband-noise change (dBA is now 81.6 on `main`).
 - README D9 caveat: ≈106.8 dBA at 0.5 m / 45° with ground on is ~6 dB over the Bedford bound.

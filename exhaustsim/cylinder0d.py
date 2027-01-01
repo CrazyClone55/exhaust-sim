@@ -33,17 +33,60 @@ Constants, tagged:
                Fundamentals, 1988; Woschni, SAE 670931, 1967)
   [fitted]     calibrated to a named measured anchor
 
+Load law: throttle-solved charge, residual dilution, overrun fuel cut
+--------------------------------------------------------------------
+The charge is the *intake air mass* the throttle passes at the operating
+point, not a blend of ``load``: the butterfly solves
+
+    x_man * S(rpm) = A_thr * psi(x_man),
+    S = (rpm/120) * ve(rpm) * V_d / sqrt(R T_intake)        [m^2 K^-0.5]
+
+for the manifold-pressure ratio ``x_man = p_man / p_b``.  ``p_b = P_ATM +
+BMEP_wot(rpm)`` from the preset's measured torque curve ``torque_nm``
+(``BMEP_WOT_EST_PA`` [estimated] fallback: 12.5 bar).  The [literature]
+Willans-line demand is ``x_dem = (load*BMEP_wot + p_b)/(BMEP_wot + p_b)``; the
+area ``A_thr = THR_CD * pi THR_BORE_M^2/4 * (x_dem psi(1))/(psi(x_dem))``
+(50 mm butterfly per cylinder [estimated], cd 0.65 [estimated]) is floored at
+the closed-throttle area the preset's ``idle_load_floor`` and ``ve_curve``
+imply at ``idle_rpm`` times ``IDLE_OPEN_GAIN`` [fitted] to the phone-measured
+idle level (63.5 dBA) - it also lands on the measured ~0.35 bar idle manifold.
+Wide open throttle gives ``x_man == 1`` exactly (no area cap: the preset
+``ve_curve`` already carries the WOT intake loss).
+
+    m_air   = x_man * ve * rho(P_ATM, T_intake) * V_d        [g / cycle]
+    m_fresh = m_air * fuel_ratio     (m_fuel_in = m_air * (fuel_ratio - 1))
+
+Dilution: the trapped burned residual fraction ``X_res = m_res / m_trap``
+dilutes the charge; with the [literature] linear SI lean/EGR law
+
+    eta = eta0 * (1 - ETA_DILUTION_A * X_res),   X_res < X_RES_LIMIT
+    eta = 0                                      X_res >= X_RES_LIMIT (EGR limit)
+    eta = 0                                      phi outside 0.5 .. 1.8 (limits)
+
+``ETA_DILUTION_A = 1.0`` [literature], ``X_RES_LIMIT = 0.55`` [literature],
+``eta0 = ETA_COMB = 0.3934`` [fitted] so that 6000 rpm WOT (X_res 0.034) keeps
+the preset's measured ``T_evo_wot = 1150 K``.  Idle (X_res 0.21) therefore
+burns at 0.31 of eta0: EVO 1.10 bar, 1.08x the port.
+
+Overrun: at ``load <= FUEL_CUT_LOAD`` and ``rpm >= FUEL_CUT_RPM_FRAC *
+idle_rpm`` the injector is cut - no fuel, ``eta = 0``, ``m_fresh = m_air`` -
+and the cylinder is a *motoring gas pump*: the piston drags the charge through
+the ports, EVO is 0.15-0.19 bar (below the port), the event is reversion
+dominated.  The reported ``T_port`` of a motoring cycle carries the [fitted]
+``T_PORT_MIN_K`` 450 K floor (hot head heating the pumped air): the expanded
+gas itself is 285-300 K and the residual loop has no lower bound without it.
+
 Deviations from the v2 guide worth knowing:
 
-  * the induced fresh charge per cycle is the preset's measured volumetric-
-    efficiency map (``m_fresh``), and the residual is added *on top* of it
-    (``m_trap = m_fresh + m_res``) so the exhaust mass flow stays anchored to
-    the measured flow.  A real intake would let residual displace fresh charge;
-    a fully coupled intake can only make p_ivc lower, never higher.
-  * ``p_ivc`` is therefore an output, not an input: it comes out ~1.26 bar at
-    WOT (measured manifold ~1.0 bar) and ~0.35 bar at idle (measured ~0.35).
+  * the residual is added *on top* of the throttle charge
+    (``m_trap = m_fresh + m_res``): the exhaust mass flow stays anchored to the
+    measured flow.  A real intake would let residual displace fresh charge.
+  * ``p_ivc`` is an output, not an input: 1.30 bar WOT (measured manifold
+    ~1.0 bar), 0.34 bar at 870/0 (measured ~0.35, with x_man 0.36).
   * no heat transfer by default (``woschni=True`` adds the [literature] Woschni
     wall term); ``ETA_COMB`` lumps the missing dissociation and wall loss.
+  * the Willans-line manifold pressure is not a measured map; the torque curve
+    is.  ``x_man`` is a mean-value quantity, no intake runner dynamics.
 """
 from __future__ import annotations
 
@@ -66,9 +109,12 @@ THETA_IVC_DEG = 588.0     # intake valve closure (48 deg ABDC) [literature]
 T_WALL_K = 500.0          # mean chamber wall temperature, K [literature]
 WOSCHNI_C = 3.26          # Woschni coefficient ((m/s)^-0.8) [literature]
 WOSCHNI_SPEED_K = 2.28    # gas-exchange velocity factor C1 [literature]
-ETA_COMB = 0.38           # effective combustion efficiency [fitted]: reproduces
-#                           the preset's measured T_evo_wot = 1150 K at 6000 rpm
-#                           WOT (see docs/research/enginelab_upgrade1_notes.md)
+ETA_COMB = 0.3934         # zero-dilution combustion efficiency eta0 [fitted]:
+#                           anchored so the 6000 rpm WOT cycle (trapped burned
+#                           residual fraction X_res = 0.034) keeps the preset's
+#                           measured T_evo_wot = 1150 K, i.e. eta0 =
+#                           0.38 / (1 - 0.034) with the dilution law below
+#                           (see docs/research/enginelab_upgrade1_notes.md)
 ETA_CFL = 0.04            # substep limit dt <= ETA_CFL * tau, tau = V/(a A_eff)
 #                           (0.12 left a 0.8 % residual-gas drift at idle; 0.04 is
 #                           grid-independent between dphi 0.25 and 0.02)
@@ -78,6 +124,33 @@ RES_TOL = 2e-4            # residual convergence tolerance (fraction of m_fresh)
 N_COMPRESS_DEG = 2.0      # closed-phase RK2 step, crank deg [estimated]
 N_EXPAND = 80             # steps TDC -> EVO (fractional grid) [estimated]
 N_LIFT_TAB = 801          # lift table resolution (u = 0..1)
+
+# --- load law: throttle / manifold, residual dilution, overrun fuel cut -----
+THR_BORE_M = 0.050        # throttle bore, one butterfly per cylinder [estimated]
+#                           (S54-class 50 mm individual throttle bodies)
+THR_CD = 0.65             # butterfly discharge coefficient [estimated]
+IDLE_OPEN_GAIN = 1.63     # [fitted] multiplier on the closed-throttle flow
+#                           area that the preset's idle_load_floor implies at
+#                           idle rpm; fitted to the phone-measured idle level
+#                           63.5 dBA (recalibrate gate 60-75 dBA) - the fit
+#                           absorbs the un-calibrated phone level, it is not a
+#                           measurement of the idle air bypass
+FUEL_CUT_LOAD = 0.02      # pedal threshold of the overrun fuel cut [estimated]
+FUEL_CUT_RPM_FRAC = 1.5   # cut only above FUEL_CUT_RPM_FRAC * idle_rpm
+#                           (1305 rpm for the 870 rpm idle) [estimated]
+ETA_DILUTION_A = 1.0      # dilution slope, eta = eta0 (1 - a X_res) [literature]
+X_RES_LIMIT = 0.55        # trapped residual fraction where combustion dies
+#                           (dilution / EGR limit) [literature]
+AFR_STOICH = 14.7         # stoichiometric air/fuel ratio [literature]
+PHI_LEAN_LIMIT = 0.5      # lean flammability limit, relative fuel/air ratio
+PHI_RICH_LIMIT = 1.8      # rich flammability limit [literature]
+T_PORT_MIN_K = 450.0      # port gas temperature floor [fitted]: see docstring
+#                           "Load law" - a fuel-cut (motoring) cycle leaves the
+#                           cylinder at ~300 K at EVO; without the floor the
+#                           reversion pulls 200 K residual gas back in and the
+#                           residual loop spirals down
+BMEP_WOT_EST_PA = 12.5e5  # [estimated] full-load BMEP fallback when the preset
+#                           carries no torque curve: 12.5 bar at ve_peak
 
 
 # ---------------------------------------------------------------------------
@@ -169,6 +242,119 @@ def woschni_h(p_pa, T, w, bore):
 
 
 # ---------------------------------------------------------------------------
+# load law: charge, dilution, overrun
+# ---------------------------------------------------------------------------
+def psi_orifice(r, gamma):
+    """Isentropic orifice flow function psi(p_dn/p_up), scalar."""
+    r = min(max(r, 1e-6), 1.0)
+    if r <= critical_ratio(gamma):
+        return math.sqrt(gamma) * (2.0 / (gamma + 1.0)) ** ((gamma + 1.0) / (2.0 * (gamma - 1.0)))
+    return math.sqrt(2.0 * gamma / (gamma - 1.0) * (r ** (2.0 / gamma) - r ** ((gamma + 1.0) / gamma)))
+
+
+def flow_capacity(eng, rpm, ve=None):
+    """S (m^2): the manifold ratio x and the throttle area A are linked by
+    ``x * S = A * psi(x)`` (speed-density air flow = throttle orifice flow at
+    p_man = x P_ATM, T_man = T_intake)."""
+    v = float(_ve_of(eng, rpm)) if ve is None else float(ve)
+    return (rpm / 120.0) * v * _vd(eng) / math.sqrt(ph.R_AIR * float(eng.T_intake))
+
+
+def bmep_wot(eng, rpm):
+    """Full-load brake mean effective pressure (Pa) from the preset torque
+    curve [measured]; falls back to an [estimated] BMEP proportional to the
+    volumetric-efficiency curve when the preset carries no torque curve."""
+    pts = getattr(eng, "torque_nm", None) or []
+    if len(pts) >= 2:
+        t = float(np.interp(rpm, [p[0] for p in pts], [p[1] for p in pts]))
+        return 4.0 * math.pi * t / (eng.n_cyl * _vd(eng))
+    peak = float(getattr(eng, "ve_peak", 1.0)) or 1.0
+    return BMEP_WOT_EST_PA * float(_ve_of(eng, rpm)) / peak
+
+
+def idle_throttle_area(eng):
+    """Closed-throttle effective flow area (m^2): the preset's idle_load_floor
+    manifold ratio at idle rpm, scaled by the [fitted] IDLE_OPEN_GAIN."""
+    x = min(max(float(eng.idle_load_floor), 1e-3), 1.0)
+    S = flow_capacity(eng, float(eng.idle_rpm))
+    return IDLE_OPEN_GAIN * x * S / psi_orifice(x, float(eng.gamma))
+
+
+def throttle_manifold_ratio(eng, rpm, load):
+    """Throttle-solved manifold pressure ratio p_man/P_ATM, area and opening.
+
+    Air demand follows the Willans line ``BMEP = BMEP_wot x - P_ATM (1 - x)``
+    (gross IMEP proportional to the trapped air, pumping loop set by the
+    manifold depression; friction is the same at both ends and cancels
+    [literature, Heywood ch. 2])::
+
+        x_dem = (load * BMEP_wot + P_ATM) / (BMEP_wot + P_ATM)
+
+    The throttle area that passes that flow is ``A_dem = x_dem S / psi(x_dem)``
+    (S = flow_capacity), floored at the closed-throttle area A_idle; the
+    manifold ratio is then the orifice balance ``x S = A psi(x)``.  There is no
+    upper area cap: the preset's ``ve_curve`` is the *measured* full-load
+    volumetric efficiency and already contains the WOT intake loss, so a
+    modelled bore restriction on top of it would double-count it (a 50 mm /
+    cd 0.65 bore costs 0.5 % charge at 8000 rpm WOT).  At load 1 the throttle
+    is open and x = 1 exactly.
+
+    Returns (x, A_used, x_dem, thr_open) with A_used capped to the bore area
+    for reporting and thr_open = A / A_bore.
+    """
+    rpm = max(float(rpm), 100.0)
+    fl = min(max(float(load), 0.0), 1.0)
+    ve = float(_ve_of(eng, rpm))
+    S = flow_capacity(eng, rpm, ve)
+    gamma = float(eng.gamma)
+    bm = bmep_wot(eng, rpm)
+    x_dem = (fl * bm + ph.P_ATM) / (bm + ph.P_ATM)
+    a_idle = idle_throttle_area(eng)
+    a_bore = THR_CD * math.pi * THR_BORE_M ** 2 / 4.0
+    a_dem = float("inf") if x_dem >= 1.0 else x_dem * S / psi_orifice(x_dem, gamma)
+    A = max(a_dem, a_idle)
+    if A > a_idle:
+        x = x_dem
+    else:
+        # idle floor: solve x S = A psi(x) (g(x) = x S - A psi(x) increasing)
+        lo, hi = 1e-9, 1.0
+        for _ in range(64):
+            mid = 0.5 * (lo + hi)
+            if mid * S - a_idle * psi_orifice(mid, gamma) > 0.0:
+                hi = mid
+            else:
+                lo = mid
+        x = 0.5 * (lo + hi)
+    return x, min(A, a_bore), x_dem, min(A / a_bore, 1.0)
+
+
+def overrun_fuel_cut(eng, rpm, load):
+    """Overrun fuel cut: injectors off when the pedal is closed (load <=
+    FUEL_CUT_LOAD) at rpm above FUEL_CUT_RPM_FRAC * idle_rpm (engine braking).
+    The cylinder keeps pumping its charge through (motoring)."""
+    return (float(load) <= FUEL_CUT_LOAD) and (float(rpm) >= FUEL_CUT_RPM_FRAC * float(eng.idle_rpm))
+
+
+def combustion_efficiency(x_res, fuel_ratio, fuel_cut=False):
+    """Effective combustion efficiency eta of the trapped charge.
+
+    ``eta = eta0 (1 - a X_res)``: the burned residual carried over dilutes the
+    charge and lowers the burned-gas temperature that drives the heat release
+    (linear residual/EGR dilution law [literature]; a = ETA_DILUTION_A, eta0 =
+    ETA_COMB [fitted] to the measured WOT EVO temperature).  Combustion dies
+    (eta = 0) past the dilution limit X_res >= X_RES_LIMIT and outside the
+    lean/rich flammability window of the charge's relative fuel/air ratio
+    [literature]; an overrun fuel cut gives eta = 0.
+    """
+    if fuel_cut or x_res >= X_RES_LIMIT:
+        return 0.0
+    phi_rel = (float(fuel_ratio) - 1.0) * AFR_STOICH
+    if phi_rel < PHI_LEAN_LIMIT or phi_rel > PHI_RICH_LIMIT:
+        return 0.0
+    return ETA_COMB * (1.0 - ETA_DILUTION_A * max(float(x_res), 0.0))
+
+
+# ---------------------------------------------------------------------------
 # one 720 deg cycle of one operating point
 # ---------------------------------------------------------------------------
 def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
@@ -190,11 +376,15 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
 
     ve = float(_ve_of(eng, rpm))
     p_port = ph.P_ATM + eng.p_back_bar * 1e5 * load
-    fl = min(max(load, 0.0), 1.0)
-    f_load = eng.idle_load_floor + (1.0 - eng.idle_load_floor) * fl ** 0.85
-    m_fresh = f_load * ve * float(ph.density(ph.P_ATM, eng.T_intake)) * vd * eng.fuel_ratio
     fr = float(eng.fuel_ratio)
     da_per_fuel = 1.0 / (fr - 1.0)
+    # throttle-solved manifold ratio -> speed-density intake air mass per cycle;
+    # the injector is off during an overrun fuel cut (motoring gas pump)
+    x_man, A_thr, x_dem, thr_open = throttle_manifold_ratio(eng, rpm, load)
+    cut = overrun_fuel_cut(eng, rpm, load)
+    m_air = x_man * ve * float(ph.density(ph.P_ATM, eng.T_intake)) * vd
+    m_fresh = m_air if cut else m_air * fr
+    m_fuel_in = 0.0 if cut else m_air * (fr - 1.0)
 
     phi_o = float(np.ravel(valve_event(eng, rpm, load)[0])[0])
     phi_c = float(np.ravel(valve_event(eng, rpm, load)[1])[0])
@@ -264,15 +454,17 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
     T_res = float(eng.T_intake) if res_seed is None else float(res_seed[1])
     hist = []
     n_iter = 0
-    T_port = float(eng.T_intake)
+    T_port = max(float(eng.T_intake), T_PORT_MIN_K)
     w_ev = dphi_e
 
     for it in range(int(n_cycle)):
         n_iter = it + 1
         m_trap = m_fresh + m_res
-        ma = m_fresh / fr
-        mf = m_fresh * (1.0 - 1.0 / fr)
+        ma = m_air
+        mf = m_fuel_in
         mb = m_res
+        x_res = m_res / m_trap
+        eta = combustion_efficiency(x_res, fr, cut)
         T = (m_fresh * eng.T_intake + m_res * T_res) / m_trap
         T_ivc = T
 
@@ -301,7 +493,7 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
 
         # ---- closed: TDC -> EVO (combustion + expansion) ------------------
         mf_soc = mf
-        q_tot = mf_soc * LHV_J_PER_KG * ETA_COMB
+        q_tot = mf_soc * LHV_J_PER_KG * eta
         fac = math.degrees(omega)
         th = 0.0
         for k in range(N_EXPAND):
@@ -362,6 +554,7 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
         T_cyl_o = [T] * n_ev
         p_cyl_o = [p_evo] * n_ev
         th = phi_o
+        T_pgas = T_port
         w_out_sum = 0.0
         T_port_sum = 0.0
         a_snd = math.sqrt(gamma * R * max(T, 200.0))
@@ -398,8 +591,8 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
                     md_i = 0.0
                 else:
                     md_o = 0.0
-                    md_i = noz(p_port, T_port, p, A) if A > 0.0 else 0.0
-                dU = -p * dV * omega + md_i * cp * T_port - md_o * cp * T
+                    md_i = noz(p_port, T_pgas, p, A) if A > 0.0 else 0.0
+                dU = -p * dV * omega + md_i * cp * T_pgas - md_o * cp * T
                 r1 = -md_o / m
                 a1 = md_i * fax + r1 * ma
                 f1 = md_i * ffx + r1 * mf
@@ -420,8 +613,8 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
                     md_i = 0.0
                 else:
                     md_o = 0.0
-                    md_i = noz(p_port, T_port, p, A) if A > 0.0 else 0.0
-                dU = -p * dV * omega + md_i * cp * T_port - md_o * cp * T_m
+                    md_i = noz(p_port, T_pgas, p, A) if A > 0.0 else 0.0
+                dU = -p * dV * omega + md_i * cp * T_pgas - md_o * cp * T_m
                 r2 = -md_o / m_m
                 ma += dt * (md_i * fax + r2 * ma_m)
                 mf += dt * (md_i * ffx + r2 * mf_m)
@@ -480,7 +673,7 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
         # the flow-weighted outlet temperature is kept as ``T_out`` but is
         # ~200 K colder than measured port gas without a wall-heat model).
         T_out = T_port_sum / w_out_sum if w_out_sum > 0.0 else T_evo
-        T_port = T_evo
+        T_port = max(T_evo, T_PORT_MIN_K)
 
         # ---- EVC -> IVC: valves shut, isentropic recompression -----------
         m_res_new = ma + mf + mb
@@ -507,7 +700,7 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
                 e2 = x2[1] - x1[1]
                 denT = e2 - e1
                 T_acc = x0[1] - e1 * e1 / denT if abs(denT) > 1e-12 else x2[1]
-                if (0.0 <= m_acc <= 0.5 * m_fresh
+                if (0.0 <= m_acc <= 1.5 * m_fresh
                         and 250.0 <= T_acc <= 1500.0
                         and abs(m_acc - x2[0]) <= 2.0 * abs(d2) + 1e-12
                         and abs(T_acc - x2[1]) <= 2.0 * abs(e2) + 1e-9):
@@ -538,6 +731,9 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
         "p_ivc": m_trap * R * T_ivc / V_ivc,
         "p_cyl": np.array(p_cyl_o), "T_cyl": np.array(T_cyl_o),
         "T_evc": T, "n_iter": n_iter, "m_fuel_soc": mf_soc, "q_tot": q_tot,
+        "x_man": x_man, "x_man_dem": x_dem, "A_thr": A_thr, "thr_open": thr_open,
+        "m_air": m_air,
+        "fuel_cut": cut, "eta": eta, "phi_rel": (fr - 1.0) * AFR_STOICH,
     }
     if return_hist:
         out["hist"] = hist

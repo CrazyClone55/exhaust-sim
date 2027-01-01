@@ -370,6 +370,11 @@ def test_non_topology_preset_hash_is_unchanged():
     the nissan preset carries no source_model, so it inherits the new default
     and its p_evo / T_port / pulse shape now come from the cylinder state.
     Nothing in the legacy chain (geometry, network, packing) changed.
+    287b316d… after the physical load law of EngineLab Upgrade 1 (throttle-
+    solved charge, residual dilution of combustion efficiency, overrun fuel
+    cut): at 6000 rpm WOT the nissan charge is unchanged (x_man == 1) but
+    eta = 0.3934 (1 - X_res) replaces the constant 0.38, so T_port and the
+    pulse moved.  Geometry, network, packing untouched.
     """
     preset = ROOT / "data" / "nissan_vq35de_350z_stock.json"
     env = {"PYTHONPATH": str(ROOT), "PATH": "/usr/local/bin:/usr/bin:/bin"}
@@ -377,7 +382,7 @@ def test_non_topology_preset_hash_is_unchanged():
         [sys.executable, "-m", "exhaustsim", "analyze", "--preset", str(preset),
          "--rpm", "6000", "--load", "1.0"], cwd=str(ROOT), env=env)
     h = hashlib.sha256(out).hexdigest()
-    assert h == "27913303956573bbbd70c324cf99a0bacdfaa3320182c621a0cae2effad941a7", h
+    assert h == "287b316d55b85299dbf4b3540de4042b740ac739c2fab550ed02a73b25e08a48", h
 
 
 def test_scalar_header_is_identical_to_repeated_list():

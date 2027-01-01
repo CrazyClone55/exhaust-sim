@@ -62,9 +62,13 @@ TD_FAST = dict(dx=0.1, dx_dia=0.02, n_per_cycle=48, min_cycles=2, tol=1e-3)
 # 3000/0.5: ad2c671d).  The linear solver itself did not change - only the
 # source it is driven with (tests/test_js_parity.py and web/ref.json were
 # re-baselined on the same source).
+# Re-pinned with the physical load law (EngineLab Upgrade 1, 2027-01-01):
+# 6000/1.0 -- charge unchanged (x_man == 1) but eta = 0.3934 (1 - X_res) replaces
+# the constant 0.38; 3000/0.5 -- the 0-D throttle charge replaces the load blend
+# and the residual dilution applies.  Nothing in the solver changed.
 LINEAR_SHA = {
-    6000.0: "de5e95e443623c78410438e6de75a3616a2a1596207e1192654c0329dc20b59a",
-    3000.0: "ad2c671d258352d25d3ab301a852551be8c2f582969d057feea355bbfe22bf21",
+    6000.0: "7eddfe9646693d95081f3394cbc142b09857d7a7a4eacfab869c848f8f09b8e2",
+    3000.0: "86a2e36e0374e36c7722d48d5e57db7a7aeb570aa4d68c4b15e40b1b0547a41c",
 }
 
 

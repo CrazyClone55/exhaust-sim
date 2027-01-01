@@ -7,8 +7,11 @@ Fast unit guards for the physical laws and the numerics of
     ratio ``(2/(gamma+1))**(gamma/(gamma-1))`` and the subcritical branch;
   * closed-period compression/expansion is isentropic (``P V^gamma`` const);
   * mass and energy close over a cycle / over the valve event;
-  * ``p_evo`` ordering: idle below the port pressure (no blowdown, reversion),
-    WOT far above it (blowdown present);
+  * the load law: throttle-solved charge mass (Willans-line manifold pressure,
+    closed-throttle area at idle), residual-gas dilution of the combustion
+    efficiency, overrun fuel cut (load 0 above idle = a motoring gas pump);
+  * ``p_evo`` ordering over load: motoring (no combustion) far below the port,
+    idle mildly above it, WOT 4-5x above it (blowdown present);
   * the residual-burned-gas carry-over fixed point converges to the same state
     from either seed;
   * the output pulse is grid-converged at 749.3 rpm in ``dphi`` and in the
@@ -98,7 +101,8 @@ def test_closed_phase_is_isentropic(monkeypatch):
     e = _eng()
     gamma = float(e.gamma)
     base = c0.cylinder_cycle(e, 3000.0, 1.0)
-    q_ref = base["m_fuel_soc"] * c0.LHV_J_PER_KG * c0.ETA_COMB
+    # q_tot carries the converged dilution efficiency eta(x_res) of this cycle
+    q_ref = base["m_fuel_soc"] * c0.LHV_J_PER_KG * base["eta"]
     monkeypatch.setattr(c0, "LHV_J_PER_KG", 0.0)
     r = c0.cylinder_cycle(e, 3000.0, 1.0)
     vr = c0.cyl_vol(e, c0.THETA_IVC_DEG) / c0.cyl_vol(e, r["phi_o"])
@@ -107,6 +111,11 @@ def test_closed_phase_is_isentropic(monkeypatch):
     # combustion (default LHV, [literature] 43 MJ/kg) does put heat back in
     assert base["T_evo"] > 1.15 * r["T_evo"]
     assert base["q_tot"] == pytest.approx(q_ref, rel=1e-12)
+    # eta is evaluated on the iterate's X_res, the reported x_res is the
+    # converged one (RES_TOL 2e-4 of m_fresh), so they agree to ~1e-4
+    assert base["eta"] == pytest.approx(
+        c0.ETA_COMB * (1.0 - c0.ETA_DILUTION_A * base["x_res"]), rel=1e-3)
+    assert base["eta"] < c0.ETA_COMB, "dilution must cost efficiency at WOT 3000"
 
 
 # ---------------------------------------------------------------------------
@@ -152,20 +161,28 @@ def test_energy_closes_over_the_valve_event():
 # 4. p_evo ordering: idle below the port, WOT blowdown
 # ---------------------------------------------------------------------------
 def test_p_evo_ordering_idle_reversion_vs_wot_blowdown():
-    """Idle 870/0: the throttled charge lands below the port pressure at EVO
-    (``p_evo < p_port`` = [measured] ambient + back pressure), so there is no
-    blowdown and the event starts with reversion into the cylinder
-    (``mdot < 0``).  WOT 3000/1: the cylinder is 4x the port pressure and the
-    pulse opens with a blowdown spike an order of magnitude above the
-    displacement flow."""
+    """EVO pressure ordering over the load axis.
+
+    * Overrun 5925/0 (fuel cut): a *motoring* gas pump -- no heat release, the
+      gas is expanded from the IVC state, so ``p_evo`` is 0.15 bar, far *below*
+      the [measured] 1.013 bar port, and the event is dominated by reversion
+      (choked inflow through the open exhaust valve).
+    * Idle 870/0: a closed-throttle *fired* cycle with a large residual
+      fraction; the burnt gas is diluted (eta 0.31 of ETA_COMB), so ``p_evo``
+      is 1.10 bar = 1.08x the port -- a mild blowdown, not the 4x of WOT.
+    * WOT 3000/1: 3.8x the port pressure, blowdown spike 4x the mean flow."""
     e = _eng()
+    over = c0.cylinder_cycle(e, 5925.0, 0.0)
     idle = c0.cylinder_cycle(e, 870.0, 0.0)
     wot = c0.cylinder_cycle(e, 3000.0, 1.0)
     assert idle["p_port"] == pytest.approx(ph.P_ATM + e.p_back_bar * 1e5 * 0.0, rel=1e-12)
-    assert idle["p_evo"] < idle["p_port"], "idle must not blow down"
-    assert idle["p_evo"] > 0.6 * idle["p_port"]
+    assert over["p_port"] == pytest.approx(ph.P_ATM, rel=1e-12)
+    assert over["p_evo"] < 0.5 * over["p_port"], "a motoring pump cannot blow down"
+    assert idle["p_evo"] > idle["p_port"], "idle is fired: mild blowdown"
+    assert idle["p_evo"] < 1.3 * idle["p_port"]
     assert float(np.min(idle["mdot"])) < 0.0, "idle event must show reversion"
     assert wot["p_evo"] > 3.0 * wot["p_port"]
+    assert over["p_evo"] < idle["p_evo"] < wot["p_evo"]
     assert float(np.max(wot["mdot"])) > 1e-3
     assert float(np.max(wot["mdot"])) > 3.0 * float(np.mean(wot["mdot"]))
 
@@ -204,7 +221,11 @@ def test_pulse_is_grid_converged_at_low_rpm(monkeypatch):
         out[dp] = (r, _cycle_harm(r["mdot"], r["phi"], r["dphi"], 6),
                    _cycle_harm(r["mdot"], r["phi"], r["dphi"], 12))
     a, b = out[0.25], out[0.02]
-    assert b[0]["p_evo"] == pytest.approx(a[0]["p_evo"], rel=1e-3)
+    # p_evo to 2e-3: the residual fixed point (RES_TOL 2e-4 of m_fresh) is the
+    # only dphi-dependent state, and the dilution law maps x_res into eta and
+    # hence into T_evo / p_evo (measured here: x_res 0.0932 vs 0.0917 ->
+    # d(eta)/eta 1.7e-3 -> d(p_evo)/p_evo 1.2e-3).
+    assert b[0]["p_evo"] == pytest.approx(a[0]["p_evo"], rel=2e-3)
     assert b[0]["x_res"] == pytest.approx(a[0]["x_res"], rel=2e-2)
     d6 = abs(20.0 * np.log10(b[1] / a[1]))
     d12 = abs(20.0 * np.log10(b[2] / a[2]))
@@ -212,4 +233,128 @@ def test_pulse_is_grid_converged_at_low_rpm(monkeypatch):
     monkeypatch.setattr(c0, "ETA_CFL", 0.01)
     c = c0.cylinder_cycle(e, 749.3, 1.0, dphi=0.25)
     assert abs(20.0 * np.log10(_cycle_harm(c["mdot"], c["phi"], c["dphi"], 6) / a[1])) < 0.1
-    assert c["p_evo"] == pytest.approx(a[0]["p_evo"], rel=1e-3)
+    # same residual-fixed-point sensitivity: the substep tightening shifts the
+    # converged X_res by ~2e-4 (rel) and hence p_evo by ~2e-3
+    assert c["p_evo"] == pytest.approx(a[0]["p_evo"], rel=3e-3)
+
+
+# ---------------------------------------------------------------------------
+# 7. the load law: throttle / charge mass, residual dilution, overrun fuel cut
+# ---------------------------------------------------------------------------
+def test_throttle_is_wide_open_at_wot_and_closed_at_idle():
+    """The fresh charge is the throttle-solved intake air mass, not a load
+    blend: ``x*S = A*psi(x)`` with the manifold ratio ``x`` from the
+    Willans-line BMEP demand (``x_dem = (load*BMEP_wot + p_atm)/(BMEP_wot +
+    p_atm)``, [literature] / [measured] torque_nm) and the area floored at the
+    closed-throttle idle area ``IDLE_OPEN_GAIN * idle_load_floor * S_idle``
+    ([fitted] 1.63 to the measured 0.35 bar idle manifold).
+
+    Assertions: at WOT the throttle is wide open (``x_man == 1``) at every
+    rpm above the idle area; at 870 rpm / load 0 it sits at the closed-stop
+    value and is a closed-throttle charge (x_man < 0.45); ``m_air`` grows
+    monotonically with load; idle ``m_fresh`` is a small fraction of WOT."""
+    e = _eng()
+    for rpm in (3000.0, 6000.0, 8000.0):
+        r = c0.cylinder_cycle(e, rpm, 1.0)
+        assert r["x_man"] == pytest.approx(1.0, abs=1e-9), rpm
+    idle = c0.cylinder_cycle(e, 870.0, 0.0)
+    assert 0.2 < idle["x_man"] < 0.45, idle["x_man"]
+    # the demand area at load 0 is below the closed-throttle floor: the stop,
+    # not the Willans line, sets the idle manifold ratio
+    assert idle["x_man"] > 1.2 * idle["x_man_dem"]
+    assert idle["m_fresh"] < 0.35 * c0.cylinder_cycle(e, 6000.0, 1.0)["m_fresh"]
+    assert idle["m_air"] == pytest.approx(idle["m_fresh"] / e.fuel_ratio, rel=1e-9)
+    prev = -1.0
+    for ld in (0.15, 0.25, 0.5, 0.75, 1.0):
+        r = c0.cylinder_cycle(e, 6000.0, ld)
+        assert r["x_man"] > prev, (ld, r["x_man"])
+        prev = r["x_man"]
+    # closed-throttle area is below the bore area and the idle point uses it
+    a_idle = c0.idle_throttle_area(e)
+    a_bore = c0.THR_CD * 3.141592653589793 * c0.THR_BORE_M ** 2 / 4.0
+    assert 0.0 < a_idle < a_bore
+
+
+def test_overrun_is_a_motoring_gas_pump(monkeypatch):
+    """Overrun fuel cut: load <= FUEL_CUT_LOAD above FUEL_CUT_RPM_FRAC*idle_rpm
+    -> the injector is cut, ``eta == 0``, ``q_tot == 0``: no combustion heat
+    release, the piston drags the charge through the ports.  The cycle still
+    pumps mass (``mass_cycle > 0``, a strong positive outflow spike), EVO
+    pressure is 0.15-0.19 bar (no blowdown), T_evo is near the expanded-gas
+    value.  At 870 rpm / load 0 the engine is *idling*, not coasting: the cut
+    is inactive and the cycle fires."""
+    e = _eng()
+    fired = c0.cylinder_cycle(e, 870.0, 0.0)
+    assert fired["fuel_cut"] is False and fired["q_tot"] > 0.0
+    for rpm in (3000.0, 5925.0, 8000.0):
+        r = c0.cylinder_cycle(e, rpm, 0.0)
+        assert r["fuel_cut"] is True
+        assert r["eta"] == 0.0
+        assert r["q_tot"] == 0.0
+        assert r["m_fuel_soc"] == 0.0
+        assert r["m_fresh"] == pytest.approx(r["m_air"], rel=1e-12)
+        assert r["mass_cycle"] > 1e-5 and r["mass_cycle"] == pytest.approx(r["m_fresh"], rel=1e-3)
+        assert float(np.max(r["mdot_out"])) > 1e-3, "still pumps through the port"
+        assert r["p_evo"] < 0.5 * r["p_port"]
+        assert r["T_evo"] < 1.6 * e.T_intake, r["T_evo"]
+    # the same rpm at a load above the cut fires
+    assert c0.overrun_fuel_cut(e, 8000.0, 0.0) is True
+    assert c0.overrun_fuel_cut(e, 8000.0, c0.FUEL_CUT_LOAD * 2.0) is False
+    assert c0.overrun_fuel_cut(e, e.idle_rpm * 1.1, 0.0) is False
+
+
+def test_combustion_efficiency_falls_monotonically_with_residual_dilution(monkeypatch):
+    """Dilution law ``eta = eta0 (1 - a X_res)`` [literature] linear SI form
+    with a=1 [literature] and eta0 = 0.3934 [fitted] (anchored so that 6000 rpm
+    WOT, X_res 0.034, keeps T_evo 1150 K); ``eta == 0`` at X_res >= 0.55
+    [literature] (EGR/swirl limit) and for the fuel cut; lean/rich outside
+    phi 0.5-1.8 [literature] is also zero."""
+    fr = 1.08
+    assert c0.combustion_efficiency(0.0, fr) == pytest.approx(c0.ETA_COMB, rel=1e-12)
+    etas = [c0.combustion_efficiency(x, fr) for x in np.linspace(0.0, 0.5, 26)]
+    assert all(b < a for a, b in zip(etas, etas[1:])), "not strictly decreasing"
+    assert etas[0] - etas[-1] > 0.15 * c0.ETA_COMB
+    assert c0.combustion_efficiency(c0.X_RES_LIMIT, fr) == 0.0
+    assert c0.combustion_efficiency(0.6, fr) == 0.0
+    assert c0.combustion_efficiency(0.05, fr, fuel_cut=True) == 0.0
+    assert c0.combustion_efficiency(0.05, 1.0) == 0.0          # phi = 0, lean limit
+    assert c0.combustion_efficiency(0.05, 1.20) == 0.0         # phi 2.9, rich limit
+    # the cycle uses it: a diluted (idle-like) charge burns less per kg fuel
+    e = _eng()
+    idle = c0.cylinder_cycle(e, 870.0, 0.0)
+    assert idle["x_res"] > 0.12
+    # eta is evaluated on the iterate's X_res, the reported x_res is one
+    # residual-map step later (RES_TOL 2e-4 of m_fresh) -> agreement to 1e-4
+    assert idle["eta"] == pytest.approx(c0.combustion_efficiency(idle["x_res"], e.fuel_ratio), rel=1e-3)
+    assert idle["eta"] < 0.9 * c0.ETA_COMB
+    # with the dilution switched off the same cycle releases more heat and
+    # reaches a higher EVO pressure
+    q_dil, p_dil = idle["q_tot"], idle["p_evo"]
+    monkeypatch.setattr(c0, "ETA_DILUTION_A", 0.0)
+    plain = c0.cylinder_cycle(e, 870.0, 0.0)
+    assert plain["eta"] == pytest.approx(c0.ETA_COMB, rel=1e-12)
+    assert plain["q_tot"] > 1.15 * q_dil
+    assert plain["p_evo"] > p_dil
+
+
+def test_charge_and_evo_pressure_rise_monotonically_with_load():
+    """Monotone load map at fixed rpm: x_man, air charge, EVO pressure and EVO
+    temperature all rise with load; the overrun point is the bottom of the
+    ordering and the charge is still a closed-throttle charge below the idle
+    area floor.  Also: idle charge < WOT charge and idle residual fraction >
+    WOT residual fraction (the closed-throttle cycle traps the burnt gas)."""
+    e = _eng()
+    for rpm in (6000.0, 8000.0):
+        rows = [c0.cylinder_cycle(e, rpm, ld) for ld in (0.0, 0.25, 0.5, 0.75, 1.0)]
+        for k in ("m_air", "m_fresh", "p_evo", "T_evo", "x_res"):
+            vals = [r[k] for r in rows]
+            if k == "x_res":
+                assert all(b < a for a, b in zip(vals, vals[1:])), (rpm, k, vals)
+            else:
+                assert all(b > a for a, b in zip(vals, vals[1:])), (rpm, k, vals)
+        assert rows[0]["p_evo"] < 0.25 * rows[-1]["p_evo"], "motoring far below WOT"
+    idle = c0.cylinder_cycle(e, 870.0, 0.0)
+    wot = c0.cylinder_cycle(e, 6000.0, 1.0)
+    assert idle["m_fresh"] < wot["m_fresh"]
+    assert idle["x_res"] > 3.0 * wot["x_res"]
+    assert idle["p_evo"] < wot["p_evo"]

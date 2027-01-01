@@ -757,6 +757,25 @@ mass carries the residual gas (+3.7 % / +5.4 % exhaust mdot at 6000 / 7000 WOT, 
 and the 7000 rpm WOT tonal-broadband gap 8.44 → 5.94 dB (6000 stays at 12.4 dB); the broadband
 law was not refitted and those 7000 rpm gates are one `xfail(strict=False)` test.
 
+**Follow-up (2027-01-01, EngineLab Upgrade 1 second slice — physical load law).**  The charge
+is now throttle-solved (`x_man·S = A_thr·ψ(x_man)` from the preset torque curve's Willans line,
+closed-throttle area at idle), the combustion efficiency is diluted by the trapped residual
+(`eta = 0.3934·(1 − X_res)`, zero at `X_res ≥ 0.55`), and the injector is cut on overrun
+(load 0 above 1.5×idle = a motoring gas pump).  At 749.3 rpm / 1.0 nothing about the charge
+changed (`x_man == 1`), but `X_res` there is 0.093 so `eta` is 0.357 instead of the constant
+0.38: `T_port` 992 K, `p_evo` 3.11 bar, `|U6|` −40.0 dB, tonal 108.82 dB SPL / 85.13 dBA
+(measured k6 109.91).  The rel-k6 errors become k3 −47.3, k9 −22.6, k12 **+5.9**, k15 −3.2,
+k18 +3.0, k21 −12.3, k24 −3.5 (dphi 0.25 vs 0.02 still 0.01 dB in `|U12|/|U6|`), the 75 %
+point k12 −7.4 dB (was −8.2), the SwRI 1.5x family rms **5.61 dB** (gate ≤ 6.0; was 5.72),
+and the 870/0 idle becomes a *fired* closed-throttle cycle (x_man 0.359, `X_res` 0.207,
+eta 0.312, `p_evo` **1.10 bar = 1.08× the port**, 63.60 dBA / 82.32 dB SPL, in the 60–75 band).
+The 8000/0 overrun is motoring (`p_evo` 0.188 bar, `T_evo` 298 K, `T_port` the fitted 450 K
+floor, 90.81 dBA = 13.2 dB below WOT); 5925/0 is 98.49 dB / 91.48 dBA (+1.5 dB(A) of the
+90 dBA anchor).  Open at this point: the 8000 rpm partial-load level (load 0.5 sits 4.5 dB
+above WOT in dBA because the network's 400 Hz response is on a sharp temperature-dependent
+feature and `cooling_length`/`T_wall_frac` are calibrated at WOT flows only — not a source
+defect, `tests/recalibrate.py` gate (b) 9 PASS / 1 FAIL).
+
 **Verdict.**  No model change.  The model's k12 = k6 at 749.3 rpm is a discretisation
 artifact (dt/tau = 0.5 at the capped-port TDC, rectified by `clip`), not a through/cavity
 coupling error; the network already puts k12 4.4 dB below k6.  The residual +5.8/+3.4 dB
@@ -786,8 +805,13 @@ No fitting: the values were fixed a priori inside the ±15–35 mm window of the
 3. Packing mass, density and thickness: unpublished (`docs/provenance.md` gap).
 4. Corsa RSC side-chamber volume and neck: unpublished, so the RSC variant is not in the ladder.
 5. Rear-silencer shell wall (1.0 mm) and aftermarket envelopes (210 × 180, 180 × 130): `[assumed]`.
-6. Low-load cylinder state: the 0-D cylinder (shipped, §7.9 follow-up) confirms `p_evo` 0.817
-   bar < `p_port` at idle, so the event is piston pumping + reversion, not blowdown; the idle
-   anchor is 55.41 dBA (clip) vs the measured 63.5. Still needs the two-way coupling (valve at
-   the live TD boundary pressure) and an intake side (residual displacing fresh charge), not a
-   retune — `docs/research/enginelab_upgrade1_notes.md`, `docs/TODO.md`.
+6. Low-load cylinder state: the 0-D cylinder with the physical load law (shipped, §7.9
+   follow-up) gives the idle a fired closed-throttle cycle — `x_man` 0.359, `X_res` 0.207,
+   `eta` 0.312, `p_evo` 1.10 bar (1.08× `p_port`), 63.60 dBA against the phone reference 63.5
+   (60–75 band), the idle bypass area fitted (`IDLE_OPEN_GAIN` 1.63, also lands on the measured
+   0.35 bar manifold).  Overrun (load 0 above 1.5×idle) is a motoring gas pump: `p_evo`
+   0.145–0.188 bar below the port, 13.2 dB below WOT at 8000 rpm.  Still open: the 8000 rpm
+   partial-load level (load 0.5 above WOT in dBA — the network's 400 Hz gain moves 19.5 dB for
+   a 19 % flow change through `cooling_length`, calibrated at WOT only), the fitted 450 K
+   motoring port floor, and the two-way coupling that would replace the fitted idle area with
+   an intake model — `docs/research/enginelab_upgrade1_notes.md`, `docs/TODO.md`.
