@@ -81,7 +81,11 @@ def test_rendered_rms_matches_target_envelope(preset, dur):
     # charge + residual burned gas (x_res 0.034), i.e. 0.1163 vs 0.1122 kg/s
     # (+3.7 %) at T_port 1150 K (legacy fixed 1159 K).  W ~ U_pk^8 so the
     # calibrated target moves 94.7 -> 95.7 dB; noise_k was NOT retuned for it.
-    assert abs(tgt - 95.7) <= 1.0, f"target p_rms at 6000 rpm WOT is {tgt:.1f} dB"
+    # EngineLab Upgrade 2 slice 1 (lumped intake): the integrated intake-valve
+    # event draws 0.1197 kg/s at 6000 rpm WOT (was 0.1163 with the ve_curve
+    # charge, +2.9 %, T_port 1151 K), W ~ U_pk^8 -> target 95.7 -> 96.8 dB;
+    # noise_k is again NOT retuned (re-baselined on the measured flow).
+    assert abs(tgt - 96.8) <= 1.0, f"target p_rms at 6000 rpm WOT is {tgt:.1f} dB"
 
 
 def test_calibration_level_does_not_depend_on_duration(preset):

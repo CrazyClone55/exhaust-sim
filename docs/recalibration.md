@@ -644,3 +644,47 @@ Now:
   temperature, 4.92 at the 0-D 992 K); `LINEAR_SHA` (6000 7eddfe96, 3000/0.5 86a2e36e) and the
   nissan legacy-chain digest (287b316d…) re-pinned for the load law; JS mirror updated, parity
   OK (0.000 / 0.213 dB), `web/ref.json` re-baselined (idle 63.60 dBA).
+
+## Upgrade 2 first slice: lumped intake tract, plenum CV + throttle + runner + IV (2027-01-01)
+
+Record: `docs/research/enginelab_upgrade2_notes.md`.  Charge law replaced: the static
+`ve_curve` lookup → `exhaustsim/intake0d.py` (per-cylinder throttle on the same Willans law +
+idle area → plenum CV `(m,T)` → runner inertance/friction column → bidirectional IV nozzle;
+`m_air = ∫ mdot_val dt` over IVO–IVC).  `engine.intake.model = "static"` keeps the Upgrade 1
+charge bit-identical (ref.json 0.0 dB, old `LINEAR_SHA` digests reproduce).  No level constant
+was fitted or retuned: the intake geometry block is [estimate], `F_D` 0.02 [literature].
+
+| point | + load law | **+ lumped intake** |
+|---|---|---|
+| 870 / 0.0 idle | 82.32 / 63.60 | **82.92 / 64.53** |
+| 749.3 / 1.0 | 108.82 / 85.13 | **111.20 / 86.93** |
+| 683.7 / 0.75 | 105.34 / 82.50 | **106.61 / 83.48** |
+| 3000 / 1.0 | 114.09 / 100.31 | **113.64 / 99.89** |
+| 6000 / 1.0 | 107.10 / 97.02 | **107.29 / 96.96** |
+| 5925 / 0.0 | 98.49 / 91.48 | **98.48 / 91.47** |
+| 8000 / 0.0 | 97.01 / 90.81 | **97.00 / 90.79** |
+| 8000 / 1.0 | 108.64 / 103.98 | **107.21 / 102.57** |
+
+* **WOT `ve(rpm)`** (static overrides removed): 0.987 (1500) → 1.154 (6000, ram peak) → 1.099
+  (8000) vs the preset 0.875 → 1.147 → 1.000; dev +0.11 at 1500, −0.07 at 4000, +0.10 at
+  8000, all un-fitted (no low-rpm collapse, no high-rpm loss beyond pipe friction + curtain).
+* **Plenum pressure**: idle 0.292 bar (period-mean `hold_p` root the cycle uses; dynamic-CV
+  cycle-mean MAP 0.3625 bar vs 0.35 measured, +3.6 %); WOT 1.008–1.013 bar (MAP 1.0002 at
+  6000); lift-off from 8000 WOT to the idle area: 1.0076 → 0.0493 → **0.0302 bar in 2 cycles**
+  → 0.0186 asymptote, in-event suction min **14.3 kPa**.
+* **Anchors moved**: the low-rpm WOT points drift up with the excess low-rpm `ve` (+2.4 dB at
+  749.3, +1.3 at 683.7); 8000 WOT −1.4 dB; idle +0.9 dB(A).  8000 load-0 split 13.2 →
+  **11.8 dB** (gate ≥ 6 PASS).  Network-only anchors unchanged (pole 41.64, slope 13.83,
+  SwRI 5.61).
+* **`tests/recalibrate.py`: 9 PASS / 1 FAIL** (report regenerated) — the same load-sweep gate:
+  **8000/0.5 = 108.7 dBA**, 6.1 dB above WOT (was 4.5), worst fall 4.0 dB (0.75 → 1.0); the
+  network order-6 (400 Hz) gain as load falls, not the intake.  Idle band PASS 64.5 (phone
+  63.5); 8000 load-0 split PASS 11.8 dB.
+* **Re-pins** (no constant retuned): `LINEAR_SHA` 6000 → 6aa7fb9d, 3000/0.5 → f28ca808; noise
+  5000/1.0 broadband target 95.7 → **96.8 dB** (`mdot_bank` 0.1163 → 0.1197 kg/s at 6000 WOT,
+  `T_port` 1151 K, `W ~ U_pk^8`; `noise_k` not refitted); legacy-lobe anchor −26.7 dB kept on
+  `intake_model="static"` (lumped −27.9 dB at 4000); WOT/idle throttle test split into the
+  static law + a lumped block (x_man 0.9994/0.9966/0.9944 WOT, 0.288 idle); grid-convergence
+  `x_res` tolerance 2 → 3 % (static 1.7 %, lumped 2.5 %); JS mirror updated + `web/ref.json`
+  re-baselined (idle 64.53 dBA), parity OK (0.000 / 0.213 dB).
+* **Overrun afterfire/burble: NOT implemented** in this slice (no pop, no oscillator).

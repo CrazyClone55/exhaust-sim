@@ -339,7 +339,7 @@ function tailFactor(f,tail,sim,c_amb=343.0){
 
 /* ---------------- engine ---------------- */
 function engineFromDict(d){
-  const ev=d.ev||{};
+  const ev=d.ev||{}, iv=d.intake||{};
   return {
     n_cyl:d.cylinders??6, bore:(d.bore_mm??87)*1e-3, stroke:(d.stroke_mm??91)*1e-3,
     rod_ratio:d.rod_ratio??1.57, cr:d.cr??11.5,
@@ -355,6 +355,12 @@ function engineFromDict(d){
     source_model:d.source_model??"cylinder0d",
     torque_nm:d.torque_nm||[],
     ve_curve:d.ve_curve||[[1000,0.85],[4000,1.0],[8000,0.95]], ve_peak:d.ve_peak??1.0, dphi:d.dphi??0.25,
+    intake_model:iv.model??d.intake_model??"static", itb:iv.itb??true, plenum_l:iv.plenum_l??0.0,
+    runner_len:(iv.runner_len_mm??300)*1e-3, runner_d:(iv.runner_d_mm??50)*1e-3,
+    iv_dur:iv.dur_deg??250, iv_lift:(iv.lift_mm??10.5)*1e-3, iv_diam:(iv.diam_mm??35)*1e-3,
+    iv_port_d:(iv.port_mm??45)*1e-3, n_iv:iv.n_valves??2, iv_cd:iv.cd??0.62,
+    iv_lift_power:iv.lift_power??1.5, iv_flank_v:iv.flank_v??0.22,
+    iv_flank_ramp_deg:iv.flank_ramp_deg??48.0, ivc_deg:iv.ivc_deg??588.0,
     firing_dispersion_deg:d.firing_dispersion_deg??0, firing_dispersion_amp:d.firing_dispersion_amp??0
   };
 }
@@ -551,6 +557,174 @@ function c0dEta(x_res,fr,cut){
   if(phi<C0D.PHI_LEAN||phi>C0D.PHI_RICH) return 0.0;
   return C0D.ETA_COMB*(1.0-C0D.ETA_DILUTION_A*Math.max(x_res,0.0));
 }
+/* ---------------- EngineLab Upgrade 2: lumped intake tract ----------------
+   Mirror of exhaustsim/intake0d.py (engine.intake.model = "lumped").
+   ambient (P_ATM, T_AMB) -> throttle -> plenum CV -> runner column (inertance
+   A_r/L_r, wall friction) -> intake valve (bidirectional isentropic nozzle)
+   -> cylinder.  Trapped mass = integral(mdot_valve dt) over IVO..IVC; the
+   plenum pressure is the cycle-mean balance mdot_thr(P)*t_cycle = n_drain *
+   m_air(P) solved with Illinois steps on log(P).  Constants tagged in
+   intake0d.py (literature / estimated). */
+const C0DI={F_D:0.02,ETA:0.20,NSUB_MAX:200,SEC:24,TMIN:60.0,PMIN:500.0,HEAT:0.0,NT:400,DTH:2.0,
+             NBAL:5,BAL_M:5e-3,BAL_T:4.0};
+function c0dIntakeVol(e,thDeg){
+  const ap=Math.PI*e.bore*e.bore/4, vd=ap*e.stroke, vc=vd/(e.cr-1);
+  const r=e.stroke/2, l=e.rod_ratio*e.stroke;
+  const th=(((thDeg%360)+360)%360)*Math.PI/180;
+  const sn=Math.sin(th), cs=Math.cos(th), q=Math.sqrt(l*l-r*sn*r*sn);
+  return vc+ap*((r+l)-(r*cs+q));
+}
+function c0dIntakeTract(e,rpm){
+  const gamma=GAMMA, R=R_AIR, cv=R/(gamma-1), cp=gamma*cv;
+  const omega=rpm*2*Math.PI/60;
+  const dur=e.iv_dur, phi_ivc=e.ivc_deg??588.0, phi_iv=phi_ivc-dur;
+  const liftFn=camLiftFn({ev_lift:e.iv_lift, lift_power:e.iv_lift_power,
+                          flank_v:e.iv_flank_v, flank_ramp_deg:e.iv_flank_ramp_deg},dur);
+  const nt=C0DI.NT, lift=new Float64Array(nt+1);
+  for(let k=0;k<=nt;k++) lift[k]=Math.max(e.iv_lift*liftFn(k/nt),0.0);
+  const curtain=e.n_iv*Math.PI*e.iv_diam, port_area=Math.PI*e.iv_port_d*e.iv_port_d/4;
+  const cd=e.iv_cd, D_r=e.runner_d, A_r=Math.PI*D_r*D_r/4, L_r=e.runner_len, A_L=A_r/L_r;
+  const nstep=Math.max(Math.ceil(dur/C0DI.DTH),8), dth=dur/nstep;
+  const V_runner=A_r*L_r, V_cv=(e.itb??true)?V_runner:e.plenum_l;
+  const ap=Math.PI*e.bore*e.bore/4, vd=ap*e.stroke, vc=vd/(e.cr-1);
+  const r_c=e.stroke/2, l_c=e.rod_ratio*e.stroke, l2=l_c*l_c;
+  const psi_ch=Math.sqrt(gamma)*Math.pow(2/(gamma+1),(gamma+1)/(2*(gamma-1)));
+  const rcrit=Math.pow(2/(gamma+1),gamma/(gamma-1));
+  const area=th=>{
+    const u=(th-phi_iv)/dur;
+    if(u<=0.0||u>=1.0) return 0.0;
+    const x=u*nt; let i=Math.floor(x); if(i>=nt) i=nt-1;
+    const L=lift[i]+(x-i)*(lift[i+1]-lift[i]);
+    let a=curtain*L; if(a>port_area) a=port_area;
+    return a*cd;
+  };
+  const noz=(p_up,T_up,p_dn,A)=> (A<=0.0||p_up<=1.0)?0.0:A*p_up/Math.sqrt(R*T_up)*c0dPsi(p_dn/p_up,gamma);
+  const mss=(p_p,T_p,p_c,T_c,A)=>{
+    if(A<=1e-14) return 0.0;
+    if(p_p>=p_c) return noz(p_p,T_p,p_c,A);
+    return -noz(p_c,T_c,p_p,A);
+  };
+  const thrFlow=(p_p,T_p,A_thr)=>{
+    if(A_thr<=0.0) return 0.0;
+    if(P_ATM>=p_p) return noz(P_ATM,T_AMB+C0DI.HEAT,p_p,A_thr);
+    return -noz(p_p,T_p,P_ATM,A_thr);
+  };
+  const momStep=(mdot,p_p,T_p,p_c,T_c,A_v,dt)=>{
+    if(A_v<=1e-14) return 0.0;
+    const m_ss=mss(p_p,T_p,p_c,T_c,A_v);
+    const dP=p_p-p_c, s=dP>=0.0?1.0:-1.0, amss=Math.abs(m_ss);
+    const kap=A_L*Math.abs(dP)/Math.max(amss*amss,1e-30);
+    const rho=Math.max(p_p,1.0)/(R*Math.max(T_p,C0DI.TMIN));
+    const dP_f=C0DI.F_D*L_r*mdot*Math.abs(mdot)/(2.0*D_r*rho*A_r*A_r);
+    const q=s*mdot+dt*s*A_L*(dP-dP_f);
+    const u=q>=0.0?2.0*q/(1.0+Math.sqrt(1.0+4.0*dt*kap*q)):2.0*q/(1.0+Math.sqrt(1.0-4.0*dt*kap*q));
+    return s*u;
+  };
+  return {e:e,gamma:gamma,R:R,cv:cv,cp:cp,omega:omega,t_cycle:120/rpm,dur:dur,phi_iv:phi_iv,
+          phi_ivc:phi_ivc,nstep:nstep,dth:dth,area:area,mss:mss,thrFlow:thrFlow,
+          momStep:momStep,V_cv:V_cv,A_r:A_r,L_r:L_r,D_r:D_r,A_L:A_L,ap:ap,vc:vc,r_c:r_c,
+          l_c:l_c,l2:l2,psi_ch:psi_ch,rcrit:rcrit,T_pl0:T_AMB+C0DI.HEAT};
+}
+function c0dIntakeEvent(g,p_p0,T_p0,m_res,T_ivo,A_thr,V_cv){
+  const R=g.R,cv=g.cv,cp=g.cp,omega=g.omega;
+  const T_amb=T_AMB+C0DI.HEAT, h_amb=cp*T_amb;
+  const ap=g.ap,vc=g.vc,r_c=g.r_c,l_c=g.l_c,l2=g.l2,A_L=g.A_L, DEG=Math.PI/180;
+  const p_cv0=Math.max(p_p0,1.0);
+  let ma=0.0, mb=m_res, T=T_ivo, T_p=T_p0;
+  let mp_a=Math.max(p_p0,1.0)*V_cv/(R*T_p), mp_b=0.0, mdot=0.0;
+  let dm_thr=0.0, dm_val=0.0, p_p_min=p_cv0;
+  const n=g.nstep, dth_i=g.dth, dt_i=dth_i*DEG/omega;
+  for(let k=0;k<n;k++){
+    const th0=g.phi_iv+k*dth_i, th_end=th0+dth_i;
+    const A_k=Math.max(g.area(th0),g.area(th_end),g.area(th0+0.5*dth_i));
+    const tr0=0.5*(th0+th_end)*DEG, sn0=Math.sin(tr0), cs0=Math.cos(tr0);
+    const V_m=vc+ap*((r_c+l_c)-(r_c*cs0+Math.sqrt(l2-r_c*sn0*r_c*sn0)));
+    const p_c0a=(ma+mb)*R*T/V_m;
+    const w_ac2=A_L*g.gamma*(Math.max(p_c0a,1.0)/V_m+p_cv0/V_cv);
+    const w_ac=w_ac2>1e-6?Math.sqrt(w_ac2):1e-3;
+    const m_ss=g.mss(p_cv0,T_p,p_c0a,T,A_k);
+    const rho=p_cv0/(R*T_p);
+    const w_f=A_L*4.0*C0DI.F_D*g.L_r*Math.max(Math.abs(mdot),Math.abs(m_ss))/(2.0*g.D_r*rho*g.A_r*g.A_r);
+    let nsub=Math.ceil(dt_i*Math.max(w_ac+w_f,1.0)/C0DI.ETA);
+    if(nsub<1) nsub=1; else if(nsub>C0DI.NSUB_MAX) nsub=C0DI.NSUB_MAX;
+    const h=dth_i/nsub, dt=h*DEG/omega, hdt=0.5*dt;
+    let th=th0;
+    for(let s=0;s<nsub;s++){
+      const tr=th*DEG, sn=Math.sin(tr), cs=Math.cos(tr);
+      const q_=Math.sqrt(l2-r_c*sn*r_c*sn);
+      const V=vc+ap*((r_c+l_c)-(r_c*cs+q_));
+      const dV=ap*(r_c*sn+r_c*r_c*sn*cs/q_);
+      const m=Math.max(ma+mb,1e-12);
+      const p_c=m*R*T/V;
+      const m_pn=Math.max(mp_a+mp_b,1e-12);
+      const p_p=m_pn*R*T_p/V_cv;
+      const A_v=g.area(th);
+      const mdot_new=g.momStep(mdot,p_p,T_p,p_c,T,A_v,dt);
+      const flux=0.5*(mdot+mdot_new);
+      const m_thr=g.thrFlow(p_p,T_p,A_thr);
+      const h_t=m_thr>=0.0?h_amb:cp*T_p;
+      let h_up,xa,xb;
+      if(flux>=0.0){ h_up=cp*T_p; xa=mp_a/m_pn; xb=mp_b/m_pn; }
+      else { h_up=cp*T; xa=ma/m; xb=mb/m; }
+      const dm_p=m_thr-flux;
+      const dT=(-p_c*dV*omega+(h_up-cv*T)*flux)/(m*cv);
+      const dTp=(h_t*m_thr-h_up*flux-cv*T_p*dm_p)/(m_pn*cv);
+      const dpa=m_thr-flux*xa, dpb=-flux*xb;
+      const ma1=ma+hdt*flux*xa, mb1=mb+hdt*flux*xb, T1=Math.max(T+hdt*dT,C0DI.TMIN);
+      const pa1=mp_a+hdt*dpa, pb1=mp_b+hdt*dpb, Tp1=Math.max(T_p+hdt*dTp,C0DI.TMIN);
+      const tr2=(th+0.5*h)*DEG, sn2=Math.sin(tr2), cs2=Math.cos(tr2);
+      const q_2=Math.sqrt(l2-r_c*sn2*r_c*sn2);
+      const Vm=vc+ap*((r_c+l_c)-(r_c*cs2+q_2));
+      const dVm=ap*(r_c*sn2+r_c*r_c*sn2*cs2/q_2);
+      const m1=Math.max(ma1+mb1,1e-12);
+      const p_c1=m1*R*T1/Vm;
+      const mp1=Math.max(pa1+pb1,1e-12);
+      let h_up1,xa1,xb1;
+      if(flux>=0.0){ h_up1=cp*Tp1; xa1=pa1/mp1; xb1=pb1/mp1; }
+      else { h_up1=cp*T1; xa1=ma1/m1; xb1=mb1/m1; }
+      const dT_1=(-p_c1*dVm*omega+(h_up1-cv*T1)*flux)/(m1*cv);
+      const dTp_1=(h_t*m_thr-h_up1*flux-cv*Tp1*dm_p)/(mp1*cv);
+      const dpa1=m_thr-flux*xa1, dpb1=-flux*xb1;
+      ma+=dt*flux*xa1; mb+=dt*flux*xb1; T=Math.max(T+dt*dT_1,C0DI.TMIN);
+      mp_a+=dt*dpa1; mp_b+=dt*dpb1; T_p=Math.max(T_p+dt*dTp_1,C0DI.TMIN);
+      mdot=mdot_new; dm_thr+=dt*m_thr; dm_val+=dt*flux; th+=h;
+      // constant-pressure plenum (hold_p=true in the balance): pin the CV to (p_p0, T_p0)
+      mp_a=p_p0*V_cv/(R*T_p0); mp_b=0.0; T_p=T_p0; p_p_min=p_p0;
+    }
+  }
+  const V_ivc=c0dIntakeVol(g.e,g.phi_ivc), m_c=ma+mb, m_pend=mp_a+mp_b;
+  return {m_air:ma,p_ivc:m_c*R*T/V_ivc,T_ivc:T,p_pl:m_pend*R*T_p/V_cv,T_pl:T_p,
+          p_pl_min:p_p_min,m_pl:m_pend,dm_thr:dm_thr,dm_val:dm_val};
+}
+function c0dIntakeCharge(g,A_thr,V_cv,m_res,T_ivo,p_guess,n_drain){
+  n_drain=n_drain??1.0;
+  const T_p0=g.T_pl0; let hi=P_ATM;
+  const supply=p=>g.thrFlow(p,T_p0,A_thr)*g.t_cycle*n_drain;
+  const evAt=p=>c0dIntakeEvent(g,p,T_p0,m_res,T_ivo,A_thr,V_cv);
+  let lo=C0DI.PMIN;
+  let flo=Math.max(supply(lo),1e-15), fhi=-n_drain*evAt(hi).m_air-1e-15;
+  let p=null;
+  if(p_guess!=null&&lo<p_guess&&p_guess<hi){
+    p=p_guess;
+    const f0=supply(p)-n_drain*evAt(p).m_air;
+    if(f0>0.0){ lo=p; flo=f0; } else { hi=p; fhi=f0; }
+  }
+  if(p===null) p=Math.sqrt(lo*hi);
+  for(let it=1; it<=C0DI.SEC; it++){
+    const f=supply(p)-n_drain*evAt(p).m_air;
+    if(Math.abs(f)<=1e-4*Math.max(Math.abs(flo),1e-12)||(hi-lo)<=2e-4*p) break;
+    if(f>0.0){ lo=p; flo=f; fhi*=0.5; } else { hi=p; fhi=f; flo*=0.5; }
+    const den=flo-fhi;
+    if(Math.abs(den)<1e-30) p=Math.sqrt(lo*hi);
+    else {
+      p=Math.exp(Math.log(lo)+(Math.log(hi)-Math.log(lo))*flo/den);
+      if(!(lo<p&&p<hi)) p=Math.sqrt(lo*hi);
+    }
+  }
+  const ev=evAt(p);
+  ev.p_pl=p; ev.x_man=p/P_ATM;
+  return ev;
+}
 function c0dWiebeDx(th){
   const z=Math.max((th-C0D.SOC)/C0D.BURN_DUR,0);
   if(z<=0) return 0;
@@ -568,9 +742,9 @@ function exhaustPulseCyl0d(e,rpm,load){
   const fr=e.fuel_ratio, da_per_fuel=1/(fr-1);
   const thr=c0dThrottle(e,rpm,load);
   const cut=(load<=C0D.FUEL_CUT_LOAD)&&(rpm>=C0D.FUEL_CUT_RPM_FRAC*e.idle_rpm);
-  const m_air=thr.x*ve*density(P_ATM,e.T_intake)*vd;
-  const m_fresh=cut?m_air:m_air*fr;
-  const m_fuel_in=cut?0.0:m_air*(fr-1);
+  let m_air=thr.x*ve*density(P_ATM,e.T_intake)*vd;
+  let m_fresh=cut?m_air:m_air*fr;
+  let m_fuel_in=cut?0.0:m_air*(fr-1);
   let phi_o,phi_c,dur;
   if(e.vanos_center.length && e.dur_seat>0){
     const rc0=interp1(e.vanos_center.map(q=>q[0]),e.vanos_center.map(q=>q[1]),rpm);
@@ -604,6 +778,10 @@ function exhaustPulseCyl0d(e,rpm,load){
     return [V,-ap*ds];
   };
   const V_ivc=volDvol(C0D.THETA_IVC)[0], V_evc=volDvol(phi_c)[0];
+  const imodel=e.intake_model??"static";
+  let trInt=null, p_pl=null, V_ivo_int=0.0, n_bal=0, bal_key=null, bal_ev=null, x_man=thr.x;
+  const n_drain=(e.itb??true)?1.0:e.n_cyl;
+  if(imodel==="lumped"){ trInt=c0dIntakeTract(e,rpm); V_ivo_int=c0dIntakeVol(e,trInt.phi_iv); }
   const rcrit=Math.pow(2/(gamma+1),gamma/(gamma-1));
   const psi_ch=Math.sqrt(gamma)*Math.pow(2/(gamma+1),(gamma+1)/(2*(gamma-1)));
   const noz=(p_up,T_up,p_dn,A)=>{
@@ -622,6 +800,14 @@ function exhaustPulseCyl0d(e,rpm,load){
   let n_iter=0;
   for(let it=0; it<C0D.NCYC; it++){
     n_iter=it+1;
+    if(trInt&&n_bal<C0DI.NBAL&&(bal_key===null||
+       Math.abs(m_res-bal_key[0])>C0DI.BAL_M*Math.max(m_res,m_fresh,1e-9)||
+       Math.abs(T_res-bal_key[1])>C0DI.BAL_T)){
+      bal_ev=c0dIntakeCharge(trInt,thr.A,trInt.V_cv,m_res,T_res*Math.pow(V_ivo_int/V_ivc,gamma-1.0),p_pl,n_drain);
+      p_pl=bal_ev.p_pl; x_man=bal_ev.x_man; m_air=bal_ev.m_air;
+      m_fresh=cut?m_air:m_air*fr; m_fuel_in=cut?0.0:m_air*(fr-1.0);
+      bal_key=[m_res,T_res]; n_bal++;
+    }
     const m_trap=m_fresh+m_res;
     const x_res=m_res/m_trap;
     eta=c0dEta(x_res,fr,cut);
@@ -760,7 +946,11 @@ function exhaustPulseCyl0d(e,rpm,load){
     histM.push(m_res_new); histT.push(T_res_new);
     const d_m=Math.abs(m_res_new-m_res)/Math.max(m_fresh,1e-12);
     m_res=m_res_new; T_res=T_res_new;
-    if(it>0&&d_m<C0D.RES_TOL) break;
+    if(it>0&&d_m<C0D.RES_TOL){
+      if(!trInt) break;
+      const d_mb=Math.abs(m_res-bal_key[0])/Math.max(m_res,m_fresh,1e-9);
+      if((d_mb<C0DI.BAL_M&&Math.abs(T_res-bal_key[1])<C0DI.BAL_T)||n_bal>=C0DI.NBAL) break;
+    }
     if(histM.length>=3){
       const n=histM.length;
       const x0=histM[n-3], x1=histM[n-2], x2=histM[n-1];

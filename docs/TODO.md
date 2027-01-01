@@ -148,6 +148,46 @@ in `web/studio_template.html` (`web/ref.json` re-baselined; parity OK).
   the 0-D flow, `corr(rpm, dBA)`.  See the notes file §"Open items" and §"What a full two-way
   TD".
 
+**Status (2027-01-01) — Upgrade 2, slice 1 landed: lumped intake tract (plenum CV + throttle +
+runner column + intake valve).**  `docs/research/enginelab_upgrade2_notes.md`.  New
+`exhaustsim/intake0d.py` (numpy only) replaces the static `ve_curve` lookup as the charge law
+(`engine.intake.model = "lumped"`, the preset default; `"static"` keeps the Upgrade 1 charge
+bit-identical — `web/ref.json` deltas 0.0 dB, old `LINEAR_SHA` digests reproduce exactly).
+* **Model.**  S54 = six individual throttles: per-cylinder throttle (the same Willans butterfly
+  law / idle area as Upgrade 1) → plenum CV `(m, T)` of `A_r L_r` = 0.589 L → runner column
+  (inertance `L/A`, quadratic wall loss, quarter-wave 286 Hz, Helmholtz 72 Hz) → bidirectional
+  isentropic valve nozzle; `m_air = ∫ mdot_val dt` over IVO–IVC (reversion when `P_c > P_pl`),
+  `T_ivc`/`p_ivc` from the event.  Plenum pressure is the root of `ṁ_thr t_cycle = n_drain m_air`
+  (`hold_p`, deterministic for the Aitken residual loop); a dynamic CV (`periodic`/`fill_after`)
+  validates it and drives lift-off.  Live `p_pl`/`x_man` feed dilution and the overrun cut.
+* **Checks.**  WOT `ve` 0.987 (1500) → 1.154 (6000, ram peak) → 1.099 (8000) vs the preset
+  curve (dev +0.11 at 1500, −0.07 at 4000, +0.10 at 8000 — un-fitted).  Idle `P_pl` 0.292 bar
+  (hold root used in the cycle) / 0.3625 bar cycle-mean MAP of the dynamic CV (measured 0.35);
+  WOT 1.008–1.013 bar (MAP 1.0002 at 6000).  Throttle snapped shut from 8000 WOT: 1.0076 →
+  0.0493 → 0.0302 bar in 2 cycles → 0.0186 asymptote, in-event suction min 14.3 kPa.
+  **Overrun afterfire/burble NOT implemented** (no pop, no oscillator; left open).
+* **Anchors** (SPL / dBA, before → after): 870/0 82.32/63.60 → **82.92/64.53**; 749.3/1.0
+  108.82/85.13 → **111.20/86.93**; 683.7/0.75 → 106.61/83.48; 3000 WOT 114.09/100.31 →
+  113.64/99.89; 6000 WOT 107.10/97.02 → **107.29/96.96**; 5925/0 98.49/91.48 → 98.48/91.47;
+  8000 WOT 108.64/103.98 → **107.21/102.57**; 8000/0 97.01/90.81 → 97.00/90.79 (**11.8 dB below
+  WOT**, was 13.2).  Network-only anchors unchanged (pole 41.64 dB, slope 13.83 dB/oct, SwRI
+  1.5x rms 5.61 dB).
+* **`tests/recalibrate.py`: 9 PASS / 1 FAIL** — same gate: load sweep 8000/0.5 = 108.7 dBA
+  (6.1 dB above WOT, worst fall 4.0 dB), network order-6 gain as load falls, not the intake.
+  Idle band PASS 64.5 dBA (phone 63.5), 8000 load-0 split PASS 11.8 dB.
+* **Tests:** `tests/test_intake.py` 8 new lumped-intake tests (plenum mass/energy closure,
+  throttle-law monotonicity, ram-charging `ve(rpm)` peak, idle `P_pl`, lift-off vacuum,
+  reversion, static-charge bit-identity, substep convergence of the trapped mass).  JS mirror in
+  `web/studio_template.html` (`C0DI`/`c0dIntake*`), `web/build.py`, `web/ref.json` re-baselined
+  with `web/ref.py`; `tests/test_js_parity.py` **PARITY OK** (0.000 / 0.213 dB).  Re-pins for
+  the new charge: `LINEAR_SHA` (6000 6aa7fb9d, 3000/0.5 f28ca808), noise 5000/1.0 target
+  95.7 → 96.8 dB (`mdot_bank` 0.1163 → 0.1197), legacy-lobe anchor kept on `static`
+  (−27.9 dB lumped at 4000).  Full suite `pytest -q`: **278 passed, 9 xfailed** (exit 0; HEAD 270 / 9).
+* **Still open:** 1-D runner per cylinder (low-rpm reversion → the preset's low-rpm `ve`,
+  exact ram peak rpm), time-resolved `P_pl` inside the event fed to the cycle (dynamic CV is
+  validated only), overrun afterfire/burble, wall heat transfer, the 8000 rpm partial-load
+  level, `corr(rpm, dBA)`.
+
 ## Deferred: technical review & work order (external review of `f55e48b`)
 Spec: `docs/research/technical_review_work_order.md` (user 2026-12-30). Triage after the
 current branches; reproduce each finding on HEAD before changing code. Headline items:

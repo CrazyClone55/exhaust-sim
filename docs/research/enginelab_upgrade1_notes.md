@@ -279,6 +279,14 @@ not by the source:
 
 ## Open items
 
+*Status after Upgrade 2 slice 1 (lumped intake, `docs/research/enginelab_upgrade2_notes.md`,
+2027-01-01): item 6 below is closed — the static `ve_curve` charge is replaced by the integrated
+intake event (`engine.intake.model = "lumped"`; `"static"` keeps this slice bit-identical);
+live `P_pl` feeds dilution and the overrun cut. Anchors moved: 870/0 63.60 → 64.53 dBA,
+749.3/1.0 85.13 → 86.93 dBA, 3000 WOT 100.31 → 99.89, 6000 WOT 97.02 → 96.96, 8000 WOT
+103.98 → 102.57; 5925/0 91.48 → 91.47, 8000/0 90.81 → 90.79. `tests/recalibrate.py` 9 PASS /
+1 FAIL (same gate 7 failure, worst fall 4.0 dB, 8000/0.5 = 108.7 dBA).*
+
 1. **8000 rpm partial-load level (recalibrate gate 7).** The line's 400 Hz response moves
    ±20 dB for a 20 % flow change (`cooling_length` / `T_wall_frac` calibration), so the
    partial-load level is not predictable with the present single-point calibration and the
@@ -286,16 +294,23 @@ not by the source:
    rpm (or a two-way coupling that lets the cylinder see the line).
 2. `T_PORT_MIN_K` floor: a fitted fudge; a wall-temperature (Woschni-heated) motoring cycle
    would replace it with a state.
-3. Idle level (63.6 dBA) rests on `IDLE_OPEN_GAIN` (the phone anchor is ±3 dB at best). Two-way
-   coupling + intake would replace the fit.
+3. Idle level (63.6 → 64.53 dBA after Upgrade 2) still rests on `IDLE_OPEN_GAIN` (the phone
+   anchor is ±3 dB at best) and, from Upgrade 2 slice 1, on the `hold_p` period-mean plenum
+   pressure (0.292 bar used in the cycle vs 0.3625 bar cycle-mean MAP of the dynamic CV vs
+   0.35 bar measured).
 4. `corr(rpm, dBA)` WOT +0.53 (gate > 0.9) still fails on the 150 Hz line resonance.
 5. 5925/0 anchor +1.5 dB(A): the overrun `|U6|` still sits slightly above the measured 90 dBA
    at the model's 450 K port floor.
+6. **(closed in Upgrade 2 slice 1)** Trapped mass from a static `ve_curve` lookup: replaced by
+   `exhaustsim/intake0d.py` (plenum CV + throttle + runner column + bidirectional IV nozzle).
+   Still open from that slice: the low-rpm/high-rpm `ve` deviation vs the preset curve
+   (+0.11 at 1500, +0.10 at 8000 rpm WOT), the `hold_p` vs dynamic-CV plenum pressure gap, and
+   overrun afterfire/burble (not implemented).
 
 ## What a full two-way TD coupling still needs
 
 1. Valve boundary condition driven by the live TD boundary-cell pressure `p_b(t)` (the mean-value `p_port` replaced by `p_b`), which requires the TD solver to accept a time-varying cylinder state as its port end — `exhaustsim/td.py` boundary treatment, not the network solver architecture.
-2. Trapped mass from an intake model (so residual displaces fresh charge and `p_ivc` follows the manifold, removing deviation 1; `x_man` from a plenum/manifold model instead of a steady orifice).
+2. ~~Trapped mass from an intake model~~ (done, lumped, Upgrade 2 slice 1: `m_air` = ∫ intake-valve flow, `p_pl` from the plenum CV balance, `p_ivc` from the event). A 1-D runner per cylinder would add the low-rpm reversion/overlap and the exact ram peak rpm.
 3. Coupling stability: the TD port pressure reacts within one acoustic transit, so the exchange needs sub-stepping at the shortest of the acoustic, valve and TD CFL limits (already in place) plus under-relaxation or an interface Riemann solver.
 4. Residual-gas + wall-temperature two-way: heat transfer from the running wall temperature instead of a constant 500 K (removes `T_PORT_MIN_K`).
 5. Then the partial-load sweep, the 8000 rpm partial-load level and the `corr(rpm, dBA)`

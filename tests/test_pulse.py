@@ -67,8 +67,13 @@ def new_source():
 
 @pytest.fixture(scope="module")
 def legacy_source():
-    """The old sin(u)^lift_power lobe is exactly flank_v = 0."""
-    e = _eng(flank_v=0.0)
+    """The old sin(u)^lift_power lobe is exactly flank_v = 0.
+
+    Measured on the static ve_curve charge (``intake_model="static"``): the -26.7 dB
+    anchor is the lobe decay at the pre-Upgrade-2 charge; the stock lumped intake
+    (Upgrade 2) gives -27.9 dB at 4000 rpm on the same lobe.
+    """
+    e = _eng(flank_v=0.0, intake_model="static")
     return {rpm: _udecay(e, rpm) for rpm in (4000.0, 6000.0)}
 
 
@@ -140,7 +145,8 @@ def test_legacy_lobe_is_steeper_than_the_cam(new_source, legacy_source):
         assert legacy_source[rpm]["d612"] < new_source[rpm]["d612"] - 5.0
     assert legacy_source[4000.0]["d612"] == pytest.approx(-26.7, abs=0.5)
     assert np.allclose(legacy_source[6000.0]["U"][1:], np.abs(
-        sweep.bank_source(_eng(flank_v=0.0), 6000.0, 1.0)["U_single"])[1:])
+        sweep.bank_source(_eng(flank_v=0.0, intake_model="static"),
+                          6000.0, 1.0)["U_single"])[1:])
 
 
 def test_source_passes_full_mass_per_cycle():

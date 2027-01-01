@@ -1,6 +1,6 @@
 {
  "name": "BMW E46 M3 (S54B32) - US-spec stock, research-backed",
- "provenance": "research/e46m3_exhaust_stock.md + research/s54b32_engine.md (values tagged [spec]/[measured]/[estimate]) + research/e46m3_exhaust_internals.md (Branch 5 resonator/muffler topologies; header primary_L = [316, 336, 296] mm = 316 +/-20 mm as-built spread [estimate], not measured)",
+ "provenance": "research/e46m3_exhaust_stock.md + research/s54b32_engine.md (values tagged [spec]/[measured]/[estimate]) + research/e46m3_exhaust_internals.md (Branch 5 resonator/muffler topologies; header primary_L = [316, 336, 296] mm = 316 +/-20 mm as-built spread [estimate], not measured); engine.intake = EngineLab Upgrade 2 lumped-intake block (ITB, runner/plenum geometry and intake cam [estimate], no S54 intake runner/plenum measurement available)",
  "engine": {
   "cylinders": 6,
   "bore_mm": 87.0,
@@ -53,6 +53,23 @@
      128.0
     ]
    ]
+  },
+  "intake": {
+   "model": "lumped",
+   "itb": true,
+   "plenum_l": 0.0,
+   "runner_len_mm": 300.0,
+   "runner_d_mm": 50.0,
+   "n_valves": 2,
+   "diam_mm": 35.0,
+   "port_mm": 45.0,
+   "dur_deg": 250.0,
+   "lift_mm": 10.5,
+   "cd": 0.62,
+   "lift_power": 1.5,
+   "flank_v": 0.22,
+   "flank_ramp_deg": 48.0,
+   "ivc_deg": 588.0
   },
   "ve_peak": 1.15,
   "ve_curve": [

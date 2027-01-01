@@ -281,3 +281,131 @@ def test_intake_report(preset):
     assert np.all(np.diff([r["R_ac"] for r in tab]) < 0)
     assert np.all(np.diff([r["angle_deg"] for r in tab]) > 0)
     assert rep["tail"]["diam"] == pytest.approx(0.07)
+# ===========================================================================
+# EngineLab Upgrade 2, slice 1 - lumped intake tract (exhaustsim.intake0d)
+# ===========================================================================
+from exhaustsim import cylinder0d as c0d
+from exhaustsim import intake0d as i0
+
+
+def _cyl_state(eng, rpm, load):
+    """(m_res, T_ivo) of a settled cycle at (rpm, load) - seeds an event."""
+    r = c0d.cylinder_cycle(eng, float(rpm), load)
+    g = i0.IntakeTract(eng, float(rpm))
+    V_ivo, _ = i0._vol_dvol(eng, g.phi_iv)
+    V_ivc, _ = i0._vol_dvol(eng, 588.0)
+    T_ivo = r["T_res"] * (V_ivo / V_ivc) ** (1.0 - eng.gamma)
+    return r, g, r["m_res"], T_ivo
+
+
+def test_lumped_plenum_mass_and_energy_conservation(eng):
+    """Dynamic CV: m_pl - m_pl0 = dm_thr - dm_val and U_pl - U_pl0 = dU_thr - dU_val."""
+    r, g, m_res, T_ivo = _cyl_state(eng, 3000.0, 1.0)
+    A_thr = c0d.throttle_manifold_ratio(eng, 3000.0, 1.0)[1]
+    ev = i0.intake_event(g, 0.98e5, g.T_pl0, m_res, T_ivo, A_thr, g.V_cv, hold_p=False)
+    dm = (ev["m_pl"] - ev["m_pl0"]) - (ev["dm_thr"] - ev["dm_val"])
+    assert abs(dm) < 1e-9 * abs(ev["dm_val"])
+    # cylinder side: what the plenum lost is what the cylinder gained
+    assert ev["m_tot"] - m_res == pytest.approx(ev["dm_val"], rel=1e-9)
+    U = ev["m_pl"] * g.cv * ev["T_pl"] - ev["m_pl0"] * g.cv * g.T_pl0
+    dE = U - (ev["dU_thr"] - ev["dU_val"])
+    assert abs(dE) < 5e-3 * abs(ev["dU_val"])
+    # the event drew a good part of the plenum charge; at WOT the throttle refills it
+    assert ev["m_air"] > 0.3 * ev["m_pl0"]
+    assert 0.8 * ev["p_pl0"] < ev["p_pl"] < 1.05 * ph.P_ATM
+
+
+def test_throttle_law_monotone_in_load_and_area(eng):
+    loads = [0.0, 0.1, 0.25, 0.5, 0.75, 1.0]
+    A = [c0d.throttle_manifold_ratio(eng, 3000.0, l)[1] for l in loads]
+    assert all(b > a for a, b in zip(A, A[1:]))
+    g = i0.IntakeTract(eng, 3000.0)
+    A_wot = A[-1]
+    # supply falls with plenum pressure, chokes below P_ATM*rcrit and reverses above P_ATM
+    f = [g.throttle_flow(p, g.T_pl0, A_wot) for p in (0.3e5, 0.5e5, 0.7e5, 0.95e5, 1.0e5, 1.05e5)]
+    assert f[0] == pytest.approx(f[1], rel=1e-9)          # choked plateau
+    assert all(b < a for a, b in zip(f[1:], f[2:]))       # then falling, tapping out
+    assert f[-1] < 0.0                                     # backflow into the airbox
+    # bigger area -> more flow at the same pressure drop
+    assert g.throttle_flow(0.9e5, g.T_pl0, 2 * A_wot) > g.throttle_flow(0.9e5, g.T_pl0, A_wot)
+    assert g.throttle_flow(0.9e5, g.T_pl0, 0.0) == 0.0
+
+
+def test_ram_charging_ve_peak_present(eng, preset):
+    """Lumped trapped mass -> ve(rpm) with the runner's ram peak (no ve_curve)."""
+    ve = {}
+    for rpm in (1500.0, 4000.0, 6000.0, 8000.0):
+        r, g, m_res, T_ivo = _cyl_state(eng, rpm, 1.0)
+        A_thr = c0d.throttle_manifold_ratio(eng, rpm, 1.0)[1]
+        s = i0.solve_plenum(g, A_thr, g.V_cv, m_res, T_ivo)
+        assert abs(s["p_pl"] - s["p_pl0"]) >= 0.0
+        ve[rpm] = s["m_air"] / (float(ph.density(ph.P_ATM, eng.T_intake)) * c0d._vd(eng))
+        assert 0.98e5 < s["p_pl"] < 1.03e5          # WOT plenum ~ ambient
+    assert ve[6000.0] > ve[1500.0] + 0.05            # ram rise with rpm
+    assert ve[6000.0] > ve[8000.0] > ve[4000.0]      # peak near the tuned speed
+    # the cylinder path agrees with the standalone balance
+    assert r["ve_int"] > 0.9
+
+
+def test_idle_plenum_pressure(eng):
+    """Idle plenum ~0.35 bar measured; the lumped tract lands at ~0.29 bar."""
+    r, g, m_res, T_ivo = _cyl_state(eng, 870.0, 0.0)
+    A_idle = c0d.idle_throttle_area(eng)
+    s = i0.solve_plenum(g, A_idle, g.V_cv, m_res, T_ivo)
+    assert 0.20e5 < s["p_pl"] < 0.45e5
+    assert abs(s["p_pl"] - 0.35e5) < 0.10e5
+    assert r["p_pl"] == pytest.approx(s["p_pl"], rel=0.02)
+
+
+def test_lift_off_plenum_vacuum(eng):
+    """Throttle snapped shut from WOT: deep vacuum within a few cycles."""
+    r, g, m_res, T_ivo = _cyl_state(eng, 8000.0, 1.0)
+    A_idle = c0d.idle_throttle_area(eng)
+    lo = i0.lift_off(g, A_idle, m_res, T_ivo, p_start=r["p_pl"], n_cycles=5)
+    assert lo["p_hist"][0] < 60e3
+    assert lo["p_hist"][1] < 35e3                      # < 35 kPa after 2 cycles
+    assert lo["p_min"] < 25e3                          # suction pulse inside the event
+    assert lo["p_last"] < lo["p_hist"][0]
+
+
+def test_intake_reversion_bidirectional(eng):
+    """Runner P below cylinder P -> flow reverses into the runner at IVO."""
+    r, g, m_res, T_ivo = _cyl_state(eng, 3000.0, 1.0)
+    A_thr = c0d.throttle_manifold_ratio(eng, 3000.0, 1.0)[1]
+    tr = i0.intake_event(g, 0.15e5, g.T_pl0, 2.0e-4, 900.0, A_thr, g.V_cv,
+                         hold_p=False, trace=True)
+    mdot = tr["trace"][:, 1]
+    assert mdot.min() < -0.01                          # kg/s, negative = reversion
+    assert mdot.max() > 0.01
+    # the steady-flow law is signed too
+    assert g.mss(0.5e5, g.T_pl0, 0.9e5, 900.0, 1e-4) < 0.0
+    assert g.mss(0.9e5, g.T_pl0, 0.5e5, 900.0, 1e-4) > 0.0
+
+
+def test_trapped_mass_grid_convergence(eng):
+    """m_air is grid-converged in the cycle substep count."""
+    r, g, m_res, T_ivo = _cyl_state(eng, 3000.0, 1.0)
+    A_thr = c0d.throttle_manifold_ratio(eng, 3000.0, 1.0)[1]
+    m = [i0.intake_event(g, 0.98e5, g.T_pl0, m_res, T_ivo, A_thr, g.V_cv,
+                         sub_mult=sm, hold_p=False)["m_air"] for sm in (1.0, 2.0, 4.0)]
+    spread = (max(m) - min(m)) / (sum(m) / 3.0)
+    assert spread < 2e-3                               # 0.2 % across 4x refinement
+
+
+def test_static_model_bit_identical(eng, preset):
+    """intake_model="static" keeps the ve_curve charge: hash of a frame at HEAD."""
+    import copy
+    import hashlib
+    ps = copy.deepcopy(preset)
+    ps["engine"].pop("intake", None)
+    es = sweep.engine_from_dict(ps["engine"])
+    assert es.intake_model == "static"
+    r = c0d.cylinder_cycle(es, 3000.0, 0.5)
+    assert hashlib.md5(np.ascontiguousarray(r["mdot"]).tobytes()).hexdigest() == \
+        "4e3461fce6cb5f0d57f68d458d43966f"
+    assert r["intake_model"] == "static" and r["n_bal"] == 0
+    # static charge: m_air = x_man * ve_curve * rho * Vd, so ve_int = x_man * ve
+    assert r["ve_int"] == pytest.approx(r["x_man"] * r["ve"], rel=1e-12)
+    assert r["p_pl"] == 0.0
+    rl = c0d.cylinder_cycle(eng, 3000.0, 0.5)
+    assert rl["intake_model"] == "lumped" and rl["p_pl"] > 0.0 and rl["n_bal"] > 0

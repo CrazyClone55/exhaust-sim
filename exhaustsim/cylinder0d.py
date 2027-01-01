@@ -120,6 +120,9 @@ ETA_CFL = 0.04            # substep limit dt <= ETA_CFL * tau, tau = V/(a A_eff)
 #                           grid-independent between dphi 0.25 and 0.02)
 NSUB_MAX = 400            # cap on substeps per output interval
 N_CYCLE_MAX = 14          # residual-gas fixed-point iterations
+N_BALANCE_MAX = 5         # [numerical] plenum re-balances per cycle (lumped intake)
+BALANCE_M_RES = 5e-3      # residual change that triggers a plenum re-balance
+BALANCE_T_RES = 4.0       # K, idem
 RES_TOL = 2e-4            # residual convergence tolerance (fraction of m_fresh)
 N_COMPRESS_DEG = 2.0      # closed-phase RK2 step, crank deg [estimated]
 N_EXPAND = 80             # steps TDC -> EVO (fractional grid) [estimated]
@@ -382,9 +385,27 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
     # the injector is off during an overrun fuel cut (motoring gas pump)
     x_man, A_thr, x_dem, thr_open = throttle_manifold_ratio(eng, rpm, load)
     cut = overrun_fuel_cut(eng, rpm, load)
-    m_air = x_man * ve * float(ph.density(ph.P_ATM, eng.T_intake)) * vd
+    rho_int = float(ph.density(ph.P_ATM, eng.T_intake))
+    m_air = x_man * ve * rho_int * vd
     m_fresh = m_air if cut else m_air * fr
     m_fuel_in = 0.0 if cut else m_air * (fr - 1.0)
+    # EngineLab Upgrade 2: lumped intake (plenum CV + throttle + runner column
+    # + intake valve).  With intake_model="lumped" the trapped air mass is the
+    # integrated intake-valve flow of solve_plenum() instead of x_man*ve*rho*Vd
+    # and the plenum pressure is live (dilution / overrun logic see the same
+    # x_man).  "static" keeps the ve_curve charge bit-identical.
+    imodel = str(getattr(eng, "intake_model", "static")).lower()
+    tract = None
+    p_pl = None
+    V_ivo_int = None
+    n_bal = 0
+    bal_key = None
+    bal_ev = None
+    if imodel == "lumped":
+        from . import intake0d
+        tract = intake0d.IntakeTract(eng, rpm)
+        V_ivo_int = intake0d._vol_dvol(eng, tract.phi_iv)[0]
+        p_pl = x_man * ph.P_ATM
 
     phi_o = float(np.ravel(valve_event(eng, rpm, load)[0])[0])
     phi_c = float(np.ravel(valve_event(eng, rpm, load)[1])[0])
@@ -459,6 +480,22 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
 
     for it in range(int(n_cycle)):
         n_iter = it + 1
+        if tract is not None and bal_key is not None and n_bal < N_BALANCE_MAX and (
+                abs(m_res - bal_key[0]) > BALANCE_M_RES * max(m_res, m_fresh, 1e-9)
+                or abs(T_res - bal_key[1]) > BALANCE_T_RES):
+            bal_ev = None
+            bal_key = None
+        if tract is not None and bal_key is None:
+            T_ivo_int = T_res * (V_ivo_int / V_ivc) ** (gamma - 1.0)
+            bal_ev = intake0d.solve_plenum(tract, A_thr, tract.V_cv, m_res,
+                                           T_ivo_int, p_guess=p_pl)
+            p_pl = bal_ev["p_pl"]
+            x_man = bal_ev["x_man"]
+            m_air = bal_ev["m_air"]
+            m_fresh = m_air if cut else m_air * fr
+            m_fuel_in = 0.0 if cut else m_air * (fr - 1.0)
+            bal_key = (m_res, T_res)
+            n_bal += 1
         m_trap = m_fresh + m_res
         ma = m_air
         mf = m_fuel_in
@@ -683,7 +720,13 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
         m_res = m_res_new
         T_res = T_res_new
         if it > 0 and d_m < tol:
-            break
+            if tract is None:
+                break
+            # the charge has to be balanced at the converged residual too
+            d_mb = abs(m_res - bal_key[0]) / max(m_res, m_fresh, 1e-9)
+            if (d_mb < BALANCE_M_RES and abs(T_res - bal_key[1]) < BALANCE_T_RES) \
+                    or n_bal >= N_BALANCE_MAX:
+                break
         # Aitken delta^2 acceleration: the (m_res, T_res) map is a contraction
         # with eigenvalue ~0.6 (T_res feeds back through T_ivc), so plain
         # substitution needs ~12 passes at idle; the extrapolation gets there in
@@ -732,7 +775,11 @@ def _cycle_one(eng, rpm, load, dphi=None, woschni=False, n_cycle=N_CYCLE_MAX,
         "p_cyl": np.array(p_cyl_o), "T_cyl": np.array(T_cyl_o),
         "T_evc": T, "n_iter": n_iter, "m_fuel_soc": mf_soc, "q_tot": q_tot,
         "x_man": x_man, "x_man_dem": x_dem, "A_thr": A_thr, "thr_open": thr_open,
-        "m_air": m_air,
+        "m_air": m_air, "ve_int": m_air / (rho_int * vd),
+        "intake_model": imodel, "p_pl": float(p_pl or 0.0), "n_bal": n_bal,
+        "p_ivc_int": float(bal_ev["p_ivc"]) if bal_ev else 0.0,
+        "T_ivc_int": float(bal_ev["T_ivc"]) if bal_ev else 0.0,
+        "p_pl_min": float(bal_ev["p_pl_min"]) if bal_ev else 0.0,
         "fuel_cut": cut, "eta": eta, "phi_rel": (fr - 1.0) * AFR_STOICH,
     }
     if return_hist:

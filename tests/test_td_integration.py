@@ -66,9 +66,15 @@ TD_FAST = dict(dx=0.1, dx_dia=0.02, n_per_cycle=48, min_cycles=2, tol=1e-3)
 # 6000/1.0 -- charge unchanged (x_man == 1) but eta = 0.3934 (1 - X_res) replaces
 # the constant 0.38; 3000/0.5 -- the 0-D throttle charge replaces the load blend
 # and the residual dilution applies.  Nothing in the solver changed.
+# Re-pinned with EngineLab Upgrade 2 slice 1 (lumped intake, 2027-01-01): the
+# trapped mass is the integrated intake-valve event (plenum CV + throttle +
+# runner, x_man = m_air/(rho*Vd): 0.9966 at 6000/1.0, 0.5709 at 3000/0.5) instead
+# of ve_curve * x_man.  Again only the source moved; the linear solver is
+# untouched (tests/test_js_parity.py and web/ref.json re-baselined on the same
+# source; intake_model="static" reproduces the old hashes).
 LINEAR_SHA = {
-    6000.0: "7eddfe9646693d95081f3394cbc142b09857d7a7a4eacfab869c848f8f09b8e2",
-    3000.0: "86a2e36e0374e36c7722d48d5e57db7a7aeb570aa4d68c4b15e40b1b0547a41c",
+    6000.0: "6aa7fb9d8cce4d727e82b07950d19ee7c76cb4edd9db2845f8f8c5e0f309c5c5",
+    3000.0: "f28ca808c59b0ee7ff80f1bb8660fbc220bc062a7b68498926d3bffa68852d14",
 }
 
 

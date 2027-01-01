@@ -88,6 +88,27 @@ class EngineParams:
 
     dphi: float = 0.25           # crank-angle resolution, deg
 
+    # ---- intake tract (EngineLab Upgrade 2, slice 1; exhaustsim/intake0d.py)
+    # "static": trapped mass = x_man * ve_curve(rpm) * rho_amb * V_d (the
+    # speed-density charge, bit-identical to the pre-Upgrade-2 model).
+    # "lumped": ambient -> throttle -> plenum CV -> runner column -> intake
+    # valve, trapped mass = integral(mdot_valve dt) over the intake event.
+    intake_model: str = "static"
+    itb: bool = True             # individual throttle body per cylinder
+    plenum_l: float = 0.0        # shared-plenum volume (L) when itb is False
+    runner_len: float = 0.30     # m  [estimated] intake runner length
+    runner_d: float = 0.050      # m  [estimated] runner diameter
+    iv_dur: float = 250.0        # deg seat-to-seat [estimated]
+    iv_lift: float = 0.0105      # m  [estimated]
+    iv_diam: float = 0.035       # m  intake valve diameter [estimated]
+    iv_port_d: float = 0.045     # m  port diameter (area cap) [estimated]
+    n_iv: int = 2                # intake valves per cylinder
+    iv_cd: float = 0.62          # discharge coefficient
+    iv_lift_power: float = 1.5    # legacy sin^p lobe shape (flank_v = 0)
+    iv_flank_v: float = 0.22     # mm lift per crank deg (finite-velocity flank)
+    iv_flank_ramp_deg: float = 48.0
+    ivc_deg: float = 588.0       # deg ATDC firing (48 ABDC), matches cylinder0d
+
 
 def dispersion_offsets(n: int, alpha: float):
     """Deterministic, zero-mean, unit-peak per-cylinder offset pattern.

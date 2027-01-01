@@ -19,6 +19,7 @@ from .batched import transfer_batch
 # ----------------------------------------------------------------------------
 def engine_from_dict(d: dict) -> EngineParams:
     ev = d.get("ev", {})
+    iv = d.get("intake", {})
     kw = dict(
         n_cyl=d.get("cylinders", 6),
         bore=d.get("bore_mm", 87.0) * 1e-3,
@@ -56,6 +57,21 @@ def engine_from_dict(d: dict) -> EngineParams:
         firing_dispersion_deg=d.get("firing_dispersion_deg", 0.0),
         firing_dispersion_amp=d.get("firing_dispersion_amp", 0.0),
         dphi=d.get("dphi", 0.25),
+        intake_model=d.get("intake_model", iv.get("model", "static")),
+        itb=bool(iv.get("itb", True)),
+        plenum_l=float(iv.get("plenum_l", 0.0)),
+        runner_len=iv.get("runner_len_mm", 300.0) * 1e-3,
+        runner_d=iv.get("runner_d_mm", 50.0) * 1e-3,
+        iv_dur=iv.get("dur_deg", 250.0),
+        iv_lift=iv.get("lift_mm", 10.5) * 1e-3,
+        iv_diam=iv.get("diam_mm", 35.0) * 1e-3,
+        iv_port_d=iv.get("port_mm", 45.0) * 1e-3,
+        n_iv=int(iv.get("n_valves", 2)),
+        iv_cd=iv.get("cd", 0.62),
+        iv_lift_power=iv.get("lift_power", 1.5),
+        iv_flank_v=iv.get("flank_v", 0.22),
+        iv_flank_ramp_deg=iv.get("flank_ramp_deg", 48.0),
+        ivc_deg=iv.get("ivc_deg", 588.0),
     )
     return EngineParams(**kw)
 

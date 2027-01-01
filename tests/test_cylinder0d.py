@@ -226,7 +226,10 @@ def test_pulse_is_grid_converged_at_low_rpm(monkeypatch):
     # hence into T_evo / p_evo (measured here: x_res 0.0932 vs 0.0917 ->
     # d(eta)/eta 1.7e-3 -> d(p_evo)/p_evo 1.2e-3).
     assert b[0]["p_evo"] == pytest.approx(a[0]["p_evo"], rel=2e-3)
-    assert b[0]["x_res"] == pytest.approx(a[0]["x_res"], rel=2e-2)
+    # x_res is the most dphi-sensitive state: 1.7e-2 on the static ve_curve charge,
+    # 2.5e-2 on the lumped intake (m_air is fixed by the intake event, m_res moves
+    # with the closed-phase grid); measured 0.07945 vs 0.07745 here.
+    assert b[0]["x_res"] == pytest.approx(a[0]["x_res"], rel=3e-2)
     d6 = abs(20.0 * np.log10(b[1] / a[1]))
     d12 = abs(20.0 * np.log10(b[2] / a[2]))
     assert d6 < 0.2 and d12 < 0.2, f"dphi 0.25 vs 0.02: |U6| {d6:.3f} |U12| {d12:.3f} dB"
@@ -252,8 +255,12 @@ def test_throttle_is_wide_open_at_wot_and_closed_at_idle():
     Assertions: at WOT the throttle is wide open (``x_man == 1``) at every
     rpm above the idle area; at 870 rpm / load 0 it sits at the closed-stop
     value and is a closed-throttle charge (x_man < 0.45); ``m_air`` grows
-    monotonically with load; idle ``m_fresh`` is a small fraction of WOT."""
-    e = _eng()
+    monotonically with load; idle ``m_fresh`` is a small fraction of WOT.
+
+    Run on ``intake_model="static"`` (the steady x*S = A*psi(x) charge law this
+    test documents); the stock default is the lumped intake tract of Upgrade 2,
+    checked at the end and in ``tests/test_intake.py``."""
+    e = _eng(intake_model="static")
     for rpm in (3000.0, 6000.0, 8000.0):
         r = c0.cylinder_cycle(e, rpm, 1.0)
         assert r["x_man"] == pytest.approx(1.0, abs=1e-9), rpm
@@ -273,6 +280,16 @@ def test_throttle_is_wide_open_at_wot_and_closed_at_idle():
     a_idle = c0.idle_throttle_area(e)
     a_bore = c0.THR_CD * 3.141592653589793 * c0.THR_BORE_M ** 2 / 4.0
     assert 0.0 < a_idle < a_bore
+    # stock default (lumped intake, Upgrade 2): the throttle is still wide open at
+    # WOT, but the charge is the integrated valve event - x_man = m_air/(rho*Vd)
+    # lands just under 1 (0.9994 at 3000, 0.9966 at 6000, 0.9944 at 8000)
+    el = _eng()
+    for rpm in (3000.0, 8000.0):
+        r = c0.cylinder_cycle(el, rpm, 1.0)
+        assert 0.99 < r["x_man"] <= 1.0, (rpm, r["x_man"])
+    r0 = c0.cylinder_cycle(el, 870.0, 0.0)
+    assert 0.2 < r0["x_man"] < 0.45
+    assert r0["m_fresh"] < 0.35 * c0.cylinder_cycle(el, 6000.0, 1.0)["m_fresh"]
 
 
 def test_overrun_is_a_motoring_gas_pump(monkeypatch):

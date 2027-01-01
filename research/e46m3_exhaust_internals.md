@@ -785,6 +785,29 @@ high-rpm convergence and xfails the low-rpm case with this diagnosis.  Open: the
 half-order family (needs firing dispersion, k3/k9/k21), the idle level (needs the two-way
 cylinder), and whatever sets the residual k12/k18 shape at 100 %.
 
+### 7.9.1 After the lumped intake (Upgrade 2 slice 1, 2027-01-01)
+
+The low-rpm ringing diagnosis above still holds with the static `ve_curve` charge replaced by
+the integrated intake event (`docs/research/enginelab_upgrade2_notes.md`): at 749.3 / 1.0
+`dphi` 0.25 → 0.02 moves `|U6|` by **−0.024 dB** and `|U12|` by −0.039 dB (static charge:
+−0.020 / −0.031), `x_res` by 2.5 % (1.7 %), `m_air` by 5.5e-5.  So k12 = k6 at 749.3 rpm is
+still the dt/tau grid artifact at the capped-port TDC, not a charge-law property.
+
+What did move at 749.3 rpm is the level: **108.82 / 85.13 → 111.20 / 86.93 dB SPL / dBA**
+(+2.4 dB), because the lumped tract gives `ve_int` 0.973 at 749.3 rpm vs the preset curve's
+0.80 — it has no low-speed overlap/reversion collapse yet (the preset low-rpm `ve_curve`
+points are now the larger of the two deviations, 1500 rpm WOT +0.11).  Idle 870/0 moves
+63.60 → 64.53 dBA; 8000 WOT 103.98 → 102.57 dBA; the 5925/0 and 8000/0 overrun anchors land
+within 0.02 dB (91.47, 90.79 dBA) because the motoring pulse is still the exhaust-side gas
+pump and the new `P_pl` only scales the (cut) charge.
+
+S54 intake geometry used in that slice (all **[estimate]** except where noted): six individual
+throttle bodies (one butterfly + one CV + one runner per cylinder), runner 300 mm × 50 mm,
+per-runner CV volume 0.589 L, quarter-wave `c/(4L)` 286 Hz [literature range], Helmholtz
+`(c/2π)√(A/(V L))` 72 Hz, intake valve 2 × 35 mm, port 45 mm, 250° duration / 10.5 mm lift,
+`C_d` 0.62 [literature], IVC 48° ABDC [literature].  No stock S54 runner length or intake cam
+figure is published in `research/e46m3_exhaust_stock.md`, so none is claimed as measured.
+
 ## 8. Header primary length asymmetry (`header.primary_L`)
 
 All 6 presets now carry `header.primary_L = [316, 336, 296]` in `bank_a` cylinder order
