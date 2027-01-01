@@ -79,7 +79,12 @@ without the user asking; do not drop one without saying so.
   ~150 Hz can resonance (order 6 at 1500-2000 rpm), not the packing law; so the
   Delany–Bazley law improved this gate by 2.3 dB but did not close it.  Note the same check
   reports the tonal curve has a ±2 dB mid-pull ripple and the pull's whole-curve Pearson r is
-  negative (-0.572) — same non-monotone-mid-rpm physics as §7.5/§7.6.
+  negative (-0.572) — same non-monotone-mid-rpm physics as §7.5/§7.6.  **Diagnosed
+  2027-01-01** (`docs/research/load_law_diagnosis.md`): the sag and the 8000 rpm load-sweep
+  gate are one cause — the mdot-proportional acoustic resistance in the primary→collector
+  legs (71 % of R_ac at 8000 WOT); the "150 Hz can resonance" reading was a flat plateau and
+  the cooling-length hypothesis is falsified (−0.11 dB).  Still open pending the owner
+  decisions recorded there; current measured rise 2.91 dBA (unweighted −8.34 dB).
 - **Branch 6 — `feat/vibroacoustic-pipe-shell`** — DONE, merged into `feat/complex-muffler-networks`
   (`27bf47b`, 2027-01-01): `exhaustsim/shell_vib.py`, `sim.shell`, `docs/physics.md` §9.
   Shell acceptance deltas at the 4-8 kHz band: ti +1.132 dB, mild +0.186 dB.
