@@ -187,6 +187,11 @@ def cmd_sweep(a):
         wet = 0.0
     spacing = getattr(a, "ear_spacing", None)
     spacing = stereo.EAR_SPACING_M if spacing is None else float(spacing)
+    # Upgrade 5 slice 2: spherical-head shadow on the ears (default ON with
+    # stereo; off on the scientific path, and inert when spacing == 0).
+    want_hrtf = (not mono_flag) if getattr(a, "hrtf", None) is None else bool(a.hrtf)
+    if mono_flag or direct_audio:
+        want_hrtf = False
     quiet = bool(getattr(a, "quiet", False))
     if want_stereo:
         fds, plist = stereo.render_ears(
@@ -213,6 +218,26 @@ def cmd_sweep(a):
         sigs.append(s_k)
         cinfo.append(ci_k)
         cparts.append(cp_k)
+
+    # ---- Upgrade 5 slice 2: spherical-head shadow per ear ------------------
+    # Linear per-ear correction on the free-field ear waveforms (Brown & Duda
+    # rigid-sphere head shadow + Woodworth arc delay).  Applied to the summed
+    # ear signal and to each reported component (same linear filter, so the
+    # component levels still add up to the file).  --no-hrtf skips it, which
+    # makes the output bit-identical to slice 1; spacing == 0 has no head.
+    hrtf_info = None
+    if want_stereo and want_hrtf and spacing > 0.0:
+        sigs, hrtf_info = stereo.apply_head_pair(sigs, preset, spacing, fs=a.fs)
+        for k, cp in enumerate(cparts):
+            e = hrtf_info["ears"]["left" if k == 0 else "right"]
+            for key in ("tonal", "pops", "noise"):
+                if cp.get(key) is not None:
+                    cp[key] = stereo.apply_head_shadow(
+                        cp[key], a.fs, e["theta_rad"], e["delay_corr_us"] * 1e-6)
+    elif want_stereo and want_hrtf:
+        hrtf_info = stereo.head_model(preset, spacing, a.fs)
+        hrtf_info["requested"] = True
+        hrtf_info["reason"] = "spacing == 0: no interaural baseline, no head"
 
     def _mid_part(key):
         """Mid-channel component across the rendered ears (None if absent)."""
@@ -273,6 +298,8 @@ def cmd_sweep(a):
             "il_range_db_1_over_r": geo["il_range_db_1_over_r"],
             "itd_range_samples": geo["itd_range_samples"],
             **stereo.stereo_metrics(sig_out, a.fs),
+            "hrtf": (hrtf_info if hrtf_info is not None
+                     else {"enabled": False, "requested": False}),
             "geometries": geo,
         }
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
@@ -527,6 +554,12 @@ def main(argv=None):
                    help="outdoor/asphalt early-reflection reverb mix 0..1 (default: sim.reverb_wet of the preset, else 0.12); 0 = bypass")
     s.add_argument("--ear-spacing", dest="ear_spacing", type=float, default=None, metavar="M",
                    help="interaural spacing of the stereo observer in metres (default 0.18; 0 makes the two channels identical)")
+    s.add_argument("--hrtf", dest="hrtf", action="store_true", default=None,
+                   help="spherical-head shadow + Woodworth delay on the stereo ears "
+                        "(Brown & Duda 1998; default ON with --stereo)")
+    s.add_argument("--no-hrtf", dest="hrtf", action="store_false",
+                   help="slice-1 free-field ears only: the two channels differ by "
+                        "geometry (r/c, 1/r, directivity, ground) and nothing else")
     s.add_argument("--backend", choices=["auto", "numpy", "torch"], default=None,
                    help="batched solver backend (default: auto -> torch+CUDA if available, else numpy)")
     # ---- fluid-dynamics visualization exporter (TD solver only) ------------

@@ -2522,10 +2522,83 @@ function encodeWav(samples,fs,scale,right){
   return new Blob([buf],{type:"audio/wav"});
 }
 
+/* ---- Upgrade 5 slice 2: spherical-head (HRTF) interaural model ----------
+   Mirror of exhaustsim/stereo.py: Brown & Duda (1998) rigid-sphere model, a sphere
+   of radius HRTF.a with the head-shadow low-pass and the Woodworth arrival
+   time, applied per ear on top of the free-field ear render.  All constants
+   are the published values ([literature]), none is fitted: head radius
+   a = 0.0875 m, c = 343 m/s, alpha_min = 0.1, theta_min = 150 deg.
+   theta is the angle between the head-centre-to-source direction and THAT
+   ear's axis (left = -y, right = +y); the source direction is the dominant
+   (nearest) tailpipe tip, same approximation as the Python side. */
+const HRTF={a:0.0875,c:343.0,alphaMin:0.1,thetaMinDeg:150.0,
+            bandsHz:[500,1000,2000,4000,8000]};
+function hrtfAlpha(theta){
+  const thMin=HRTF.thetaMinDeg*Math.PI/180;
+  if(theta<=0) return 2.0;
+  if(theta>=thMin) return HRTF.alphaMin;   /* clamped: back of the head */
+  return 1+0.5*HRTF.alphaMin+(1-0.5*HRTF.alphaMin)*Math.cos(Math.PI*theta/thMin);
+}
+function hrtfWoodworthDelay(theta){
+  return theta<=Math.PI/2 ? -(HRTF.a/HRTF.c)*Math.cos(theta)
+                          : (HRTF.a/HRTF.c)*(theta-Math.PI/2);
+}
+function hrtfDelayCorrection(theta){
+  /* head-model arrival time beyond the free-field ear delay (-(a/c) cos th) */
+  return hrtfWoodworthDelay(theta)+(HRTF.a/HRTF.c)*Math.cos(theta);
+}
+function hrtfShadowCoeffs(theta,fs){
+  /* bilinear map of H(s)=(1+alpha s/(2 w0))/(1+s/(2 w0)), w0=c/a:
+     y[n]=b0 x[n]+b1 x[n-1]-a1 y[n-1]; pole c/(pi a)=1.25 kHz, HF gain alpha */
+  const alpha=hrtfAlpha(theta), beta=2*HRTF.c/HRTF.a, k=2*fs, den=beta+k;
+  return [(beta+alpha*k)/den,(beta-alpha*k)/den,(beta-k)/den];
+}
+function hrtfAngles(P,spacing){
+  /* incidence angles [rad] (left,right) of the dominant tailpipe tip. */
+  const tp=(P.exhaust&&P.exhaust.tailpipe)||{}, mic=(P.sim&&P.sim.mic)||{};
+  const nTips=tp.n_per_side??1, yTip=tp.y_tip??0.35, pitch=tp.y_pitch??0.12;
+  const y0=mic.offset??0.0, dMic=mic.dist??1.0, zMic=mic.height??0.35;
+  const zTip=tp.z_tip??zMic, dz=zTip-zMic;
+  let best=null;
+  for(let i=0;i<nTips;i++){
+    const yi=yTip+(i-(nTips-1)/2)*pitch;
+    for(const ys of [yi,-yi]){
+      const dy=ys-y0, r=Math.sqrt(dMic*dMic+dy*dy+dz*dz);
+      if(!best||r<best.r) best={r:r,dy:dy};
+    }
+  }
+  const clip=(v)=>Math.max(-1,Math.min(1,v)), uy=best.dy/best.r;
+  return [Math.acos(clip(-uy)),Math.acos(clip(uy))];
+}
+function hrtfApplyEar(x,fs,theta,delayCorrS){
+  /* one ear: head-shadow IIR (causal, unity DC gain) + 4-tap Lagrange arc
+     delay; linear, so filtering a sum equals the sum of filtered parts. */
+  const c=hrtfShadowCoeffs(theta,fs), b0=c[0], b1=c[1], a1=c[2];
+  const n=x.length, y=new Float64Array(n); let z=0;
+  for(let i=0;i<n;i++){ const xi=x[i], yi=b0*xi+z; z=b1*xi-a1*yi; y[i]=yi; }
+  const d=(delayCorrS||0)*fs;
+  if(!(d>1e-6)) return y;
+  const m=Math.floor(d), nu=d-m, out=new Float64Array(n);
+  if(nu<1e-9){ for(let i=m;i<n;i++) out[i]=y[i-m]; return out; }
+  const w=[]; for(let i=0;i<4;i++){ let p=1; for(let j=0;j<4;j++) if(j!==i) p*=(nu-j)/(i-j); w.push(p); }
+  for(let k=0;k<4;k++){ const s=m+k; if(s>=n||w[k]===0) continue;
+    for(let i=s;i<n;i++) out[i]+=w[k]*y[i-s]; }
+  return out;
+}
+function hrtfApplyPair(chans,fs,P,spacing){
+  /* apply the head model to [L] or [L,R]; no-op when there is no interaural
+     baseline (spacing 0) - the channels then stay bit-identical. */
+  if(!(spacing>0)) return chans;
+  const ang=hrtfAngles(P,spacing);
+  return chans.map((a,k)=>hrtfApplyEar(a,fs,ang[Math.min(k,1)],
+                                       hrtfDelayCorrection(ang[Math.min(k,1)])));
+}
+
 /* expose for tests */
 if(typeof window!=="undefined") window.Exh={engineFromDict,exhaustPulse,bankSource,buildNetwork,computeG,frameTransfer,frameTransferSingle,
   makeSchedule,renderFrames,synthesizeFD,frameLevels,orderList,encodeWav,aWeightDb,frameLevels,cycleJitter,mulberry32,
-  masterChain,mShelf,mCompress,mSaturate,mReverbIr,mReverb,mDcBlock,mLevels,MASTER};
+  masterChain,mShelf,mCompress,mSaturate,mReverbIr,mReverb,mDcBlock,mLevels,MASTER,
+  HRTF,hrtfAlpha,hrtfWoodworthDelay,hrtfDelayCorrection,hrtfShadowCoeffs,hrtfAngles,hrtfApplyEar,hrtfApplyPair};
 
 /* CORE-END */
 /* =====================================================================
@@ -2614,6 +2687,7 @@ function buildControls(){
   mf.innerHTML=`<legend>Mastering (listening WAV)</legend>
    <label class="row inline"><span title="phase-coherent 50-130 Hz low shelf, tanh capsule saturation above 115 dB SPL, 50 ms 2:1 compressor, make-up">Master chain (--master)</span><input type="checkbox" id="chkMaster" checked style="width:auto"></label>
    <label class="row inline"><span title="Left/Right ear 0.18 m apart around the observer; per-ear r/c delay, 1/r, ka directivity and Miki ground reflection from each tailpipe">Dual-ear stereo (--stereo)</span><input type="checkbox" id="chkStereo" checked style="width:auto"></label>
+   <label class="row inline"><span title="Rigid-sphere head shadow (Brown &amp; Duda 1998) per ear: near ear lit, far ear shadowed above ~1.5 kHz (--hrtf)">Head shadow / HRTF (--hrtf)</span><input type="checkbox" id="chkHrtf" checked style="width:auto"></label>
    <label class="row"><span>Ear spacing (m)</span><input type="number" id="numEarSpacing" value="0.18" step="0.01" min="0" max="0.4"></label>
    <label class="row"><span>Reverb wet (--reverb-wet)</span><input type="number" id="numReverb" value="0.12" step="0.02" min="0" max="1"></label>
    <div class="k" style="margin-top:4px">off = raw Pascal mono (what the CLI writes for --raw-pa --mono)</div>`;
@@ -2707,6 +2781,7 @@ function readControls(){
     frameDt:parseFloat($("frameDt").value), fMax:parseFloat($("fMax").value), fs:parseInt($("fsSel").value),
     master:$("chkMaster")?$("chkMaster").checked:true,
     stereo:$("chkStereo")?$("chkStereo").checked:true,
+    hrtf:$("chkHrtf")?$("chkHrtf").checked:true,
     earSpacing:$("numEarSpacing")?parseFloat($("numEarSpacing").value):0.18,
     reverbWet:$("numReverb")?parseFloat($("numReverb").value):0.12
   };
@@ -3636,6 +3711,8 @@ async function run(){
       }catch(e){ console.warn("overrun (right ear) failed",e); }
       chans.push(Float64Array.from(sR));
     }
+    // ---- Upgrade 5 slice 2: head shadow on the two free-field ears ---------
+    if(u.stereo && u.hrtf) chans=window.Exh.hrtfApplyPair(chans,u.fs,P,u.earSpacing||0);
     if(u.master){
       const mr=window.Exh.masterChain(chans,u.fs,132.0,{reverbWet:u.reverbWet});
       chans=mr.chans; lastMaster=mr.info;
@@ -3648,7 +3725,7 @@ async function run(){
     lastSamples=chans[0]; lastSamplesR=chans.length>1?chans[1]:null;
     if(chans.length>1){
       let l=0,r=0; for(let i=0;i<chans[0].length;i++){ l+=chans[0][i]*chans[0][i]; r+=chans[1][i]*chans[1][i]; }
-      stTxt=` · stereo 2 ch (${(u.earSpacing||0.18).toFixed(2)} m ears, ILD ${(10*Math.log10(Math.max(l,1e-30)/Math.max(r,1e-30))).toFixed(2)} dB)`;
+      stTxt=` · stereo 2 ch (${(u.earSpacing||0.18).toFixed(2)} m ears${(u.hrtf&&(u.earSpacing||0)>0)?" + head shadow":""}, ILD ${(10*Math.log10(Math.max(l,1e-30)/Math.max(r,1e-30))).toFixed(2)} dB)`;
     }
     $("runInfo").textContent=`${(samples.length/u.fs).toFixed(1)} s @ ${u.fs} Hz · ${((performance.now()-t0)/1000).toFixed(1)} s compute · ${splTot.toFixed(1)} dB SPL tonal (file; broadband noise is not mixed into the WAV)${popTxt}${stTxt}${masterTxt}`;
     if(LIVE.fd===fd){

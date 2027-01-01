@@ -61,6 +61,53 @@ process.stdout.write(JSON.stringify(res));
 """
 NODE = NODE_TMPL.replace("__CORE__", core).replace("__BB__", bb)
 
+# Part 4: the spherical-head (HRTF) block of the studio core vs stereo.py
+NODE_HRTF = r"""
+const fs = require('fs');
+const P = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+__CORE__
+const FS = 48000, n = 512;
+const sig = new Float64Array(n);
+for (let i = 0; i < n; i++) sig[i] = Math.sin(2 * Math.PI * 1000 * i / FS) + 0.5 * Math.sin(2 * Math.PI * 4000 * i / FS);
+const ang = hrtfAngles(P, 0.18);
+const out = hrtfApplyPair([sig, sig], FS, P, 0.18);
+process.stdout.write(JSON.stringify({angles: ang, coeffs: ang.map(a => hrtfShadowCoeffs(a, FS)),
+  delay: ang.map(a => hrtfDelayCorrection(a)), split: [Array.from(out[0]), Array.from(out[1])]}));
+"""
+
+
+def check_hrtf(preset_path):
+    """JS hrtfAngles/hrtfShadowCoeffs/hrtfApplyPair vs stereo.py (same input)."""
+    from exhaustsim import stereo
+    tmp = pathlib.Path(tempfile.mkdtemp())
+    (tmp / "hrtf.js").write_text(NODE_HRTF.replace("__CORE__", core))
+    proc = subprocess.run(["node", str(tmp / "hrtf.js"), str(preset_path)],
+                          capture_output=True, text=True)
+    if proc.returncode != 0:
+        print(proc.stderr[-3000:])
+        return False
+    js = json.loads(proc.stdout)
+    params = json.loads(pathlib.Path(preset_path).read_text())
+    fs = 48000.0
+    n = 512
+    t = np.arange(n) / fs
+    sig = np.sin(2 * np.pi * 1000 * t) + 0.5 * np.sin(2 * np.pi * 4000 * t)
+    ang = stereo.head_angles(params, 0.18)
+    worst_a = max(abs(a - b) for a, b in zip(js["angles"], ang))
+    worst_c = 0.0
+    worst_y = 0.0
+    for k in range(2):
+        c_py = stereo.hrtf_shadow_coeffs(ang[k], fs)
+        worst_c = max(worst_c, max(abs(a - b) for a, b in zip(js["coeffs"][k], c_py)))
+        d_py = stereo.hrtf_delay_correction(ang[k])
+        worst_a = max(worst_a, abs(js["delay"][k] - d_py))
+        y_py = stereo.apply_head_shadow(sig, fs, ang[k], d_py)
+        worst_y = max(worst_y, float(np.max(np.abs(np.array(js["split"][k]) - y_py))))
+    ok = worst_a < 1e-12 and worst_c < 1e-12 and worst_y < 1e-12
+    print(f"-- head shadow (HRTF) block: theta {np.degrees(ang[0]):.2f}/{np.degrees(ang[1]):.2f} deg, "
+          f"max |dtheta| {worst_a:.1e} rad/coeff/delay, max |dy| {worst_y:.2e} Pa")
+    return ok
+
 
 def run_js(preset_path, points):
     tmp = pathlib.Path(tempfile.mkdtemp())
@@ -202,7 +249,8 @@ def main():
         worst = max(worst, w_)
         worst_t = max(worst_t, w_t_)
 
-    good = ok and ok_t and worst_t <= TOL_TOT_DB
+    ok_h = check_hrtf(ROOT / "data" / "e46m3_stock.json")
+    good = ok and ok_t and ok_h and worst_t <= TOL_TOT_DB
     print(f"PARITY {'OK' if good else 'MISMATCH'} (max delta {worst:.3f} dB / tonal, "
           f"{worst_t:.3f} dB / total; tolerance {TOL_DB} / {TOL_TOT_DB} dB)")
     sys.exit(0 if good else 1)

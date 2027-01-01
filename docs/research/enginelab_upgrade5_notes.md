@@ -120,3 +120,140 @@ rebuilt with `python3 web/build.py`.
   1.05 (sat) -> 3.21 (compressor) -> 2.98 (IR) -> 2.82 dBA mastered**, under the 4 dB gate: a
   pre-existing engine-model issue (the +-2 dB mid-pull ripple).  The shelf lifts the low-rpm
   50-130 Hz energy, the compressor takes it back, net +0.7 dB over raw.  Not from Upgrade 5.
+
+---
+
+# Upgrade 5, slice 2 — spherical-head (HRTF) interaural model
+
+Status: **landed (2027-01-01)**.  `exhaustsim/stereo.py` slice 2 (`hrtf_alpha`, `hrtf_response`,
+`hrtf_iir_response`, `hrtf_shadow_coeffs`, `hrtf_woodworth_delay`, `hrtf_delay_correction`,
+`head_angles`, `head_direction`, `head_model`, `apply_head_shadow`, `apply_head_pair`), CLI
+`--hrtf/--no-hrtf` (default **on** with stereo, forced off for `--mono`, `--raw-pa` and TD
+`--td-direct-audio`), JS mirror `HRTF` / `hrtf*` + `chkHrtf` in `web/studio_template.html`
+(regenerated `web/studio.html`), `tests/test_stereo.py` +7 head tests, `tests/test_js_parity.py`
+part 4 (JS HRTF block vs Python, 1e-12).  Full physics, citations and limitations:
+`docs/research/hrtf_notes.md`.
+
+## 8. Model (all constants published, none fitted)
+
+Brown & Duda (1998) rigid-sphere structural model for a sphere of radius `a = 0.0875 m`
+[literature]: head-shadow filter `H(s,theta) = (1 + alpha s/2w0)/(1 + s/2w0)` with `w0 = c/a`,
+high-frequency gain `alpha(theta)` interpolated to `alpha_min` at `theta_min = 150 deg` and
+clamped beyond (the back of the head is the deepest shadow), and the Woodworth arrival time
+`tau(theta)`.  `theta` is the angle at the head centre between source and **that ear's axis**
+(left = -y, right = +y).
+
+| constant | value | label |
+|---|---|---|
+| head radius `a` (`HEAD_RADIUS_M`) | 0.0875 m | **[literature]** adult mean |
+| `HRTF_ALPHA_MIN` | 0.1 (-20 dB) | **[literature]** |
+| `HRTF_THETA_MIN_DEG` | 150 deg | **[literature]** |
+| `C_AMB` | 343 m/s | **[literature]** (unchanged) |
+| `HRTF_BANDS_HZ` | 500, 1000, 2000, 4000, 8000 | **[estimated]** reporting grid |
+| source direction | dominant (nearest) tailpipe tip, `[approximation]` | **[estimated]** |
+| no pinna / torso / elevation / shoulder | absent | scoped out |
+
+Derived (no free parameter): pole `c/(pi a) = 1247.8 Hz`; shadow onset `alpha = 1` at
+`theta_flat = 77.5 deg`; `alpha(0) = 2` (+6.0 dB bright spot), `alpha(90 deg) = 0.756` (-2.4 dB),
+`alpha(>=150 deg) = 0.1`; Woodworth ITD at 90 deg azimuth `(a/c)(pi/2 + 1) = 0.656 ms`
+(31.5 samples @ 48 kHz, [literature ~0.66 ms]); head-only ILD at 90 deg azimuth 1.8 / 4.2 / 6.6
+/ 7.9 / 8.3 dB at 500 / 1 k / 2 k / 4 k / 8 k ([literature 5-15 dB at 4-8 kHz]).
+
+Stock preset (`data/e46m3_stock.json`), `head_model()` output: source = tip y 0.75 m, r 1.0112 m;
+`theta_L = 81.47 deg` (alpha 0.9217, zero 1353.8 Hz), `theta_R = 98.53 deg` (alpha 0.6005, zero
+2077.8 Hz); `ild_head_db` = 0.31 / 0.99 / 2.19 / 3.18 / 3.59 dB at 500 Hz ... 8 kHz.  Both ears are
+already inside the shadow region because the source is 8.5 deg off the median plane — an ILD of
++3.6 dB at 8 kHz is the model's answer for a point source at that azimuth, not the 5-15 dB of a
+90 deg source.
+
+## 9. Realisation
+
+`hrtf_shadow_coeffs(theta, fs)` = bilinear map of `H(s)` (`K = 2 fs`), `y[n] = b0 x[n] + b1 x[n-1]
+- a1 y[n-1]`: unity DC gain, HF gain `alpha(theta)`, pole `|a1| = 0.849`, tracks the analog `H(jw)`
+to 0.01 dB (lit ear) / 0.17 dB at 4 kHz / 0.57 dB at 8 kHz in the deepest shadow (`theta = pi`)
+[measured].  Only the **residual** arrival-time term is applied on top
+(`dtau = tau(theta) + (a/c) cos theta`, 0 for the lit ear, 0.14 us = 0.0067 samples on the
+shadowed ear of the stock preset), because the slice-1 free-field ears already carry the chord
+delay (`dtau` is a 4-tap Lagrange fractional delay).  The head filter is applied to the summed
+ear waveform and separately to each reported component (`tonal`, `pops`, `noise`), so component
+levels still add up to the file.  Linear, causal, no panning, no delay line, no M/S.  Applied
+only when `spacing > 0`: `--ear-spacing 0` skips it (`info.stereo.hrtf.reason`).
+
+## 10. Before / after (pre-master dual-ear, 600 Hz-smoothed and Hann-windowed octave bands)
+
+Octave-band ILD in dB (positive = left louder), pre-master stereo pair before (slice 1) ->
+after (slice 2).  Hann window on the band sums: the render is <1 kHz dominated and an unwindowed
+band sum at 4-8 kHz is mostly leakage from the low orders (it reported e.g. 3.5 -> 0.2 dB at
+4 kHz where the true band ILD rises).  The +600 Hz smooth is ~one auditory filter; on a line
+spectrum the raw per-bin ILD swings with the ground comb.
+
+| render | band | 500 | 1 k | 2 k | 4 k | 8 k | head-only |
+|---|---|---|---|---|---|---|---|
+| `dyno_pull` 1500->8000 rpm, 8 s, f_max 7000 | before | +0.36 | +0.83 | +1.91 | +3.49 | +1.81 | |
+| | after | **+0.57** | **+1.82** | **+3.64** | **+6.76** | **+5.29** | 0.31 / 0.99 / 2.19 / 3.18 / 3.59 |
+| | delta | +0.22 | +0.99 | +1.73 | +3.27 | +3.48 | |
+| 3000 rpm steady, 1.0 s, f_max 12000 | before | +1.35 | +1.72 | +1.74 | +5.57 | -3.84 | |
+| | after | **+1.62** | **+2.76** | **+3.47** | **+8.91** | **-0.25** | head-only (same) |
+| | delta | +0.27 | +1.04 | +1.72 | +3.34 | +3.58 | |
+
+600 Hz-smoothed ILD, same runs: `dyno_pull` before 0.07 / 0.83 / 1.03 / 4.66 / -0.26 ->
+after 0.21 / 1.81 / 3.07 / 7.82 / 3.32 dB; 3000 rpm before -1.98 / 1.72 / 1.81 / 5.35 / -9.17 ->
+after -1.86 / 2.76 / 3.85 / 8.52 / -5.60 dB.  The delta equals the head-only prediction at every
+band (within 0.15 dB), which is the check that the filter does exactly what `head_model()` says.
+
+Broadband (cross-correlation) metrics, pre-master pair then the mastered WAV:
+
+| render | ILD before -> after (dB) | ITD before -> after (samples / us) | ncc |
+|---|---|---|---|
+| `dyno_pull` pre-master | 1.039 -> 1.097 | -7.97 -> -9.85 (-166.0 -> -205.2) | 0.9844 -> 0.9851 |
+| `dyno_pull` mastered | 0.679 -> 0.758 | -8.88 -> -10.78 (-185.1 -> -224.6) | 0.9814 -> 0.9822 |
+| 3000 rpm pre-master | 2.274 -> 2.307 | -3.38 -> -5.33 (-70.5 -> -111.0) | 0.9977 -> 0.9978 |
+| 3000 rpm mastered | 2.203 -> 2.239 | -3.81 -> -5.74 | 0.9952 -> 0.9954 |
+
+The mastered `dyno_pull` ITD before (-8.88 samples / -185.1 us) reproduces slice 1's documented
+-8.87 / -184.8 us, and the mastered band ILDs before (0.04 / 0.82 / 1.93 / 3.74 / 2.04) match
+slice 1 beat for beat: `--no-hrtf` is the slice-1 render.
+
+Reading of these numbers, told straight:
+
+* **The broadband ILD barely moves** (+0.06 dB on the pull) because 95 % of the energy sits
+  below 1 kHz, where the head is acoustically small: the shadow is a >1.5 kHz effect and the
+  per-band ILD at 2-8 kHz is what changes (roughly doubled at 2 kHz, +3.3 dB at 4 kHz and 8 kHz).
+* **Broadband ITD moves by -1.4 to -1.9 samples** (-35 to -40 us) purely from the minimum-phase
+  shadow filter's group delay on the shadowed ear (the explicit arc-delay term is 0.007 samples);
+  the composite (-5.33 samples at 3000 rpm) is the chord ITD 3.57 samples + filter phase 1.9.
+  That is the published model's own total; a pure-delay head model would not do this.
+* **At 3000 rpm the 8 kHz octave ILD is negative** (right louder, -3.84 dB before) because the
+  ground-reflection comb of the two ears puts the right ear in a fringe maximum at 8 kHz.  Slice 1
+  had it too; the head adds its +3.6 dB, so it stays (barely) negative.  A per-band ILD of a
+  single-frequency line spectrum is comb-dominated at 8 kHz and should not be read as a head
+  shadow failure - the 600 Hz smooth (-9.17 -> -5.60) shows the same +3.6 dB shift.
+* **Nothing is clipped**: pre-master pair peak 22.43 -> 22.40 Pa on the pull; the mastered WAV
+  peak guard sits at 0.98 FS.  Head filter linearity is asserted (`max|H(a+b) - H(a) - H(b)| <
+  1e-12`).
+
+## 11. Invariants (re-measured after the final code state)
+
+`sweep --preset data/e46m3_stock.json --schedule idle --rpm 1500 --dur 0.12 --fmax 1200
+--no-noise --no-overrun --quiet` (5761 samples):
+
+| flags | sha256 | note |
+|---|---|---|
+| default (stereo + head) | `86366d5e...3e4b6aee` | identical on two runs (deterministic) |
+| `--no-hrtf` | `66e5f3b8...f54876a3` | differs from default: the head is active by default |
+| `--raw-pa --mono` | `779d5f02...59ca7bef` | == `RAW_PA_SHA256` in `tests/test_master.py` (unchanged) |
+| `--ear-spacing 0` | `e1604794...f20073` | channels bit-identical, head skipped |
+| `--mono` / `--no-stereo --hrtf` | `b315a01d...ea472b` | one channel, head off |
+
+## 12. Known model error, and what is left
+
+The head angle comes from one direction — the nearest tailpipe tip — whereas each ear signal is a
+coherent sum of four tips, the intake mouth and the Miki ground paths.  For the stock layout the
+far bank (1.51 / 1.65 m away) is at 33.5 / 31.2 deg from the left ear axis but 146.5 / 148.8 deg
+from the right ear axis, i.e. behind the head where alpha clamps to 0.1.  Weighting the four tips
+by 1/r gives an effective alpha of 1.28 (left) and 0.38 (right) — a head ILD near 8.7-10.5 dB at
+HF instead of the delivered 3.6 dB [estimated].  So slice 2 is the physically correct answer for
+a point source at 8.5 deg azimuth and a **conservative lower bound** for the real two-bank layout.
+Per-path head filtering is the follow-up and needs a per-source decomposition of the ear signal,
+which the current synthesis path does not carry.  Pinna, torso and elevation cues are absent by
+construction (rigid sphere).  Details and the other limitations: `docs/research/hrtf_notes.md`.

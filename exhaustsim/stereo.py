@@ -1,4 +1,4 @@
-"""True dual-ear stereo observer (EngineLab Realism Upgrade 5, slice 1).
+"""True dual-ear stereo observer (EngineLab Realism Upgrade 5, slices 1-2).
 
 There is no panning and no artificial width: the observer is a pair of ears
 ``EAR_SPACING_M`` apart around the preset's mic position, and EACH ear is
@@ -8,6 +8,15 @@ directivity angle ``cos_d1`` / ``cos_d2`` (``ka`` directivity in
 ``exterior.py``) and its own Miki porous-asphalt ground reflection (image
 source at ``z = -z_tip``).  The two ears therefore differ only because the
 physics of the two observer positions differ.
+
+Slice 2 adds the head itself: a rigid-sphere diffraction model (Brown & Duda
+1998, eqs 2-5) gives each ear its own head-shadow low-pass and Woodworth
+arrival time, so the far ear is shadowed above ~1.5 kHz the way a real head
+does it.  It is a linear per-ear correction on top of the free-field ear
+signal (``apply_head_pair``), not a pan: see the "spherical-head" section
+below.  With ``--no-hrtf`` the stereo render is the slice-1 free-field pair;
+with ``spacing == 0`` there is no interaural baseline, hence no head, and the
+two channels stay bit-identical.
 
 How it works: the ear is a lateral move of the observer, i.e. a change of
 ``sim.mic.offset`` by ``-spacing/2`` (left) and ``+spacing/2`` (right).  Every
@@ -24,6 +33,7 @@ positions, solved once each (in parallel threads when available).
 from __future__ import annotations
 
 import copy
+import math
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -33,6 +43,14 @@ from .geometry import observer_tails
 
 EAR_SPACING_M = 0.18          # [literature] mean human interaural distance (head width)
 C_AMB = 343.0                 # [literature] speed of sound at 20 C
+
+# ---- spherical-head (HRTF) model constants --------------------------------
+# All three are the published Brown & Duda (1998) values for an adult head [],
+# none of them was fitted to this simulator.
+HEAD_RADIUS_M = 0.0875        # [literature] mean adult head radius (Brown & Duda 1998; Kuhn 1977)
+HRTF_ALPHA_MIN = 0.1          # [literature] Brown & Duda eq (5) high-frequency shadow floor
+HRTF_THETA_MIN_DEG = 150.0    # [literature] Brown & Duda eq (5) shadow-edge angle
+HRTF_BANDS_HZ = (500.0, 1000.0, 2000.0, 4000.0, 8000.0)   # report bands
 
 
 # ---------------------------------------------------------------------------
@@ -102,6 +120,285 @@ def ear_geometries(params, spacing=EAR_SPACING_M, c_amb=C_AMB, fs=48000):
     out["itd_range_samples"] = [min(t["itd_samples"] for t in out["tips"]),
                                 max(t["itd_samples"] for t in out["tips"])]
     return out
+
+
+# ---------------------------------------------------------------------------
+# Upgrade 5 slice 2: spherical-head (HRTF) interaural model
+# ---------------------------------------------------------------------------
+# The slice-1 ears are two free-field points: their only difference is the
+# straight-line geometry (r/c delay, 1/r level, mouth directivity, ground
+# reflection), so the predicted ILD stays at the 1/r value (0.2 - 0.7 dB) at
+# every frequency.  A real head is an acoustic obstacle: above ~1.5 kHz it
+# shadows the far ear, and the interaural delay follows the Woodworth arc
+# delay around the sphere rather than the straight chord.  Slice 2 adds that
+# physics as a linear per-ear correction on top of the slice-1 waveform.
+#
+# Model - Brown & Duda, "A structural model for binaural sound synthesis",
+# IEEE Trans. Speech Audio Process. 6(5), 1998 (the rigid-sphere structural
+# model: interaural arrival time, first-order head-shadow filter, and the
+# high-frequency gain alpha(theta) interpolated to alpha_min) for a rigid
+# sphere of radius a = HEAD_RADIUS_M:
+#
+#   w0 = c / a
+#   H(s, theta) = (1 + alpha s / (2 w0)) / (1 + s / (2 w0))
+#   alpha(theta) = (1 + alpha_min/2) + (1 - alpha_min/2) cos(pi min(theta/theta_min, 1))
+#   tau(theta) = -(a/c) cos theta                 for theta <= pi/2
+#              =  (a/c) (theta - pi/2)            for theta >  pi/2
+#
+# ``theta`` is the angle at the head centre between the source direction and
+# THAT ear's own axis: theta = 0 is a source straight out along the ear axis
+# (that ear is the bright spot: alpha(0) = 2 = +6 dB high-frequency gain),
+# theta = pi/2 is the median plane (alpha = 0.757 = -2.4 dB, the shadow starts
+# at theta_flat = 77.5 deg where alpha = 1), theta >= theta_min = 150 deg is
+# the shadow proper (alpha = alpha_min = 0.1 = -20 dB, clamped there for the
+# rest of the back of the head).  The pole of H sits at
+# f_p = c/(pi a) = 1.25 kHz, so the shadow turns on about there; |H| -> alpha
+# asymptotically.  The arrival-time tau(theta) is the Woodworth arrival time: the
+# interaural difference of the two ears is (a/c)(phi + sin phi) for a source
+# at azimuth phi from the median plane, which at phi = 90 deg is 0.656 ms =
+# 31.5 samples at 48 kHz - the literature value for a human head, and 25%
+# more than the straight chord (spacing/c = 0.525 ms) the slice-1 geometry
+# gives.
+#
+# How it is applied: the slice-1 ear waveform is a free-field pressure at the
+# ear point, so the head model multiplies it by
+#
+#     C(w) = H(jw, theta_ear) * exp(-j w * dtau),
+#     dtau = tau(theta) + (a/c) cos(theta)
+#
+# where dtau removes the part of the eq (2) delay that the straight-line
+# geometry already contains (a free-field ear of radius a leads the head centre
+# by (a/c) cos theta).  dtau is exactly 0 on the lit side (theta <= pi/2) and
+# rises to (a/c)(pi/2 - 1) = 0.145 ms at theta = pi (the far-ear arc delay
+# beyond the chord).  Because H -> 1 and dtau -> 0 for ka << 1 (f << 625 Hz),
+# the slice-1 low-frequency ITD/ILD are left exactly as the geometry produced
+# them; the head only acts where a head physically acts.
+#
+# The direction is that of the dominant (nearest) tailpipe tip [approximation]:
+# the ear channel is the coherent sum of both banks' tips, their ground paths,
+# the intake mouth and the block radiation, whose azimuths differ.  The
+# nearest tip carries most of the energy (1/r^2) and sets the sign and size of
+# the interaural cue; docs/research/hrtf_notes.md quantifies the sensitivity
+# to that choice.
+def head_direction(params):
+    """Direction (x forward, y lateral, z up) from the head centre to the
+    dominant (nearest) tailpipe tip, and the tip's range."""
+    mic = params.get("sim", {}).get("mic", {})
+    tp = params.get("exhaust", {}).get("tailpipe", {})
+    y0 = float(mic.get("offset", 0.0))
+    near = min(observer_tails(params, y_mic=y0), key=lambda t: t["r"])
+    d_mic = float(mic.get("dist", 1.0))          # m behind the tip plane
+    z_mic = float(mic.get("height", 0.35))
+    z_tip = float(tp.get("z_tip", z_mic))
+    dy = float(near["y"]) - y0
+    dz = z_tip - z_mic
+    r = math.sqrt(d_mic ** 2 + dy ** 2 + dz ** 2)
+    return {"side": int(near["side"]), "y_m": float(near["y"]), "r_m": r,
+            "unit": (d_mic / r, dy / r, dz / r)}
+
+
+def head_angles(params, spacing=EAR_SPACING_M):
+    """(theta_left, theta_right) [rad] angle of incidence at each ear.
+
+    The listener faces the car from behind, so the interaural axis is the
+    preset's lateral axis: the left ear's axis is -y and the right ear's +y.
+    The angle is measured between the head-centre-to-source direction and
+    that ear's axis, so a source on the listener's left gives theta_left <
+    pi/2 < theta_right (the right ear is the shadowed one).
+    """
+    ux, uy, uz = head_direction(params)["unit"]
+    c_l = max(-1.0, min(1.0, -uy))
+    c_r = max(-1.0, min(1.0, +uy))
+    return math.acos(c_l), math.acos(c_r)
+
+
+def hrtf_alpha(theta):
+    """Brown & Duda (1998) head-shadow filter: high-frequency gain of the filter.
+
+    alpha(theta) = (1 + a_min/2) + (1 - a_min/2) cos(pi * min(theta/theta_min, 1))
+    = alpha(0) = 2 (+6 dB, the bright spot at the illuminated point of the
+    sphere), alpha(pi/2) = 0.757 (-2.4 dB), alpha(theta_min = 150 deg) =
+    alpha_min = 0.1 (-20 dB), and alpha_min for theta > theta_min (the back of
+    the head stays the deepest shadow: min(theta/theta_min, 1) is clamped).
+    """
+    th = float(theta)
+    th_min = math.radians(HRTF_THETA_MIN_DEG)
+    if th <= 0.0:
+        return 2.0
+    if th >= th_min:
+        return HRTF_ALPHA_MIN
+    return (1.0 + 0.5 * HRTF_ALPHA_MIN
+            + (1.0 - 0.5 * HRTF_ALPHA_MIN) * math.cos(math.pi * th / th_min))
+
+
+def hrtf_woodworth_delay(theta, a=HEAD_RADIUS_M, c_amb=C_AMB):
+    """Brown & Duda (1998) interaural arrival time at the ear surface relative
+    to the head centre [s]; negative = that ear leads.
+
+    Lit side (theta <= pi/2): -(a/c) cos theta, the straight chord.  Shadow
+    side: the wave creeps round the sphere, (a/c)(theta - pi/2).  The
+    interaural difference is the Woodworth ITD (a/c)(phi + sin phi).
+    """
+    th = float(theta)
+    if th <= 0.5 * math.pi:
+        return -(a / c_amb) * math.cos(th)
+    return (a / c_amb) * (th - 0.5 * math.pi)
+
+
+def hrtf_delay_correction(theta, a=HEAD_RADIUS_M, c_amb=C_AMB):
+    """Arrival-time difference [s] the head model adds on top of the free-field
+    ear delay the slice-1 geometry already renders.
+
+    0 for theta <= pi/2 (the free-field ear leads by exactly -(a/c) cos theta),
+    (a/c)(theta - pi/2 + cos theta) on the shadow side: up to 0.145 ms at
+    theta = pi.  Always >= 0.
+    """
+    th = float(theta)
+    return hrtf_woodworth_delay(th, a, c_amb) + (a / c_amb) * math.cos(th)
+
+
+def hrtf_shadow_coeffs(theta, fs=48000, a=HEAD_RADIUS_M, c_amb=C_AMB):
+    """Bilinear-transform coefficients (b0, b1, a1) of the head-shadow filter.
+
+    y[n] = b0 x[n] + b1 x[n-1] - a1 y[n-1]   (a1 is the *negated* feedback
+    coefficient, the same convention as master.py's shelf).  H(s) is
+    mapped with s = 2 fs (1 - z^-1)/(1 + z^-1): pole at f_p = c/(pi a) =
+    1.25 kHz (|a1| = 0.849 < 1 for every alpha), DC gain 1, high-frequency
+    gain alpha.
+    """
+    alpha = hrtf_alpha(theta)
+    beta = 2.0 * c_amb / a                    # 2 w0 [rad/s], eq (3)-(4)
+    k = 2.0 * fs
+    den = beta + k
+    return (beta + alpha * k) / den, (beta - alpha * k) / den, (beta - k) / den
+
+
+def hrtf_response(theta, f, a=HEAD_RADIUS_M, c_amb=C_AMB):
+    """Continuous-time head-shadow response H(j 2 pi f, theta) (no delay)."""
+    alpha = hrtf_alpha(theta)
+    w0 = c_amb / a
+    s = 2j * math.pi * float(f)
+    return (1.0 + alpha * s / (2.0 * w0)) / (1.0 + s / (2.0 * w0))
+
+
+def hrtf_iir_response(theta, f, fs=48000, a=HEAD_RADIUS_M, c_amb=C_AMB):
+    """Frequency response of the digital (bilinear) filter actually applied."""
+    b0, b1, a1 = hrtf_shadow_coeffs(theta, fs, a, c_amb)
+    z1 = complex(math.cos(2.0 * math.pi * f / fs), -math.sin(2.0 * math.pi * f / fs))
+    return (b0 + b1 * z1) / (1.0 + a1 * z1)
+
+
+def _lagrange_weights(nu, n=4):
+    """Cubic (4-tap) Lagrange weights for a delay of nu in [0, 1) samples."""
+    w = []
+    for i in range(n):
+        p = 1.0
+        for j in range(n):
+            if i != j:
+                p *= (float(nu) - j) / float(i - j)
+        w.append(p)
+    return w
+
+
+def apply_head_shadow(x, fs, theta, delay_corr_s=0.0, a=HEAD_RADIUS_M, c_amb=C_AMB):
+    """Apply the spherical-head correction to one ear's free-field waveform.
+
+    Head-shadow IIR (Brown & Duda rigid-sphere filter, causal, unity DC gain) followed by
+    the Woodworth arc-delay correction ``delay_corr_s`` (4-tap Lagrange
+    fractional delay).  Linearity: filtering a sum equals the sum of the
+    filtered parts.
+    """
+    x = np.asarray(x, float)
+    n = len(x)
+    b0, b1, a1 = hrtf_shadow_coeffs(theta, fs, a, c_amb)
+    y = np.empty(n, float)
+    z = 0.0
+    for i in range(n):
+        xi = float(x[i])
+        yi = b0 * xi + z
+        z = b1 * xi - a1 * yi
+        y[i] = yi
+    d = float(delay_corr_s) * fs
+    if d > 1e-6:
+        m = int(math.floor(d))
+        nu = d - m
+        out = np.zeros(n, float)
+        if nu < 1e-9:
+            if m < n:
+                out[m:] = y[:n - m]
+        else:
+            w = _lagrange_weights(nu)
+            for k in range(4):
+                s = m + k
+                if s < n and w[k] != 0.0:
+                    out[s:] += w[k] * y[:n - s]
+        y = out
+    return y
+
+
+def head_model(params, spacing=EAR_SPACING_M, fs=48000, c_amb=C_AMB, a=HEAD_RADIUS_M):
+    """Documented per-ear head-model constants (for the manifest / docs).
+
+    ``enabled`` is False when ``spacing == 0``: with the two ears at the same
+    point there is no interaural axis, hence no head, and the channels stay
+    bit-identical.
+    """
+    spacing = float(spacing)
+    enabled = spacing > 0.0
+    d = head_direction(params)
+    th_l, th_r = head_angles(params, spacing)
+    f_pole = c_amb / (math.pi * a)
+    info = {
+        "enabled": bool(enabled),
+        "model": "rigid-sphere head shadow, Brown & Duda 1998",
+        "head_radius_m": a, "alpha_min": HRTF_ALPHA_MIN,
+        "theta_min_deg": HRTF_THETA_MIN_DEG, "c_amb": c_amb,
+        "source": {"side": d["side"], "y_m": d["y_m"], "r_m": d["r_m"]},
+        "ear_axis": "lateral (left = -y, right = +y)",
+        "pole_hz": f_pole,
+        "ears": {},
+    }
+    for name, th in (("left", th_l), ("right", th_r)):
+        alpha = hrtf_alpha(th)
+        b0, b1, a1 = hrtf_shadow_coeffs(th, fs, a, c_amb)
+        tau_bd = hrtf_woodworth_delay(th, a, c_amb)
+        tau_ff = -(a / c_amb) * math.cos(th)
+        dtau = hrtf_delay_correction(th, a, c_amb)
+        info["ears"][name] = {
+            "theta_rad": th, "theta_deg": math.degrees(th),
+            "alpha": alpha, "hf_gain_db": 20.0 * math.log10(alpha),
+            "zero_hz": f_pole / alpha,
+            "tau_woodworth_us": tau_bd * 1e6,
+            "tau_freefield_us": tau_ff * 1e6,
+            "delay_corr_us": dtau * 1e6, "delay_corr_samples": dtau * fs,
+            "b": [b0, b1], "a": [1.0, a1],
+            "h_db": {str(int(f)): round(20.0 * math.log10(abs(
+                        hrtf_iir_response(th, f, fs, a, c_amb))), 3)
+                     for f in HRTF_BANDS_HZ},
+        }
+    info["ild_head_db"] = {
+        str(int(f)): round(info["ears"]["left"]["h_db"][str(int(f))]
+                           - info["ears"]["right"]["h_db"][str(int(f))], 3)
+        for f in HRTF_BANDS_HZ}
+    return info
+
+
+def apply_head_pair(pair, params, spacing=EAR_SPACING_M, fs=48000,
+                    c_amb=C_AMB, a=HEAD_RADIUS_M):
+    """Apply the head model to a ``(left, right)`` pair of ear waveforms.
+
+    Returns ``(out, info)``.  With ``spacing == 0`` the pair is returned
+    unchanged (bit-identical channels): no interaural baseline, no head.
+    """
+    info = head_model(params, spacing, fs, c_amb, a)
+    out = [np.asarray(x, float) for x in pair]
+    if not info["enabled"]:
+        return out, info
+    for k, name in enumerate(("left", "right")):
+        e = info["ears"][name]
+        out[k] = apply_head_shadow(out[k], fs, e["theta_rad"],
+                                   e["delay_corr_us"] * 1e-6, a, c_amb)
+    return out, info
 
 
 # ---------------------------------------------------------------------------
