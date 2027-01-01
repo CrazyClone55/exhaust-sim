@@ -48,6 +48,7 @@ def engine_from_dict(d: dict) -> EngineParams:
         T_evo_part=d.get("T_evo_part_K", 650.0),
         T_part_rpm_gain=d.get("T_part_rpm_gain", 0.0),
         source_flow=d.get("source_flow", "clip"),
+        source_model=d.get("source_model", "cylinder0d"),
         p_back_bar=d.get("p_back_bar", 0.08),
         ve_curve=[tuple(x) for x in d.get("ve_curve", [[1000, 0.85], [4000, 1.0], [8000, 0.95]])],
         ve_peak=d.get("ve_peak", 1.0),

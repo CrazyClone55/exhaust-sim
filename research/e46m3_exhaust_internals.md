@@ -739,6 +739,24 @@ pressure trace (the deferred two-way 0-D cylinder), and nothing here can choose 
 clip and net without it.  Retuning `idle_load_floor`/`T_evo_part` to restore 68.8 dBA
 would be fitting to the anchor and was not done.
 
+**Follow-up (2027-01-01, EngineLab Upgrade 1 first slice — shipped).**  The one-way 0-D
+cylinder of `docs/research/enginelab_upgrade1_notes.md` replaces the placeholder pulse as the
+default (`source_model="cylinder0d"`), so the defect above is closed at the source:
+at 749.3 rpm / 1.0 the pulse moves 0.01 dB in `|U12|/|U6|` between dphi 0.25 and 0.02 (870/0:
+0.09 dB) and the rel-k6 errors are k12 **+5.4** (was +11.7 → +5.8), k18 +3.1, k15 −3.8,
+k9 −23.2, `|g6|` 108.2 dB vs measured 109.9.  `p_evo` is now a cylinder state: 3.25 bar at
+749.3/1.0, 5.91 at 6000/1.0, 0.817 at 870/0 (still below `p_port` 1.013 — so **no idle
+blowdown is confirmed**, the event is piston pumping + reversion), 1.23 at 8000/0 (blowdown on
+high-rpm overrun).  The idle anchor is therefore 55.41 dBA (clip) / 75.05 dBA (net) against
+the measured 63.5; the 68.79 dBA of the table above was the artifact.  Split is 7.69 dB (in the
+6–12 gate); `corr(rpm, dBA)` 0.440 still fails — the open item is the two-way coupling (valve
+driven by the live boundary-cell pressure), plus the intake side (residual is added on top of
+the VE charge).  The `tests/test_pulse.py` §4 low-rpm xfail is retired.  Downstream: the trapped
+mass carries the residual gas (+3.7 % / +5.4 % exhaust mdot at 6000 / 7000 WOT, T_port 1150 /
+1172 K), which moves the broadband `p_rms` target 94.7 → 95.7 dB, f_pk 197 → 203 / 216 → 233 Hz
+and the 7000 rpm WOT tonal-broadband gap 8.44 → 5.94 dB (6000 stays at 12.4 dB); the broadband
+law was not refitted and those 7000 rpm gates are one `xfail(strict=False)` test.
+
 **Verdict.**  No model change.  The model's k12 = k6 at 749.3 rpm is a discretisation
 artifact (dt/tau = 0.5 at the capped-port TDC, rectified by `clip`), not a through/cavity
 coupling error; the network already puts k12 4.4 dB below k6.  The residual +5.8/+3.4 dB
@@ -768,7 +786,8 @@ No fitting: the values were fixed a priori inside the ±15–35 mm window of the
 3. Packing mass, density and thickness: unpublished (`docs/provenance.md` gap).
 4. Corsa RSC side-chamber volume and neck: unpublished, so the RSC variant is not in the ladder.
 5. Rear-silencer shell wall (1.0 mm) and aftermarket envelopes (210 × 180, 180 × 130): `[assumed]`.
-6. Low-load cylinder state: the one-way pulse has `p_evo < p_port` at idle (0.406 bar), so the
-   exhaust event is piston pumping, not a blowdown; the shipped idle level is a grid artifact
-   (§7.9). Needs a measured/literature EVO pressure or the two-way 0-D cylinder (deferred
-   `feat/enginelab-dynamics-and-mastering` item 1, `docs/TODO.md`).
+6. Low-load cylinder state: the 0-D cylinder (shipped, §7.9 follow-up) confirms `p_evo` 0.817
+   bar < `p_port` at idle, so the event is piston pumping + reversion, not blowdown; the idle
+   anchor is 55.41 dBA (clip) vs the measured 63.5. Still needs the two-way coupling (valve at
+   the live TD boundary pressure) and an intake side (residual displacing fresh charge), not a
+   retune — `docs/research/enginelab_upgrade1_notes.md`, `docs/TODO.md`.

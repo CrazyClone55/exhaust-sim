@@ -268,28 +268,29 @@ def test_source_grid_converges_above_3000_rpm():
         assert abs(a - b) < 0.5, f"{rpm:.0f} rpm: |U12|/|U6| {a:+.2f} vs {b:+.2f} dB"
 
 
-def test_low_rpm_clip_rectifies_the_tdc_grid_ringing():
-    """At 749.3 rpm the period-2 ringing of the RK2 step near TDC is invisible
-    in the net flow but `source_flow='clip'` turns it into a positive lobe,
-    which lifts |U6| and flattens the harmonic envelope (S7.9)."""
-    clip, _ = _u_ratio(_eng(dphi=0.25, source_flow="clip"), 749.3)
-    net, _ = _u_ratio(_eng(dphi=0.25, source_flow="net"), 749.3)
-    assert clip - net > 3.0, f"clip {clip:+.2f} vs net {net:+.2f} dB"
-    net2, _ = _u_ratio(_eng(dphi=0.02, source_flow="net"), 749.3)
-    assert abs(net - net2) < 0.5, f"net flow not converged: {net:+.2f} vs {net2:+.2f} dB"
+def test_low_rpm_clip_rectifies_the_legacy_placeholder_pulse_only():
+    """S7.9 artefact, kept on record for the legacy placeholder pulse: at
+    749.3 rpm the period-2 RK2 ringing near TDC is invisible in the net flow
+    but `source_flow='clip'` turns it into a positive lobe (+3.9 dB on
+    |U12|/|U6|).  The 0-D cylinder source (the shipped default) has no such
+    ringing: clip and net agree to < 1.5 dB (Upgrade 1, docs/research/
+    enginelab_upgrade1_notes.md)."""
+    clip, _ = _u_ratio(_eng(source_model="legacy", dphi=0.25, source_flow="clip"), 749.3)
+    net, _ = _u_ratio(_eng(source_model="legacy", dphi=0.25, source_flow="net"), 749.3)
+    assert clip - net > 3.0, f"legacy clip {clip:+.2f} vs net {net:+.2f} dB"
+    net2, _ = _u_ratio(_eng(source_model="legacy", dphi=0.02, source_flow="net"), 749.3)
+    assert abs(net - net2) < 0.5, f"legacy net flow not converged: {net:+.2f} vs {net2:+.2f} dB"
+    c0, _ = _u_ratio(_eng(dphi=0.25, source_flow="clip"), 749.3)
+    n0, _ = _u_ratio(_eng(dphi=0.25, source_flow="net"), 749.3)
+    assert abs(c0 - n0) < 1.5, f"cylinder0d clip {c0:+.2f} vs net {n0:+.2f} dB"
 
 
-@pytest.mark.xfail(strict=False, reason=(
-    "Low-rpm source not grid-converged (S7.9): at 749/870 rpm the valve port "
-    "area is capped at TDC and dt/tau ~ 0.5 at dphi=0.25, so RK2 rings at the "
-    "step Nyquist (mdot alternates +-0.036 kg/s at 340-380 deg; converged "
-    "0.0009 kg/s) and source_flow='clip' rectifies it into a spurious lobe "
-    "(udot mean 0.037 vs 0.005 m3/s).  |U12|/|U6| moves 6 dB between dphi 0.25 "
-    "and 0.02 and |U6| 3.6 dB.  Fixing it moves the idle anchor 87.72/68.79 -> "
-    "51.9 (fine clip) or 79.3 dBA (net) because the idle EVO pressure is a "
-    "placeholder (p_evo < p_port); the real fix is the two-way 0-D cylinder. "
-    "Not tuned; see docs/recalibration.md newest section and docs/TODO.md."))
 def test_low_rpm_source_is_grid_converged():
+    """Both low-rpm points are grid-converged with the 0-D cylinder source
+    (the S7.9 xfail is retired): |U12|/|U6| moves 0.01 dB at 749.3 / 1.0 and
+    0.09 dB at 870 / 0 between dphi 0.25 and 0.02.  The valve exchange is
+    sub-stepped at ETA_CFL = 0.04 of the acoustic residence time and the
+    pressure-limited clamp stops the nozzle chattering across p_port."""
     for rpm, load in ((749.3, 1.0), (870.0, 0.0)):
         a, _ = _u_ratio(_eng(dphi=0.25), rpm, load)
         b, _ = _u_ratio(_eng(dphi=0.02), rpm, load)

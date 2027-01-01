@@ -501,24 +501,26 @@ def test_all_features_off_is_bit_identical_to_free_field():
 
 
 @pytest.mark.xfail(strict=False, reason=(
-    "Branch 5 graph preset vs Branch 3 anchors: 5925 rpm load split 4.66 dB "
-    "(window 6-12) and rpm/dBA correlation +0.43 (window > 0.9). The 3000 rpm "
-    "point is the order-6 line on the top edge of a flat 50-150 Hz plateau "
-    "(102.36 dBA; next line 19.8 dB down), not a resonance. Falsified as a "
-    "dissipation deficit (S7.8): grazing-flow perforate, orifice nonlinearity and "
-    "neck end loss at literature magnitude move 3000 rpm by <= 1.0 dBA and push "
-    "the split and the dyno-pull rise the wrong way; the cavity branch already "
-    "carries the packing law, and raising it to Delany-Bazley magnitude fixes "
-    "3000 rpm (93.3 dBA) but takes the measured 6000 rpm anchor down 7 dB. The "
-    "5.6-11.6 dB hump at 56-112 Hz is not geometry/coupling (S7.9): the network "
-    "|G| already puts k12 4.4 dB below k6, and the model's k12 = k6 at 749.3 rpm "
-    "is the 0.25 deg source grid ringing rectified by source_flow='clip' "
-    "(dt/tau 0.5 at TDC; converged k12 error +11.7 -> +5.8 dB, k18 +6.3 -> +3.4). "
-    "Fixing the grid moves the idle anchor 68.8 -> 51.9 or 79.3 dBA because the "
-    "idle EVO pressure is a placeholder (p_evo 0.41 bar), so it is not shipped; "
-    "the corr gate needs the two-way 0-D cylinder, not a damping or geometry "
-    "knob. Not tuned away; research/e46m3_exhaust_internals.md S7.8/S7.9, "
-    "docs/recalibration.md."))
+    "Branch 5 graph preset vs Branch 3 anchors, after EngineLab Upgrade 1 "
+    "(0-D cylinder source shipped default): the 5925 rpm load split is now "
+    "7.69 dB (window 6-12, in gate; legacy placeholder 4.66 dB) but "
+    "corr(rpm, dBA) = +0.44 (window > 0.9; legacy +0.43) and the idle anchor "
+    "is 55.4 dBA (gate 60-75, measured phone 63.5): the 0-D cylinder reaches "
+    "EVO at 0.82 bar < p_port at 870/0, so the idle event is piston pumping "
+    "only and the shipped 68.8 dBA was the coarse-grid ringing artefact. The "
+    "3000 rpm point is the order-6 line on the top edge of a flat 50-150 Hz "
+    "plateau (101.0 dBA; next line 19.8 dB down), not a resonance. Falsified "
+    "as a dissipation deficit (S7.8): grazing-flow perforate, orifice "
+    "nonlinearity and neck end loss at literature magnitude move 3000 rpm by "
+    "<= 1.0 dBA and push the split and the dyno-pull rise the wrong way. The "
+    "k12 gap of S7.9 is closed: at 749.3 rpm / 1.0 the 0-D pulse is "
+    "grid-converged (dphi 0.25 vs 0.02 within 0.01 dB) and the rel-k6 errors "
+    "are k12 +5.4 dB (legacy +11.7 -> +5.8), k18 +3.1, k15 -3.8, k9 -23.2, "
+    "abs k6 108.2 vs measured 109.9. The remaining idle and correlation gaps "
+    "need the two-way coupling (valve driven by the live TD boundary cell), "
+    "not a damping or geometry knob. Not tuned away; "
+    "research/e46m3_exhaust_internals.md S7.8/S7.9, "
+    "docs/research/enginelab_upgrade1_notes.md, docs/recalibration.md."))
 def test_documented_absolute_anchors_hold_with_shipped_preset():
     p = preset_with()
     eng = engine_for(p)

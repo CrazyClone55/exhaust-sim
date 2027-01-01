@@ -59,6 +59,11 @@ class EngineParams:
     fuel_ratio: float = 1.06     # exhaust mass / air mass
     idle_load_floor: float = 0.22  # residual charge fraction at zero load
     source_flow: str = "clip"
+    # Exhaust source model: "cylinder0d" is the 0-D finite cylinder chamber
+    # (EngineLab Upgrade 1: compression, combustion, blowdown/pumping pulse and
+    # EVO pressure emerge from the cylinder state); "legacy" is the placeholder
+    # one-way blowdown event with a load-scaled p_evo.
+    source_model: str = "cylinder0d"
     T_part_rpm_gain: float = 0.0   # how much the part-load EGT floor rises with rpm
                                    # (crushing flow keeps the gas hot at high rpm)
 
@@ -209,7 +214,14 @@ def exhaust_pulse(eng: EngineParams, rpm: float, load: float):
       mdot : ndarray kg/s leaving the cylinder into the port
       mdot_mean_cycle : kg per 720 deg-cycle for one cylinder
       T_port, p_port : port conditions used
+
+    With ``eng.source_model == "cylinder0d"`` the pulse comes from the 0-D
+    finite cylinder chamber (:mod:`exhaustsim.cylinder0d`); its ``phi`` is
+    absolute crank angle (0 = firing TDC) over the exhaust valve event.
     """
+    if getattr(eng, "source_model", "legacy") == "cylinder0d":
+        from . import cylinder0d
+        return cylinder0d.cylinder_cycle(eng, rpm, load)
     gamma = eng.gamma
     cv_ = ph.cv(gamma)
     rpm = max(float(rpm), 100.0)
@@ -354,6 +366,24 @@ def bank_tdc(eng: EngineParams):
     return tdc_deg, cyl_amp, tdc_b_deg, cyl_amp_b
 
 
+def _scatter_grid(phi, x, dphi, N, w=None):
+    """Place a sampled pulse onto the uniform 720 deg grid (step ``dphi``).
+
+    Area-conserving: every sample carries its own crank width ``w`` (default
+    ``dphi``), so the value in a bin is ``sum(x*w)/dphi`` -- the mean of the
+    pulse over that bin.  The result does not depend on the pulse grid: a
+    legacy 0.25 deg pulse reproduces the old point-scatter exactly, and a
+    converged (much finer) pulse is averaged instead of aliased/summed.
+    """
+    phi = np.asarray(phi, float)
+    x = np.asarray(x, float)
+    w = np.broadcast_to(np.asarray(dphi if w is None else w, float), x.shape)
+    idx = np.floor(np.mod(phi, 720.0) / dphi + 1e-9).astype(int) % N
+    num = np.zeros(N)
+    np.add.at(num, idx, x * w)
+    return num / dphi
+
+
 def bank_source(eng: EngineParams, rpm: float, load: float):
     """Exhaust volume-velocity source of one cylinder bank.
 
@@ -371,12 +401,9 @@ def bank_source(eng: EngineParams, rpm: float, load: float):
     dphi = eng.dphi
     N = int(round(720.0 / dphi))
     phi = np.arange(N) * dphi
-    udot = np.zeros(N)
-    mdot = np.zeros(N)
-    ang = np.mod(pulse["phi"], 720.0)
-    idx = np.round(ang / dphi).astype(int) % N
-    np.add.at(udot, idx, pulse["udot"])
-    np.add.at(mdot, idx, pulse["mdot"])
+    w_p = pulse.get("dphi", dphi)
+    udot = _scatter_grid(pulse["phi"], pulse["udot"], dphi, N, w_p)
+    mdot = _scatter_grid(pulse["phi"], pulse["mdot"], dphi, N, w_p)
 
     # the other bank: same construction, its own firing-order positions.  With
     # d_deg = d_amp = 0 these sit exactly 120 deg crank (2 firing slots) from
@@ -471,6 +498,9 @@ def exhaust_pulse_batch(eng: EngineParams, rpm, load):
     """
     rpm = np.maximum(np.asarray(rpm, float).ravel(), 100.0)
     load = np.asarray(load, float).ravel()
+    if getattr(eng, "source_model", "legacy") == "cylinder0d":
+        from . import cylinder0d
+        return cylinder0d.cylinder_cycle_batch(eng, rpm, load)
     B = rpm.size
     gamma = eng.gamma
     cv_ = ph.cv(gamma)
@@ -588,11 +618,10 @@ def bank_source_batch(eng: EngineParams, rpm, load, pulse=None):
     N = int(round(720.0 / dphi))
     udot = np.zeros((B, N))
     mdot_g = np.zeros((B, N))
-    ang = np.mod(pulse["phi"], 720.0)
-    idx = np.round(ang / dphi).astype(int) % N
+    w_p = pulse.get("dphi", dphi)
     for b in range(B):
-        np.add.at(udot[b], idx[b], pulse["udot"][b])
-        np.add.at(mdot_g[b], idx[b], pulse["mdot"][b])
+        udot[b] = _scatter_grid(pulse["phi"][b], pulse["udot"][b], dphi, N, w_p)
+        mdot_g[b] = _scatter_grid(pulse["phi"][b], pulse["mdot"][b], dphi, N, w_p)
     spec = np.fft.rfft(udot, axis=1) * 2.0 / N
     spec[:, 0] = 0.0
     tdc_deg, cyl_amp, tdc_b_deg, cyl_amp_b = bank_tdc(eng)

@@ -365,6 +365,11 @@ def test_non_topology_preset_hash_is_unchanged():
     Delany-Bazley sleeve resistance x cavity compliance below the 86 Hz knee,
     DB plane-wave above); the legacy chain routes its packing loss through the
     same law, so the digest moved again for that reason alone.
+    27913303… after EngineLab Upgrade 1 made the one-way 0-D cylinder the
+    default source (engine.source_model="cylinder0d", exhaustsim/cylinder0d.py):
+    the nissan preset carries no source_model, so it inherits the new default
+    and its p_evo / T_port / pulse shape now come from the cylinder state.
+    Nothing in the legacy chain (geometry, network, packing) changed.
     """
     preset = ROOT / "data" / "nissan_vq35de_350z_stock.json"
     env = {"PYTHONPATH": str(ROOT), "PATH": "/usr/local/bin:/usr/bin:/bin"}
@@ -372,7 +377,7 @@ def test_non_topology_preset_hash_is_unchanged():
         [sys.executable, "-m", "exhaustsim", "analyze", "--preset", str(preset),
          "--rpm", "6000", "--load", "1.0"], cwd=str(ROOT), env=env)
     h = hashlib.sha256(out).hexdigest()
-    assert h == "ad3fe2a57a7ec04aba2d4981e4af396de4ca7c807910617e7e2bc43125f97176", h
+    assert h == "27913303956573bbbd70c324cf99a0bacdfaa3320182c621a0cae2effad941a7", h
 
 
 def test_scalar_header_is_identical_to_repeated_list():
