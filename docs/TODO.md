@@ -48,7 +48,10 @@ without the user asking; do not drop one without saying so.
 - **Open audio check (revealed by a fresh `out/` render, 2026-01-01):** `tests/check_audio.py`
   54 PASS / 1 FAIL — the dyno pull's A-weighted 100 ms-block RMS rises only 3.43 dBA from
   1500–2000 to 4000–4300 rpm (gate ≥ 4 dB).  The previous PASS (4.38) was measured against
-  stale `out/*.wav`; a fresh render at `cc58022` (old two-slope law) gives 1.10 dBA, so the
+  stale `out/*.wav`; a fresh render at `cc58022` (old two-slope law) gives 1.10 dBA, and the
+  two-regime law (2027-01-01, `5229756`, fresh render) gives 3.42 dBA with whole-pull Pearson
+  r = -0.574 — the low-frequency cavity branch moved the pull by 0.01 dB, so the sag is the
+  ~150 Hz can resonance (order 6 at 1500-2000 rpm), not the packing law; so the
   Delany–Bazley law improved this gate by 2.3 dB but did not close it.  Note the same check
   reports the tonal curve has a ±2 dB mid-pull ripple and the pull's whole-curve Pearson r is
   negative (-0.572) — same non-monotone-mid-rpm physics as §7.5/§7.6.
