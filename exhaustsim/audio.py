@@ -244,6 +244,17 @@ def shell_at_point(params: dict, rpm: float, load: float):
     return {"spl_db": spl_db, "dba": dba, "gains_db": g, "bands": lv}
 
 
+def intake_noise_at_point(params: dict, rpm: float, load: float):
+    """Induction (intake) broadband level at the mic, or ``None`` if off.
+
+    Separate additive radiation path (``exhaustsim.intake_noise``); only
+    present when the preset sets ``sim.intake_noise.on = true`` (stock preset
+    default false), so the legacy path is untouched.
+    """
+    from . import intake_noise as _inz
+    return _inz.at_point(params, rpm, load)
+
+
 def broadband_at_point(params: dict, rpm: float, load: float):
     """(noise_spl_db, noise_dba, f_pk) at one steady operating point."""
     from .sweep import bank_source, engine_from_dict
@@ -254,6 +265,10 @@ def broadband_at_point(params: dict, rpm: float, load: float):
     if sh is not None:
         ns = combine_spl(ns, sh["spl_db"])
         nd = combine_spl(nd, sh["dba"])
+    inz = intake_noise_at_point(params, rpm, load)
+    if inz is not None:
+        ns = combine_spl(ns, inz["spl_db"])
+        nd = combine_spl(nd, inz["dba"])
     return ns, nd, fpk
 
 

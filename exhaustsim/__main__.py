@@ -147,6 +147,7 @@ def cmd_sweep(a):
     if getattr(a, "backend", None):
         bk.BACKEND = bk.detect_backend(a.backend)
     preset = _apply_shell_flag(a, json.load(open(a.preset)))
+    preset = _apply_intake_noise_flag(a, preset)
     dyn = (getattr(a, "schedule", None) == "dynamic")
     if dyn:
         sched_obj = build_dynamic(a, preset)
@@ -238,6 +239,12 @@ def cmd_sweep(a):
         if pop_mid is not None:
             info["overrun"]["pop_spl_db"] = round(audio.spl(pop_mid), 1)
             info["overrun"]["pop_peak_pa"] = round(cinfo[0]["overrun"].get("pop_peak_pa", 0.0), 3)
+    inz_mid = _mid_part("intake_noise")
+    if inz_mid is not None:
+        info["intake_noise_spl_db"] = audio.spl(inz_mid)
+        info["intake_noise_dba"] = audio.dba(inz_mid, a.fs)
+        info["intake_noise_rms_pa"] = (cinfo[0]["intake_noise_rms_pa"] if len(cparts) == 1
+                                       else float(np.sqrt(np.mean(inz_mid ** 2))))
     noise_spl = noise_dba = float("-inf")
     if a.noise:
         nz_mid = _mid_part("noise")
@@ -334,8 +341,21 @@ def _apply_shell_flag(a, preset):
     return preset
 
 
+def _apply_intake_noise_flag(a, preset):
+    """``--intake-noise/--no-intake-noise`` overrides ``sim.intake_noise.on``."""
+    v = getattr(a, "intake_noise", None)
+    if v is not None:
+        sim = preset.setdefault("sim", {})
+        blk = sim.get("intake_noise")
+        blk = dict(blk) if isinstance(blk, dict) else {}
+        blk["on"] = bool(v)
+        sim["intake_noise"] = blk
+    return preset
+
+
 def cmd_analyze(a):
     preset = _apply_shell_flag(a, json.load(open(a.preset)))
+    preset = _apply_intake_noise_flag(a, preset)
     if getattr(a, "mic_offset", None) is not None:
         preset.setdefault("sim", {}).setdefault("mic", {})["offset"] = a.mic_offset
     if getattr(a, "mic_dist", None) is not None:
@@ -373,6 +393,16 @@ def cmd_analyze(a):
     out["total_dba"] = round(tdba, 1)
     out["level_summary"] = audio.format_levels(out["spl_db"], out["dba"], nspl, ndba,
                                                tspl, tdba)
+    from . import intake_noise as _inz
+    _iz = _inz.at_point(preset, a.rpm, a.load)
+    if _iz is not None:
+        out["intake_noise"] = {
+            "spl_db": round(_iz["spl_db"], 1), "dba": round(_iz["dba"], 1),
+            "f_pk_hz": round(_iz["f_pk"], 1), "U_m_s": round(_iz["U"], 2),
+            "mdot_air_kg_s": round(_iz["mdot_air"], 4),
+            "f_helmholtz_hz": round(_iz["f_helmholtz"], 1),
+            "f_runner_qw_hz": round(_iz["f_runner_qw"], 1),
+            "gain_db": _iz["gain_db"]}
     idx = np.argsort(-np.abs(g[1:]))[:a.top]
     for j in idx:
         n = j + 1
@@ -548,6 +578,11 @@ def main(argv=None):
                    help="video size in pixels (default 1280x720; must be even)")
     s.add_argument("--shell", action="store_true", default=False,
                    help="force the Branch-6 vibroacoustic shell model on (sim.shell = {})")
+    s.add_argument("--intake-noise", dest="intake_noise", action="store_true", default=None,
+                   help="force the S54 induction (intake broadband) noise source on "
+                        "(sim.intake_noise.on = true; stock preset default: off)")
+    s.add_argument("--no-intake-noise", dest="intake_noise", action="store_false",
+                   help="force the induction noise source off (overrides the preset)")
     s.set_defaults(func=cmd_sweep)
 
     a = sub.add_parser("analyze", help="order spectrum at one operating point")
@@ -560,6 +595,11 @@ def main(argv=None):
     a.add_argument("--mic-offset", type=float, default=None)
     a.add_argument("--shell", action="store_true", default=False,
                    help="force the Branch-6 vibroacoustic shell model on (sim.shell = {})")
+    a.add_argument("--intake-noise", dest="intake_noise", action="store_true", default=None,
+                   help="force the S54 induction (intake broadband) noise source on "
+                        "(sim.intake_noise.on = true; stock preset default: off)")
+    a.add_argument("--no-intake-noise", dest="intake_noise", action="store_false",
+                   help="force the induction noise source off (overrides the preset)")
     a.set_defaults(func=cmd_analyze)
 
     p = sub.add_parser("presets", help="list bundled vehicle presets")

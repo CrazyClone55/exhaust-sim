@@ -28,7 +28,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
-from . import audio, master, noise, overrun, sweep
+from . import audio, intake_noise, master, noise, overrun, sweep
 from .geometry import observer_tails
 
 EAR_SPACING_M = 0.18          # [literature] mean human interaural distance (head width)
@@ -145,6 +145,22 @@ def mix_channel(fd, params, fs=48000, f_max=7000.0, noise_on=True, overrun_on=Tr
         info["noise_rms_pa"] = nst["rms_pa"] * (10.0 ** (noise_gain_db / 20.0))
         if noise_gain_db != 0.0:
             info["td_noise_gain_db"] = noise_gain_db
+        if intake_noise.is_on(params):
+            # induction noise: separate additive radiation path, mixed into the
+            # broadband total like the exhaust flow noise (parts["noise"] holds
+            # the combined broadband so total = tonal + noise stays consistent)
+            inz, ist = intake_noise.flow_noise(fd, params, fs=fs)
+            sig = sig + inz
+            parts["intake_noise"] = inz
+            info["intake_noise_spl_db"] = audio.spl(inz)
+            info["intake_noise_dba"] = audio.dba(inz, fs)
+            info["intake_noise_rms_pa"] = ist["rms_pa"]
+            nz_tot = nz + inz
+            parts["noise"] = nz_tot
+            noise_spl = audio.spl(nz_tot)
+            noise_dba = audio.dba(nz_tot, fs)
+            info["noise_spl_db"] = noise_spl
+            info["noise_dba"] = noise_dba
     info["_noise_spl"], info["_noise_dba"] = noise_spl, noise_dba
     return sig, info, parts
 
