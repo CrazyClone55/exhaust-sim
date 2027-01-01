@@ -266,6 +266,8 @@ def tail_far_field_factor(f, tails, p_amb=ph.P_ATM, T_amb=ph.T_AMB,
     w = 2 * np.pi * f
     fac = np.zeros((f.size, len(tails)), complex)
     for j, t in enumerate(tails):
+        if t.get("shell") is not None:      # Branch 6 shell column, no mouth
+            continue
         S = np.pi * t["diam"] ** 2 / 4.0
         R, X = ph.radiation_impedance_norm(f, t["diam"], c_amb)
         Yrad = (S / (rho_amb * c_amb)) / (R + 1j * X)
@@ -301,6 +303,8 @@ def _network_admittance(net: AcousticNetwork, f, tails, grounded=None,
     c_amb = float(ph.c_sound(T_amb, gamma))
     rho_amb = float(ph.density(p_amb, T_amb))
     for t in tails:
+        if t.get("shell") is not None:      # Branch 6 shell column, no mouth
+            continue
         S = np.pi * t["diam"] ** 2 / 4.0
         R, X = ph.radiation_impedance_norm(f, t["diam"], c_amb)
         Yrad = (S / (rho_amb * c_amb)) / (R + 1j * X)
@@ -385,6 +389,11 @@ def compute_response(net: AcousticNetwork, freqs, src_nodes, tails,
                                   p_amb=p_amb, T_amb=T_amb, gamma=gamma, sim=sim)
     H = np.zeros((f.size, ns, len(tails)), complex)
     for j, t in enumerate(tails):
+        if t.get("shell") is not None:
+            # Branch 6: shell transfer column (P-22) instead of a mouth term
+            from . import shell_vib as _sv
+            H[:, :, j] = _sv.column(t, P, f, sim or {})
+            continue
         H[:, :, j] = P[:, t["node"], :] * fac[:, j][:, None]
     return H
 

@@ -105,7 +105,7 @@ def cmd_sweep(a):
         return out
     if getattr(a, "backend", None):
         bk.BACKEND = bk.detect_backend(a.backend)
-    preset = json.load(open(a.preset))
+    preset = _apply_shell_flag(a, json.load(open(a.preset)))
     segs = build_schedule(a, preset)
     t0 = time.time()
     print(f"sweeping {len(segs)} segment(s), preset={preset.get('name', a.preset)}")
@@ -193,8 +193,15 @@ def cmd_sweep(a):
     return info
 
 
+def _apply_shell_flag(a, preset):
+    """``--shell`` forces the Branch-6 shell model on (spec 3.7, 5.4)."""
+    if getattr(a, "shell", False):
+        preset.setdefault("sim", {})["shell"] = preset["sim"].get("shell") or {}
+    return preset
+
+
 def cmd_analyze(a):
-    preset = json.load(open(a.preset))
+    preset = _apply_shell_flag(a, json.load(open(a.preset)))
     if getattr(a, "mic_offset", None) is not None:
         preset.setdefault("sim", {}).setdefault("mic", {})["offset"] = a.mic_offset
     if getattr(a, "mic_dist", None) is not None:
@@ -248,6 +255,15 @@ def cmd_analyze(a):
     if solver == "td":
         out["wave_solver"] = "td"
         out["td"] = tdi
+    if ((preset.get("sim") or {}).get("shell")) is not None:
+        # Branch 6: shell-borne (wall-vibration) broadband at the same point
+        from . import shell_vib as _sv
+        lv = _sv.preset_shell_report(preset, a.rpm, a.load)
+        out["shell"] = {k: (round(v, 2) if isinstance(v, float) else v)
+                        for k, v in lv.items() if k != "sections"}
+        out["shell"]["sections_4_8k"] = [
+            {"label": r["label"], "sec": r["sec"], "band_4_8k": round(r["band_4_8k"], 2)}
+            for r in lv["sections"][:6]]
     print(json.dumps(out, indent=2))
     return out
 
@@ -342,6 +358,8 @@ def main(argv=None):
                    help="comma list of fields to record and render: p, T, u (default p,T,u)")
     s.add_argument("--viz-size", default="1280x720", metavar="WxH",
                    help="video size in pixels (default 1280x720; must be even)")
+    s.add_argument("--shell", action="store_true", default=False,
+                   help="force the Branch-6 vibroacoustic shell model on (sim.shell = {})")
     s.set_defaults(func=cmd_sweep)
 
     a = sub.add_parser("analyze", help="order spectrum at one operating point")
@@ -352,6 +370,8 @@ def main(argv=None):
     a.add_argument("--top", type=int, default=10)
     a.add_argument("--mic-dist", type=float, default=None)
     a.add_argument("--mic-offset", type=float, default=None)
+    a.add_argument("--shell", action="store_true", default=False,
+                   help="force the Branch-6 vibroacoustic shell model on (sim.shell = {})")
     a.set_defaults(func=cmd_analyze)
 
     p = sub.add_parser("presets", help="list bundled vehicle presets")

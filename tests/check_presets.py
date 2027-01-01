@@ -36,7 +36,13 @@ FILES = [
     "e46m3_resonator_delete.json",
     "e46m3_sport.json",
     "e46m3_straight_through_race.json",
+    # Branch 6 material fixtures: full copies of stock that only declare the
+    # pipe wall alloy + enable sim.shell, so they are reference rows here (the
+    # louder-than-stock rule of a modification fixture does not apply).
+    "e46m3_ti_shell.json",
+    "e46m3_mild_shell.json",
 ]
+SHELL_FIXTURES = {"e46m3_ti_shell.json", "e46m3_mild_shell.json"}
 
 # keys every preset must expose (structure copied from the stock preset)
 REQ_TOP = ("name", "provenance", "engine", "exhaust", "sim", "gearbox")
@@ -101,7 +107,12 @@ def main():
             if val is None:
                 failures.append(f"{fn}: sim.{k} missing (stock uses {stock_sim})")
         diff = sorted(k for k in set(sim) | set(stock_sim)
-                      if sim.get(k) != stock_sim.get(k))
+                      if sim.get(k) != stock_sim.get(k) and k != "shell")
+        if fn in SHELL_FIXTURES:
+            if sim.get("shell") is None:
+                failures.append(f"{fn}: sim.shell missing (material fixture needs the shell on)")
+            if "pipe_materials" not in p.get("exhaust", {}):
+                failures.append(f"{fn}: exhaust.pipe_materials missing")
         if diff and fn != "e46m3_stock.json":
             flags.append(f"{fn}: sim block differs from stock in {diff}")
 
@@ -116,15 +127,22 @@ def main():
           f"{'dBA':>7s} {'dHF':>6s}  verdict")
     for fn, res, _exp in rows:
         spl, dba, hf = res["spl_db"], res["dba"], hf_energy_db(res)
-        ok = fn == "e46m3_stock.json" or (
+        ok = fn == "e46m3_stock.json" or fn in SHELL_FIXTURES or (
             spl > stock_spl - TOTAL_TOL_DB and dba > stock_dba - TOTAL_TOL_DB
             and (spl > stock_spl + EPS_DB or dba > stock_dba + EPS_DB
                  or hf > stock_hf + EPS_DB))
         print(f"{fn:34s} {spl:8.1f} {dba:8.1f} {hf:8.1f}  {spl - stock_spl:7.1f} "
               f"{dba - stock_dba:7.1f} {hf - stock_hf:6.1f}  "
-              f"{'reference' if fn == 'e46m3_stock.json' else ('OK' if ok else 'FAIL')}")
+              f"{'reference' if (fn == 'e46m3_stock.json' or fn in SHELL_FIXTURES) else ('OK' if ok else 'FAIL')}")
 
     for fn, res, exp in rows[1:]:
+        if fn in SHELL_FIXTURES:
+            if abs(res["spl_db"] - stock_spl) > 0.3 or abs(res["dba"] - stock_dba) > 0.3:
+                failures.append(f"{fn}: material fixture moved the tonal level "
+                                f"({res['spl_db']} / {res['dba']} vs {stock_spl} / {stock_dba})")
+            if "shell" not in res:
+                failures.append(f"{fn}: analyze output has no shell block")
+            continue
         spl, dba, hf = res["spl_db"], res["dba"], hf_energy_db(res)
         hf_ok = hf > stock_hf + EPS_DB
         if spl <= stock_spl + EPS_DB and dba <= stock_dba + EPS_DB and not hf_ok:
