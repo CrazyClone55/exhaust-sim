@@ -103,10 +103,14 @@ Source documents (implement verbatim from these):
 ## Deferred: technical review & work order (external review of `f55e48b`)
 Spec: `docs/research/technical_review_work_order.md` (user 2026-12-30). Triage after the
 current branches; reproduce each finding on HEAD before changing code. Headline items:
-- Bugs: (A) remove the ~11 ms acoustic delay before interpolating harmonics in
-  `sweep.synthesize` (+ JS `synthesize`), (B) ramp endpoints never reach target rpm
-  (`make_schedule` `endpoint=False` + JS `makeSchedule`), (C) tones 4π vs noise 2π radiation
-  convention + axial vs slant mic distance mismatch.
+- Bugs: (A) DONE — delay derived from geometry (primary runners + `meta.x_total` gas path
+  + harmonic-mean tail/mic distance) is factored out before interpolation and restored at
+  the instantaneous `f_cycle` in `sweep.synthesize` and JS `synthesizeFD`; rpm-rate guard
+  subdivides extreme transients (ESTIMATED 8000 rpm/s → 40 rpm/frame). (B) DONE — ramp
+  endpoints reach target rpm identically at 50/20/2 ms frames in `make_schedule` and JS
+  `makeSchedule`. (C) OPEN — tones 4π vs noise 2π radiation convention + axial vs slant
+  mic distance mismatch. See `docs/research/technical_review_work_order.md` for measured
+  before/after tables and `tests/test_ramp_synthesis.py`.
 - Physics: (D/E) nonlinear source section (overlaps Branch 4 TD solver), (F) `source_flow`
   `net` default + fuel-cut/burble/afterfire on overrun, (G) real cycle-to-cycle variation
   (seeded), (H) muffler internals instead of fitted `loss_a`, (I) broadband noise follow the

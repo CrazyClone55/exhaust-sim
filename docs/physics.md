@@ -446,7 +446,19 @@ x(t) = Σ_n Re{ A_n(t) · exp(+j n Φ(t)) }
 
 Complex `A_n` are linearly interpolated in time between frames; harmonics 90 dB below the
 strongest are dropped; a harmonic is masked where `n·f_cycle(t) > f_max`. Continuous phase
-keeps engine orders phase-continuous through rpm ramps and shifts.
+keeps engine orders phase-continuous through rpm ramps and shifts. Because `A_n` carries the
+port-to-mic delay phase `exp(−j2π n f_cycle τ)` that rotates quickly with rpm, `synthesize`
+factors it out before interpolating (`A_n · exp(+j2π n f_cycle τ)`) and restores it at the
+instantaneous `f_cycle` afterwards. τ is derived per render by `sweep.delay_tau` from the gas
+path (`header.primary_L` plus `meta.x_total`, with the exponential port-temperature decay
+`T(x) = T_wall + (T_port − T_wall)exp(−x/L_cool)` and `∫dx/c(T)`) plus the harmonic-mean
+tail-to-mic distance over ambient `c` (≈10.6 ms for the stock E46). A steady render (constant
+`f_cycle`) skips the round trip and is bit-identical to the old path. `make_schedule` also
+refines only extreme transients: segments faster than the ESTIMATED 8000 rpm/s limit are
+subdivided to ≤40 rpm/frame (ESTIMATED from the measured interpolation error), while normal
+ramps and stock renders keep their frame counts; sample `k` sits at `t0 + k·dur/n` and the
+closing sample carries the target rpm. The JS `makeSchedule`/`synthesizeFD` mirrors both rules
+and starts harmonic phase at zero (`Φ −= Φ[0]`) like the Python core.
 
 Per-cycle jitter (Branch 2; `source.cycle_jitter`, on in every preset with
 `sim.cycle_jitter_amp` 0.03, `sim.cycle_jitter_deg` 0.5, seed `sim.cycle_jitter_seed` 7;
