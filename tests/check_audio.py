@@ -3,13 +3,22 @@
 
 Checks (all must pass; exit code 0 = pass):
 
-  (i)   48 kHz, mono, non-empty
+  (i)   48 kHz, mono or (Upgrade 5 default) a coherent 2-channel dual-ear
+        stereo pair, non-empty
   (ii)  peak <= 0.98 (no clipping) and not silent (peak >= 0.02, or a documented
         lower floor for files whose manifest level cannot reach 0.02 full scale
         at the configured spl_ref)
   (iii) no DC offset: |mean| < 1e-3 * peak
   (iv)  the RMS level implied by spl_ref matches the manifest tonal/noise sum
-        within 2 dB
+        within 2 dB.  For a *mastered* entry (Upgrade 5: every default render)
+        the raw render before mastering is checked against tonal+noise and the
+        file on disk against the manifest's ``master.after.rms_dbfs`` within
+        0.5 dB - the master chain deliberately raises the average level, so the
+        raw comparison no longer applies to the written file
+  (ivb) mastered stereo entries: the two ears are coherent (normalised
+        correlation >= CORR_MIN) and their level / delay difference is within
+        the geometric bound of a 0.18 m head (|ITD| <= EAR_MAX_ITD_SAMPLES,
+        |ILD| <= STEREO_ILD_MAX_DB), matching the manifest
   (v)   the dyno pull is an rpm ramp: the dominant frequency sits on bank order
         3 or 6 in >=90% of blocks, and the 100 ms-block RMS rises at least 4 dB
         from the 1500-2000 rpm band to the 4000-4300 rpm band (the tonal curve
@@ -43,8 +52,12 @@ PEAK_MIN = 0.02          # "not silent"
 PEAK_MIN_QUIET = 0.002   # floor when the manifest level is below 0.02 FS
                          # (idle 78.6 dB SPL at 1 m = 0.0021 FS rms, 0.0046 peak)
 SPL_TOL_DB = 2.0
+MASTER_TOL_DB = 0.5      # file rms vs manifest master.after.rms_dbfs (16-bit + trim)
 DC_REL = 1e-3
 CORR_MIN = 0.5
+EAR_SPACING_M = 0.18     # Upgrade 5: human interaural spacing
+EAR_MAX_ITD_SAMPLES = EAR_SPACING_M / 343.0 * FS_EXPECT * 1.25   # 0.18 m head bound (+25%)
+STEREO_ILD_MAX_DB = 12.0 # generous cap: the 1/r ILD at 1 m is < 1 dB, the rest is comb
 HARM_GRID_HZ = 50.0      # 3 pulses/rev x 6 cyl / 2 rev ... half-order grid at 6000 rpm
 HARM_TOL_HZ = 5.0
 SLICE_RPM = 6000.0
@@ -152,8 +165,14 @@ def main() -> int:
         # ---- (i) format -----------------------------------------------------
         check(fs == FS_EXPECT and e["sample_rate"] == FS_EXPECT, "48 kHz",
               f"fs={fs}")
-        check(x.ndim == 1 and e["channels"] == 1, "mono",
-              f"shape={x.shape}")
+        is_stereo = e.get("channels") == 2
+        if is_stereo:
+            check(x.ndim == 2 and x.shape[1] == 2,
+                  "stereo (2 channels, dual-ear observer)",
+                  f"shape={x.shape}")
+        else:
+            check(x.ndim == 1 and e["channels"] == 1, "mono",
+                  f"shape={x.shape}")
         check(n > 0 and abs(n / fs - e["duration_s"]) < 0.02, "non-empty, duration matches",
               f"{n} samples = {n / fs:.3f} s")
         check(np.all(np.isfinite(x)), "finite samples")
@@ -165,12 +184,21 @@ def main() -> int:
 
         combined = 10 * np.log10(10 ** (e["tonal_spl_db"] / 10.0)
                                  + 10 ** ((e["noise_spl_db"] or -200.0) / 10.0))
-        exp_rms_amp = 10 ** ((combined - e["spl_ref_db"]) / 20.0)
+        mastered = bool(e.get("mastered"))
+        minfo = e.get("master") or {}
+        if mastered:
+            # the file is the mastered waveform: its expected rms is the master's
+            exp_rms_amp = 10 ** ((e["spl_ref_db"] + minfo["after"]["rms_dbfs"]
+                                  - e["spl_ref_db"]) / 20.0)
+        else:
+            exp_rms_amp = 10 ** ((combined - e["spl_ref_db"]) / 20.0)
         floor = PEAK_MIN if exp_rms_amp >= PEAK_MIN else PEAK_MIN_QUIET
         check(peak <= PEAK_MAX, "peak <= 0.98 (no clipping)",
               f"peak={peak:.4f} ({peak_dbfs:.2f} dBFS)")
+        check(not e.get("clipped", False) and peak < 0.9999,
+              "no sample at full scale", f"peak={peak:.4f}")
         check(peak >= floor, f"peak >= {floor:.3f} (not silent)",
-              f"peak={peak:.4f}, manifest rms implies {exp_rms_amp:.4f} FS")
+              f"peak={peak:.4f}, expected rms {exp_rms_amp:.4f} FS")
 
         # ---- (iii) DC -------------------------------------------------------
         mean = float(np.mean(x))
@@ -185,13 +213,50 @@ def main() -> int:
 
         # ---- (iv) SPL consistency ------------------------------------------
         implied = e["spl_ref_db"] + 20 * np.log10(max(rms, 1e-12))
-        check(abs(implied - combined) <= SPL_TOL_DB,
-              "implied SPL matches manifest tonal+noise",
-              f"wav {implied:.2f} dB vs manifest {combined:.2f} dB "
-              f"(tonal {e['tonal_spl_db']:.1f} + noise {e['noise_spl_db']:.1f})")
-        check(abs(implied - e["spl_db"]) <= SPL_TOL_DB,
-              "implied SPL matches reported spl_db",
-              f"{implied:.2f} vs {e['spl_db']:.2f}")
+        if mastered:
+            b_rms = minfo["before"]["rms_dbfs"]
+            a_rms = minfo["after"]["rms_dbfs"]
+            check(abs(e["spl_ref_db"] + b_rms - combined) <= SPL_TOL_DB,
+                  "raw render (before master) matches manifest tonal+noise",
+                  f"before-master {e['spl_ref_db'] + b_rms:.2f} dB vs manifest "
+                  f"{combined:.2f} dB (tonal {e['tonal_spl_db']:.1f} + "
+                  f"noise {e['noise_spl_db']:.1f})")
+            check(abs(implied - (e["spl_ref_db"] + a_rms)) <= MASTER_TOL_DB,
+                  "wav rms matches manifest master.after.rms_dbfs",
+                  f"wav {implied:.2f} dB vs mastered {e['spl_ref_db'] + a_rms:.2f} dB "
+                  f"(gain {minfo['loudness_gain_db']:+.2f} dB, crest "
+                  f"{minfo['before']['crest_db']:.2f} -> {minfo['after']['crest_db']:.2f} dB)")
+            check(abs(minfo["loudness_gain_db"] - (a_rms - b_rms)) < 1e-6,
+                  "loudness_gain_db is self-consistent",
+                  f"{minfo['loudness_gain_db']:+.3f} dB")
+            if is_stereo:
+                sys.path.insert(0, ROOT)
+                from exhaustsim.stereo import stereo_metrics
+                sm = stereo_metrics(x, fs)
+                ms = e.get("stereo") or {}
+                check(sm["ncc"] >= CORR_MIN, "L/R coherent (dual-ear ncc >= 0.5)",
+                      f"ncc={sm['ncc']:.4f}")
+                check(abs(sm["itd_samples"]) <= EAR_MAX_ITD_SAMPLES,
+                      f"|ITD| <= {EAR_MAX_ITD_SAMPLES:.1f} samples (0.18 m head bound)",
+                      f"itd={sm['itd_samples']:.2f} samples ({sm['itd_us']:.0f} us)")
+                check(abs(sm["ild_db"]) <= STEREO_ILD_MAX_DB,
+                      f"|ILD| <= {STEREO_ILD_MAX_DB:.0f} dB",
+                      f"ild={sm['ild_db']:+.2f} dB (L {sm['rms_left_pa']:.4f} / "
+                      f"R {sm['rms_right_pa']:.4f} Pa)")
+                if "itd_samples" in ms:
+                    check(abs(sm["itd_samples"] - ms["itd_samples"]) < 0.02 and
+                          abs(sm["ild_db"] - ms["ild_db"]) < 0.05,
+                          "stereo metrics match manifest",
+                          f"itd {sm['itd_samples']:.2f} vs {ms['itd_samples']:.2f}, "
+                          f"ild {sm['ild_db']:+.2f} vs {ms['ild_db']:+.2f}")
+        else:
+            check(abs(implied - combined) <= SPL_TOL_DB,
+                  "implied SPL matches manifest tonal+noise",
+                  f"wav {implied:.2f} dB vs manifest {combined:.2f} dB "
+                  f"(tonal {e['tonal_spl_db']:.1f} + noise {e['noise_spl_db']:.1f})")
+            check(abs(implied - e["spl_db"]) <= SPL_TOL_DB,
+                  "implied SPL matches reported spl_db",
+                  f"{implied:.2f} vs {e['spl_db']:.2f}")
 
     # ---- (v) dyno envelope vs rpm ------------------------------------------
     print("\n== dyno pull envelope vs rpm")
@@ -200,6 +265,8 @@ def main() -> int:
         check(False, "dyno_pull present", "not in manifest")
     else:
         x, fs = sf.read(os.path.join(ROOT, e["path"]), dtype="float64")
+        if x.ndim == 2:                      # dual-ear stereo: analyse the mid
+            x = x.mean(axis=1)
         t, rms = block_rms(x, fs, 0.1)
         _, rms_a = block_dba(x, fs, 0.1)
         rpm = rpm_curve(e["schedule"], t)
@@ -279,6 +346,8 @@ def main() -> int:
             pass
         else:
             x, fs = sf.read(os.path.join(ROOT, e["path"]), dtype="float64")
+            if x.ndim == 2:                  # dual-ear stereo: analyse the mid
+                x = x.mean(axis=1)
             i0 = int(round(slice_start * fs))
             n = int(round(SLICE_LEN_S * fs))
             seg = x[i0:i0 + n]

@@ -3,7 +3,7 @@
   "preset": {
     "path": "data/e46m3_stock.json",
     "name": "BMW E46 M3 (S54B32) - US-spec stock, research-backed",
-    "sha256": "600d794369bba6da45d0d7fbe7e88c7b4c327d2f55102c0355c9d82d3d7cf1d7",
+    "sha256": "d2a269149e43187ad4931624f43840e66f43f25c61733c25f609b213dc95cb5d",
     "sim_noise_k": 0.0075,
     "sim_noise_gain_db": 0.0
   },
@@ -23,23 +23,129 @@
         }
       ],
       "duration_s": 2.000020833333333,
-      "tonal_spl_db": 87.71804143638593,
-      "tonal_dba": 68.8312596092813,
-      "noise_spl_db": -72.88637981452001,
-      "noise_dba": -86.65320557019098,
-      "noise_rms_pa": 4.536396481643439e-09,
-      "spl_db": 87.71804143638593,
-      "dba": 68.8312596092813,
-      "total_spl_db": 87.71804143638593,
-      "total_dba": 68.8312596092813,
-      "peak_dbfs": -36.61179990236496,
+      "tonal_spl_db": 79.96367721723836,
+      "tonal_dba": 63.32514206518184,
+      "noise_spl_db": -23.997286150727327,
+      "noise_dba": -49.43653771890213,
+      "noise_rms_pa": 1.2623090275328756e-06,
+      "spl_db": 79.96367721723836,
+      "dba": 63.32514206518184,
+      "total_spl_db": 79.96367721741281,
+      "total_dba": 63.32514206520484,
+      "peak_dbfs": -35.34691346691963,
       "clipped": false,
       "spl_ref_db": 132.0,
+      "mastered": true,
+      "master": {
+        "chain": [
+          "reverb",
+          "shelf",
+          "saturation",
+          "compressor",
+          "makeup",
+          "peak_guard"
+        ],
+        "fs": 48000,
+        "spl_ref_db": 132.0,
+        "reverb_wet": 0.12,
+        "shelf_fc_hz": 100.0,
+        "shelf_gain_db": 4.0,
+        "sat_knee_db": 115.0,
+        "sat_ceil_db": 118.0,
+        "comp_attack_s": 0.05,
+        "comp_release_s": 0.12,
+        "comp_ratio": 2.0,
+        "comp_thresh_db": 112.0,
+        "makeup_db": 8.0,
+        "reverb_taps": 5,
+        "peak_limited": false,
+        "before": {
+          "peak_dbfs": -44.739396647821465,
+          "rms_dbfs": -51.99590644063871,
+          "crest_db": 7.2565097928172495,
+          "spl_db": 80.00409355936128,
+          "peak_pa": 0.46138148579757504,
+          "rms_pa": 0.2000942799023947
+        },
+        "shelf": {
+          "peak_dbfs": -43.34691346691963,
+          "rms_dbfs": -50.52943602168561,
+          "crest_db": 7.182522554765986,
+          "spl_db": 81.47056397831437,
+          "peak_pa": 0.5416070668011408,
+          "rms_pa": 0.23689625466935027
+        },
+        "sat_fraction": 0.0,
+        "sat": {
+          "peak_dbfs": -43.34691346691963,
+          "rms_dbfs": -50.52943602168561,
+          "crest_db": 7.182522554765986,
+          "spl_db": 81.47056397831437,
+          "peak_pa": 0.5416070668011408,
+          "rms_pa": 0.23689625466935027
+        },
+        "comp": {
+          "gr_max_db": 0.0,
+          "gr_mean_db": 0.0,
+          "makeup_db": 8.0,
+          "thresh_db": 112.0,
+          "ratio": 2.0
+        },
+        "after": {
+          "peak_dbfs": -35.34691346691963,
+          "rms_dbfs": -42.52943602168562,
+          "crest_db": 7.182522554765988,
+          "spl_db": 89.47056397831437,
+          "peak_pa": 1.3604554423074884,
+          "rms_pa": 0.5950564877793789
+        },
+        "loudness_gain_db": 9.466470418953094,
+        "peak_gain_db": 9.392483180901834,
+        "crest_reduction_db": 0.07398723805126117,
+        "n_samples": 96001
+      },
+      "stereo": {
+        "enabled": true,
+        "spacing_m": 0.18,
+        "channels": 2,
+        "ear_y_m": {
+          "left": 0.81,
+          "right": 0.99
+        },
+        "nearest_tip": {
+          "side": 1,
+          "y_m": 0.75,
+          "r_left_m": 1.0017983829094554,
+          "r_right_m": 1.0283968105745953,
+          "dr_m": 0.026598427665139868,
+          "itd_samples": -3.722228944392751,
+          "ild_db_1_over_r": 0.22760789498992076,
+          "r_left_ground_m": 1.222129289396175,
+          "r_right_ground_m": 1.244025723206719,
+          "dr_ground_m": 0.021896433810543847,
+          "itd_ground_samples": -3.0642239734871857
+        },
+        "il_range_db_1_over_r": [
+          0.22760789498992076,
+          0.7196106585669311
+        ],
+        "itd_range_samples": [
+          -21.535706152766963,
+          -3.722228944392751
+        ],
+        "ild_db": 0.9313695143622956,
+        "itd_samples": -9.168330877667456,
+        "itd_us": -191.00689328473868,
+        "ncc": 0.9974119779224083,
+        "rms_left_pa": 0.6260318913934066,
+        "rms_right_pa": 0.5623775584561087
+      },
+      "reverb_wet": 0.12,
       "sim_noise_k": 0.0075,
       "sample_rate": 48000,
-      "channels": 1,
-      "file_size_bytes": 192046,
-      "sha256": "05a292a679cf1608bc3574b4ccef3f09ef549043bf7312ff666df5bc8fba9149"
+      "channels": 2,
+      "file_size_bytes": 384048,
+      "sha256": "d43b473931c9eae109f0a259fc2033130d330032c34dcf56cd428bc2cb43a645"
     },
     {
       "name": "dyno_pull",
@@ -57,23 +163,129 @@
         }
       ],
       "duration_s": 8.000020833333334,
-      "tonal_spl_db": 110.40742816889542,
-      "tonal_dba": 99.30638119895995,
-      "noise_spl_db": 93.55542893361438,
-      "noise_dba": 84.05858068687765,
-      "noise_rms_pa": 0.9523606490920044,
-      "spl_db": 110.40742816889542,
-      "dba": 99.30638119895995,
-      "total_spl_db": 110.49617229672485,
-      "total_dba": 99.43420084286194,
-      "peak_dbfs": -11.67835075267503,
+      "tonal_spl_db": 110.18294525403611,
+      "tonal_dba": 98.63835208517536,
+      "noise_spl_db": 95.44867083820726,
+      "noise_dba": 86.40904353431779,
+      "noise_rms_pa": 1.184304931141738,
+      "spl_db": 110.18294525403611,
+      "dba": 98.63835208517536,
+      "total_spl_db": 110.32654611464427,
+      "total_dba": 98.89079894465036,
+      "peak_dbfs": -5.772008217590912,
       "clipped": false,
       "spl_ref_db": 132.0,
+      "mastered": true,
+      "master": {
+        "chain": [
+          "reverb",
+          "shelf",
+          "saturation",
+          "compressor",
+          "makeup",
+          "peak_guard"
+        ],
+        "fs": 48000,
+        "spl_ref_db": 132.0,
+        "reverb_wet": 0.12,
+        "shelf_fc_hz": 100.0,
+        "shelf_gain_db": 4.0,
+        "sat_knee_db": 115.0,
+        "sat_ceil_db": 118.0,
+        "comp_attack_s": 0.05,
+        "comp_release_s": 0.12,
+        "comp_ratio": 2.0,
+        "comp_thresh_db": 112.0,
+        "makeup_db": 8.0,
+        "reverb_taps": 5,
+        "peak_limited": false,
+        "before": {
+          "peak_dbfs": -11.00791820458884,
+          "rms_dbfs": -21.5766766367706,
+          "crest_db": 10.56875843218176,
+          "spl_db": 110.4233233632294,
+          "peak_pa": 22.419921385914492,
+          "rms_pa": 6.640429401788008
+        },
+        "shelf": {
+          "peak_dbfs": -11.803133638907177,
+          "rms_dbfs": -22.110862137924926,
+          "crest_db": 10.307728499017749,
+          "spl_db": 109.88913786207506,
+          "peak_pa": 20.458477637220803,
+          "rms_pa": 6.244344984882969
+        },
+        "sat_fraction": 0.014032515540324114,
+        "sat": {
+          "peak_dbfs": -12.067353935433012,
+          "rms_dbfs": -22.11283572977395,
+          "crest_db": 10.045481794340938,
+          "spl_db": 109.88716427022604,
+          "peak_pa": 19.845511589555887,
+          "rms_pa": 6.242926317493685
+        },
+        "comp": {
+          "gr_max_db": 2.6197840943869934,
+          "gr_mean_db": 0.4639184513490569,
+          "makeup_db": 8.0,
+          "thresh_db": 112.0,
+          "ratio": 2.0
+        },
+        "after": {
+          "peak_dbfs": -5.772008217590908,
+          "rms_dbfs": -15.23990067486455,
+          "crest_db": 9.467892457273642,
+          "spl_db": 116.76009932513544,
+          "peak_pa": 40.966568245324396,
+          "rms_pa": 13.773203425717647
+        },
+        "loudness_gain_db": 6.336775961906049,
+        "peak_gain_db": 5.235909986997932,
+        "crest_reduction_db": 1.1008659749081176,
+        "n_samples": 384001
+      },
+      "stereo": {
+        "enabled": true,
+        "spacing_m": 0.18,
+        "channels": 2,
+        "ear_y_m": {
+          "left": 0.81,
+          "right": 0.99
+        },
+        "nearest_tip": {
+          "side": 1,
+          "y_m": 0.75,
+          "r_left_m": 1.0017983829094554,
+          "r_right_m": 1.0283968105745953,
+          "dr_m": 0.026598427665139868,
+          "itd_samples": -3.722228944392751,
+          "ild_db_1_over_r": 0.22760789498992076,
+          "r_left_ground_m": 1.222129289396175,
+          "r_right_ground_m": 1.244025723206719,
+          "dr_ground_m": 0.021896433810543847,
+          "itd_ground_samples": -3.0642239734871857
+        },
+        "il_range_db_1_over_r": [
+          0.22760789498992076,
+          0.7196106585669311
+        ],
+        "itd_range_samples": [
+          -21.535706152766963,
+          -3.722228944392751
+        ],
+        "ild_db": 0.6871611149057448,
+        "itd_samples": -8.872126081292329,
+        "itd_us": -184.83596002692352,
+        "ncc": 0.9816636511799851,
+        "rms_left_pa": 14.306558032359819,
+        "rms_right_pa": 13.21834567860598
+      },
+      "reverb_wet": 0.12,
       "sim_noise_k": 0.0075,
       "sample_rate": 48000,
-      "channels": 1,
-      "file_size_bytes": 768046,
-      "sha256": "b2ccedfc8d31ac036aa2e91a1e399dfb127b19c03b866af779f403f9b0eae00b"
+      "channels": 2,
+      "file_size_bytes": 1536048,
+      "sha256": "062b459ec7a57e2502579f5f83adb5c8e0ca32950db65ab89f146fbf97459e9d"
     },
     {
       "name": "gears_2_3",
@@ -115,23 +327,129 @@
         }
       ],
       "duration_s": 7.800020833333333,
-      "tonal_spl_db": 108.67309972071959,
-      "tonal_dba": 99.64179163778519,
-      "noise_spl_db": 95.22916612820724,
-      "noise_dba": 85.69834211817509,
-      "noise_rms_pa": 1.1547508805137408,
-      "spl_db": 108.67309972071959,
-      "dba": 99.64179163778519,
-      "total_spl_db": 108.86529631284844,
-      "total_dba": 99.813513261819,
-      "peak_dbfs": -11.83124515890533,
+      "tonal_spl_db": 108.3740980584314,
+      "tonal_dba": 98.94242044461885,
+      "noise_spl_db": 97.19803909101711,
+      "noise_dba": 88.13001337706294,
+      "noise_rms_pa": 1.4485448626573552,
+      "spl_db": 108.3740980584314,
+      "dba": 98.94242044461885,
+      "total_spl_db": 108.69333900760674,
+      "total_dba": 99.28846076929935,
+      "peak_dbfs": -4.818174238856557,
       "clipped": false,
       "spl_ref_db": 132.0,
+      "mastered": true,
+      "master": {
+        "chain": [
+          "reverb",
+          "shelf",
+          "saturation",
+          "compressor",
+          "makeup",
+          "peak_guard"
+        ],
+        "fs": 48000,
+        "spl_ref_db": 132.0,
+        "reverb_wet": 0.12,
+        "shelf_fc_hz": 100.0,
+        "shelf_gain_db": 4.0,
+        "sat_knee_db": 115.0,
+        "sat_ceil_db": 118.0,
+        "comp_attack_s": 0.05,
+        "comp_release_s": 0.12,
+        "comp_ratio": 2.0,
+        "comp_thresh_db": 112.0,
+        "makeup_db": 8.0,
+        "reverb_taps": 5,
+        "peak_limited": false,
+        "before": {
+          "peak_dbfs": -11.167840113356583,
+          "rms_dbfs": -23.136601926379022,
+          "crest_db": 11.968761813022441,
+          "spl_db": 108.86339807362097,
+          "peak_pa": 22.01090959336338,
+          "rms_pa": 5.548810577551596
+        },
+        "shelf": {
+          "peak_dbfs": -12.046403660912883,
+          "rms_dbfs": -23.43049611929344,
+          "crest_db": 11.384092458380557,
+          "spl_db": 108.56950388070656,
+          "peak_pa": 19.893436528928373,
+          "rms_pa": 5.364202814764515
+        },
+        "sat_fraction": 0.006549127806816755,
+        "sat": {
+          "peak_dbfs": -12.235288898367504,
+          "rms_dbfs": -23.43170847521261,
+          "crest_db": 11.196419576845106,
+          "spl_db": 108.56829152478738,
+          "peak_pa": 19.465499419817778,
+          "rms_pa": 5.363454144280895
+        },
+        "comp": {
+          "gr_max_db": 2.4626717147244364,
+          "gr_mean_db": 0.23742706209080075,
+          "makeup_db": 8.0,
+          "thresh_db": 112.0,
+          "ratio": 2.0
+        },
+        "after": {
+          "peak_dbfs": -4.818174238856557,
+          "rms_dbfs": -16.109388179195445,
+          "crest_db": 11.291213940338888,
+          "spl_db": 115.89061182080455,
+          "peak_pa": 45.72158566713297,
+          "rms_pa": 12.461220667026426
+        },
+        "loudness_gain_db": 7.027213747183577,
+        "peak_gain_db": 6.349665874500026,
+        "crest_reduction_db": 0.6775478726835527,
+        "n_samples": 374401
+      },
+      "stereo": {
+        "enabled": true,
+        "spacing_m": 0.18,
+        "channels": 2,
+        "ear_y_m": {
+          "left": 0.81,
+          "right": 0.99
+        },
+        "nearest_tip": {
+          "side": 1,
+          "y_m": 0.75,
+          "r_left_m": 1.0017983829094554,
+          "r_right_m": 1.0283968105745953,
+          "dr_m": 0.026598427665139868,
+          "itd_samples": -3.722228944392751,
+          "ild_db_1_over_r": 0.22760789498992076,
+          "r_left_ground_m": 1.222129289396175,
+          "r_right_ground_m": 1.244025723206719,
+          "dr_ground_m": 0.021896433810543847,
+          "itd_ground_samples": -3.0642239734871857
+        },
+        "il_range_db_1_over_r": [
+          0.22760789498992076,
+          0.7196106585669311
+        ],
+        "itd_range_samples": [
+          -21.535706152766963,
+          -3.722228944392751
+        ],
+        "ild_db": 0.10017783459919588,
+        "itd_samples": -9.432053945612335,
+        "itd_us": -196.50112386692365,
+        "ncc": 0.9789319492467156,
+        "rms_left_pa": 12.532871605262303,
+        "rms_right_pa": 12.389155352592157
+      },
+      "reverb_wet": 0.12,
       "sim_noise_k": 0.0075,
       "sample_rate": 48000,
-      "channels": 1,
-      "file_size_bytes": 748846,
-      "sha256": "052593c7eb5b2c308131e2a7278a0c887aedb408f2e3dc228579d539385ee031"
+      "channels": 2,
+      "file_size_bytes": 1497648,
+      "sha256": "52bdfeadba0fbe44f26616dd8a7366d391e55c6ff293418cd260e8609b9bcf1d"
     },
     {
       "name": "wot_rpm_steps",
@@ -176,23 +494,129 @@
         }
       ],
       "duration_s": 6.000020833333333,
-      "tonal_spl_db": 111.89223072009503,
-      "tonal_dba": 100.86694519531385,
-      "noise_spl_db": 94.45535783338882,
-      "noise_dba": 84.84846452529835,
-      "noise_rms_pa": 1.0563258002014382,
-      "spl_db": 111.89223072009503,
-      "dba": 100.86694519531385,
-      "total_spl_db": 111.96989264308608,
-      "total_dba": 100.9742355503974,
-      "peak_dbfs": -11.878104503356617,
+      "tonal_spl_db": 111.11785115777869,
+      "tonal_dba": 100.09932454357688,
+      "noise_spl_db": 96.70095918950749,
+      "noise_dba": 87.59177405723635,
+      "noise_rms_pa": 1.3679743526872714,
+      "spl_db": 111.11785115777869,
+      "dba": 100.09932454357688,
+      "total_spl_db": 111.27214813730362,
+      "total_dba": 100.33652486206721,
+      "peak_dbfs": -3.6916769001241327,
       "clipped": false,
       "spl_ref_db": 132.0,
+      "mastered": true,
+      "master": {
+        "chain": [
+          "reverb",
+          "shelf",
+          "saturation",
+          "compressor",
+          "makeup",
+          "peak_guard"
+        ],
+        "fs": 48000,
+        "spl_ref_db": 132.0,
+        "reverb_wet": 0.12,
+        "shelf_fc_hz": 100.0,
+        "shelf_gain_db": 4.0,
+        "sat_knee_db": 115.0,
+        "sat_ceil_db": 118.0,
+        "comp_attack_s": 0.05,
+        "comp_release_s": 0.12,
+        "comp_ratio": 2.0,
+        "comp_thresh_db": 112.0,
+        "makeup_db": 8.0,
+        "reverb_taps": 5,
+        "peak_limited": false,
+        "before": {
+          "peak_dbfs": -11.63093853452082,
+          "rms_dbfs": -20.620326358773138,
+          "crest_db": 8.989387824252319,
+          "spl_db": 111.37967364122686,
+          "peak_pa": 20.868107675701825,
+          "rms_pa": 7.413335885870354
+        },
+        "shelf": {
+          "peak_dbfs": -11.149193492324414,
+          "rms_dbfs": -21.350730873469356,
+          "crest_db": 10.201537381144941,
+          "spl_db": 110.64926912653064,
+          "peak_pa": 22.058212744917935,
+          "rms_pa": 6.815432987830405
+        },
+        "sat_fraction": 0.018314172520234304,
+        "sat": {
+          "peak_dbfs": -11.691676900124133,
+          "rms_dbfs": -21.353144544504513,
+          "crest_db": 9.66146764438038,
+          "spl_db": 110.64685545549548,
+          "peak_pa": 20.722690974268485,
+          "rms_pa": 6.81353935016459
+        },
+        "comp": {
+          "gr_max_db": 2.290429003277538,
+          "gr_mean_db": 0.5562529513888028,
+          "makeup_db": 8.0,
+          "thresh_db": 112.0,
+          "ratio": 2.0
+        },
+        "after": {
+          "peak_dbfs": -3.6916769001241363,
+          "rms_dbfs": -14.402414268134326,
+          "crest_db": 10.71073736801019,
+          "spl_db": 117.59758573186566,
+          "peak_pa": 52.05304628263105,
+          "rms_pa": 15.167335109991834
+        },
+        "loudness_gain_db": 6.217912090638812,
+        "peak_gain_db": 7.939261634396683,
+        "crest_reduction_db": -1.7213495437578707,
+        "n_samples": 288001
+      },
+      "stereo": {
+        "enabled": true,
+        "spacing_m": 0.18,
+        "channels": 2,
+        "ear_y_m": {
+          "left": 0.81,
+          "right": 0.99
+        },
+        "nearest_tip": {
+          "side": 1,
+          "y_m": 0.75,
+          "r_left_m": 1.0017983829094554,
+          "r_right_m": 1.0283968105745953,
+          "dr_m": 0.026598427665139868,
+          "itd_samples": -3.722228944392751,
+          "ild_db_1_over_r": 0.22760789498992076,
+          "r_left_ground_m": 1.222129289396175,
+          "r_right_ground_m": 1.244025723206719,
+          "dr_ground_m": 0.021896433810543847,
+          "itd_ground_samples": -3.0642239734871857
+        },
+        "il_range_db_1_over_r": [
+          0.22760789498992076,
+          0.7196106585669311
+        ],
+        "itd_range_samples": [
+          -21.535706152766963,
+          -3.722228944392751
+        ],
+        "ild_db": 0.7063240623189776,
+        "itd_samples": -9.09112702083926,
+        "itd_us": -189.3984796008179,
+        "ncc": 0.9814488873976112,
+        "rms_left_pa": 15.77067231421353,
+        "rms_right_pa": 14.538982200803497
+      },
+      "reverb_wet": 0.12,
       "sim_noise_k": 0.0075,
       "sample_rate": 48000,
-      "channels": 1,
-      "file_size_bytes": 576046,
-      "sha256": "b440a27855ca024879cc27e9dd6bef2acfa516ded4896c906bea6a18c39ce002"
+      "channels": 2,
+      "file_size_bytes": 1152048,
+      "sha256": "f2f0139f2da3785c50e2219ef1cbace163fb4151cc85de2841b9ed014c17959a"
     },
     {
       "name": "dynamic_pull",
@@ -252,23 +676,129 @@
         }
       ],
       "duration_s": 6.8,
-      "tonal_spl_db": 109.24721974427311,
-      "tonal_dba": 97.44509733623666,
-      "noise_spl_db": 93.5857530593009,
-      "noise_dba": 84.32248191489825,
-      "noise_rms_pa": 0.9556913355179322,
-      "spl_db": 109.24721974427311,
-      "dba": 97.44509733623666,
-      "total_spl_db": 109.36358052158683,
-      "total_dba": 97.65170732565126,
-      "peak_dbfs": -11.744789425626859,
+      "tonal_spl_db": 109.18305302220202,
+      "tonal_dba": 97.06101566199237,
+      "noise_spl_db": 93.5727870929991,
+      "noise_dba": 84.30954481862658,
+      "noise_rms_pa": 0.9542657800462664,
+      "spl_db": 109.18305302220202,
+      "dba": 97.06101566199237,
+      "total_spl_db": 109.30077520691327,
+      "total_dba": 97.28558999820073,
+      "peak_dbfs": -4.430517618840525,
       "clipped": false,
       "spl_ref_db": 132.0,
+      "mastered": true,
+      "master": {
+        "chain": [
+          "reverb",
+          "shelf",
+          "saturation",
+          "compressor",
+          "makeup",
+          "peak_guard"
+        ],
+        "fs": 48000,
+        "spl_ref_db": 132.0,
+        "reverb_wet": 0.12,
+        "shelf_fc_hz": 100.0,
+        "shelf_gain_db": 4.0,
+        "sat_knee_db": 115.0,
+        "sat_ceil_db": 118.0,
+        "comp_attack_s": 0.05,
+        "comp_release_s": 0.12,
+        "comp_ratio": 2.0,
+        "comp_thresh_db": 112.0,
+        "makeup_db": 8.0,
+        "reverb_taps": 5,
+        "peak_limited": false,
+        "before": {
+          "peak_dbfs": -11.052550470709612,
+          "rms_dbfs": -22.59422718115686,
+          "crest_db": 11.541676710447247,
+          "spl_db": 109.40577281884313,
+          "peak_pa": 22.30501255993066,
+          "rms_pa": 5.906342624534321
+        },
+        "shelf": {
+          "peak_dbfs": -11.312990484323045,
+          "rms_dbfs": -22.908302924907314,
+          "crest_db": 11.59531244058427,
+          "spl_db": 109.09169707509267,
+          "peak_pa": 21.64614042148135,
+          "rms_pa": 5.696588508120721
+        },
+        "sat_fraction": 0.011125919117647059,
+        "sat": {
+          "peak_dbfs": -11.775437507848885,
+          "rms_dbfs": -22.91047130954105,
+          "crest_db": 11.135033801692167,
+          "spl_db": 109.08952869045893,
+          "peak_pa": 20.523816368856263,
+          "rms_pa": 5.695166563590579
+        },
+        "comp": {
+          "gr_max_db": 2.576838146644562,
+          "gr_mean_db": 0.3985803155155076,
+          "makeup_db": 8.0,
+          "thresh_db": 112.0,
+          "ratio": 2.0
+        },
+        "after": {
+          "peak_dbfs": -4.4305176188405255,
+          "rms_dbfs": -16.02840947002727,
+          "crest_db": 11.597891851186745,
+          "spl_db": 115.97159052997272,
+          "peak_pa": 47.80838957323044,
+          "rms_pa": 12.577940100243111
+        },
+        "loudness_gain_db": 6.56581771112959,
+        "peak_gain_db": 6.622032851869086,
+        "crest_reduction_db": -0.05621514073949818,
+        "n_samples": 326400
+      },
+      "stereo": {
+        "enabled": true,
+        "spacing_m": 0.18,
+        "channels": 2,
+        "ear_y_m": {
+          "left": 0.81,
+          "right": 0.99
+        },
+        "nearest_tip": {
+          "side": 1,
+          "y_m": 0.75,
+          "r_left_m": 1.0017983829094554,
+          "r_right_m": 1.0283968105745953,
+          "dr_m": 0.026598427665139868,
+          "itd_samples": -3.722228944392751,
+          "ild_db_1_over_r": 0.22760789498992076,
+          "r_left_ground_m": 1.222129289396175,
+          "r_right_ground_m": 1.244025723206719,
+          "dr_ground_m": 0.021896433810543847,
+          "itd_ground_samples": -3.0642239734871857
+        },
+        "il_range_db_1_over_r": [
+          0.22760789498992076,
+          0.7196106585669311
+        ],
+        "itd_range_samples": [
+          -21.535706152766963,
+          -3.722228944392751
+        ],
+        "ild_db": 0.728419188666503,
+        "itd_samples": -8.828832205672274,
+        "itd_us": -183.93400428483906,
+        "ncc": 0.9838794715024382,
+        "rms_left_pa": 13.093546905934165,
+        "rms_right_pa": 12.04027340855303
+      },
+      "reverb_wet": 0.12,
       "sim_noise_k": 0.0075,
       "sample_rate": 48000,
-      "channels": 1,
-      "file_size_bytes": 652844,
-      "sha256": "7b92e14ca71aecb2b84f565060afdfd7165d542c9d41b7962f614e8eac97c710"
+      "channels": 2,
+      "file_size_bytes": 1305644,
+      "sha256": "a19f1a658c3b256c7525b74f9a5444da5849ae96dc7371dbd11cc16f823484b3"
     },
     {
       "name": "dynamic_shifts",
@@ -396,23 +926,129 @@
         }
       ],
       "duration_s": 5.25,
-      "tonal_spl_db": 107.61110374688181,
-      "tonal_dba": 99.6442252733732,
-      "noise_spl_db": 96.66452629011704,
-      "noise_dba": 87.58631060100666,
-      "noise_rms_pa": 1.362248411557996,
-      "spl_db": 107.61110374688181,
-      "dba": 99.6442252733732,
-      "total_spl_db": 107.947013659431,
-      "total_dba": 99.90653321314785,
-      "peak_dbfs": -11.619589201220503,
+      "tonal_spl_db": 107.3937402636244,
+      "tonal_dba": 99.14596425073,
+      "noise_spl_db": 96.65164635228746,
+      "noise_dba": 87.57345088505112,
+      "noise_rms_pa": 1.3602298880516408,
+      "spl_db": 107.3937402636244,
+      "dba": 99.14596425073,
+      "total_spl_db": 107.7452061030843,
+      "total_dba": 99.43826893143687,
+      "peak_dbfs": -4.63610965322552,
       "clipped": false,
       "spl_ref_db": 132.0,
+      "mastered": true,
+      "master": {
+        "chain": [
+          "reverb",
+          "shelf",
+          "saturation",
+          "compressor",
+          "makeup",
+          "peak_guard"
+        ],
+        "fs": 48000,
+        "spl_ref_db": 132.0,
+        "reverb_wet": 0.12,
+        "shelf_fc_hz": 100.0,
+        "shelf_gain_db": 4.0,
+        "sat_knee_db": 115.0,
+        "sat_ceil_db": 118.0,
+        "comp_attack_s": 0.05,
+        "comp_release_s": 0.12,
+        "comp_ratio": 2.0,
+        "comp_thresh_db": 112.0,
+        "makeup_db": 8.0,
+        "reverb_taps": 5,
+        "peak_limited": false,
+        "before": {
+          "peak_dbfs": -11.704172905497792,
+          "rms_dbfs": -24.066212661529573,
+          "crest_db": 12.36203975603178,
+          "spl_db": 107.93378733847042,
+          "peak_pa": 20.69289958993444,
+          "rms_pa": 4.985622166690225
+        },
+        "shelf": {
+          "peak_dbfs": -12.286452213349168,
+          "rms_dbfs": -24.67283839502656,
+          "crest_db": 12.386386181677393,
+          "spl_db": 107.32716160497344,
+          "peak_pa": 19.351176985274652,
+          "rms_pa": 4.6493054127438915
+        },
+        "sat_fraction": 0.0003531746031746032,
+        "sat": {
+          "peak_dbfs": -12.415472519805167,
+          "rms_dbfs": -24.672969655779685,
+          "crest_db": 12.257497135974518,
+          "spl_db": 107.3270303442203,
+          "peak_pa": 19.065858682378455,
+          "rms_pa": 4.649235153191419
+        },
+        "comp": {
+          "gr_max_db": 1.0250445312599652,
+          "gr_mean_db": 0.10639139048340479,
+          "makeup_db": 8.0,
+          "thresh_db": 112.0,
+          "ratio": 2.0
+        },
+        "after": {
+          "peak_dbfs": -4.636109653225525,
+          "rms_dbfs": -16.9148526175072,
+          "crest_db": 12.278742964281676,
+          "spl_db": 115.0851473824928,
+          "peak_pa": 46.69006870519927,
+          "rms_pa": 11.357620802826602
+        },
+        "loudness_gain_db": 7.151360044022372,
+        "peak_gain_db": 7.0680632522722675,
+        "crest_reduction_db": 0.0832967917501044,
+        "n_samples": 252000
+      },
+      "stereo": {
+        "enabled": true,
+        "spacing_m": 0.18,
+        "channels": 2,
+        "ear_y_m": {
+          "left": 0.81,
+          "right": 0.99
+        },
+        "nearest_tip": {
+          "side": 1,
+          "y_m": 0.75,
+          "r_left_m": 1.0017983829094554,
+          "r_right_m": 1.0283968105745953,
+          "dr_m": 0.026598427665139868,
+          "itd_samples": -3.722228944392751,
+          "ild_db_1_over_r": 0.22760789498992076,
+          "r_left_ground_m": 1.222129289396175,
+          "r_right_ground_m": 1.244025723206719,
+          "dr_ground_m": 0.021896433810543847,
+          "itd_ground_samples": -3.0642239734871857
+        },
+        "il_range_db_1_over_r": [
+          0.22760789498992076,
+          0.7196106585669311
+        ],
+        "itd_range_samples": [
+          -21.535706152766963,
+          -3.722228944392751
+        ],
+        "ild_db": 0.02713827467299638,
+        "itd_samples": -9.744637161066255,
+        "itd_us": -203.0132741888803,
+        "ncc": 0.9699710643505308,
+        "rms_left_pa": 11.375349835980707,
+        "rms_right_pa": 11.339864051683024
+      },
+      "reverb_wet": 0.12,
       "sim_noise_k": 0.0075,
       "sample_rate": 48000,
-      "channels": 1,
-      "file_size_bytes": 504044,
-      "sha256": "57ee670a1deac3b8219a8da56347b462322b2e6321440f0e80026baffb5226c4"
+      "channels": 2,
+      "file_size_bytes": 1008044,
+      "sha256": "260171fc621b2ce30ee1266cad6f137babac54e96c037b738c91c1770ae0e674"
     }
   ]
 }

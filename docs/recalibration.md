@@ -795,3 +795,49 @@ What the new path was checked against instead (`docs/research/enginelab_upgrade4
 
 The pull rate is still low by ~40 % because the 0-D charge peaks at 30 bar at TDC (210 N*m
 at 5000 vs 365 N*m real) — a source (Upgrade 1) gap, not a dynamics one.
+
+## Upgrade 5 first slice: `--master --stereo` psychoacoustic mastering + dual-ear observer (2027-01-01)
+
+**Nothing recalibrated.**  The master chain and the stereo observer are a post-sum stage: the
+source model, network, noise, anchors and the `--raw-pa --mono` scientific path are untouched
+(`--raw-pa --mono` is byte-identical to HEAD; `tests/test_master.py` pins the sha256, and the
+`--raw-pa --mono` == `--no-master --no-stereo` identity holds).  The default for ordinary WAV
+renders is now `--master --stereo`, so `out/*.wav` changed from mono to mastered 2-channel
+48 kHz — the tonal/total SPL columns of `out/manifest.json` are unchanged (`dyno 110.3/98.9`,
+`gears 108.7/99.3`, `wot_rpm_steps 111.3/100.3`, `idle 80.0/63.3`), and the manifest now
+carries the `master` and `stereo` blocks (`out/README.md`).
+
+Measured effect of the chain (dBFS at `--spl-ref 132`, dry stereo -> mastered file):
+
+| render | rms before -> after | peak before -> after | crest before -> after | sat | GR max/mean |
+|---|---|---|---|---|---|
+| `idle` | -52.00 -> -42.53 | -44.74 -> -35.35 | 7.26 -> 7.18 | 0.0000 | 0 / 0 |
+| `dyno_pull` | -21.58 -> -15.24 | -11.01 -> -5.77 | 10.57 -> 9.47 | 0.0140 | 2.62 / 0.46 |
+| `gears_2_3` | -23.14 -> -16.11 | -11.17 -> -4.82 | 11.97 -> 11.29 | 0.0065 | 2.46 / 0.24 |
+| `wot_rpm_steps` | -20.62 -> -14.40 | -11.63 -> -3.69 | 8.99 -> 10.71 | 0.0183 | 2.29 / 0.56 |
+
+**What the gains are, and what they are not.**  The loudness gain is the +8 dB fixed make-up
+(`COMP_MAKEUP_DB`, **[estimated]** on the flagship: it puts `dyno_pull` at -15.2 dBFS rms so
+it answers the spec's "-17 dBFS average" complaint) minus the small gain reduction; the low
+shelf (+4 dB at 100 Hz, `[estimated]`) is the warmth.  The compressor's own gain reduction is
+small (2.6 dB max on the dyno pull) and the peak guard never fired, so the chain is
+loudness/EQ, not squashing: crest falls 1.1 dB on `dyno_pull`, 0.7 on `gears_2_3` and *rises*
+on `wot_rpm_steps` (steady-state steps + low-end shelf).  Saturation touches 1.4 % of the
+dyno-pull samples above the 115 dB SPL knee.
+
+**Stereo (no calibration):** two observer positions 0.18 m apart (L y 0.81 / R y 0.99 m),
+each ear the full exterior physics — no panning.  `dyno_pull` ILD +0.687 dB, ITD -8.87
+samples (-184.8 us), ncc 0.982; the geometry predicts -3.72 samples per nearest tip and the
+1/r ILD +0.228 dB.  `--ear-spacing 0` gives bit-identical channels.
+
+**Gates:** `tests/check_audio.py` 115 checks, 114 passed / 1 failed (before: 77 / 2).  The
+preset-sha FAIL was a stale manifest (preset edited in Upgrade 2) and is gone with the
+regenerated manifest.  The remaining FAIL is the pre-existing dyno-pull A-weighted rise:
+2.82 dBA on the mastered file (unweighted -8.50 dB) vs the 4 dB gate; the raw model gives
+2.13 dBA and the chain goes 2.13 -> 0.80 (shelf) -> 1.05 (sat) -> 3.21 (compressor) -> 2.98
+(IR) -> 2.82 dBA, so mastering lifts it slightly and does not cause it — it is the +-2 dB
+mid-pull tonal ripple of the engine model (documented in `docs/TODO.md` §7).  `tests/recalibrate.py`
+stays 9 PASS / 1 FAIL (same 8000 rpm partial-load gate); anchors unchanged: 870/0 80.01/63.68,
+749.3/1 108.68/85.11, 3000 WOT 114.16/100.41, 6000 WOT 107.31/97.59, 8000 WOT 109.06/104.37.
+
+Full detail: `docs/research/enginelab_upgrade5_notes.md`.

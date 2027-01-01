@@ -2300,22 +2300,151 @@ function orderList(fd,iFrame,top=12){
   rows.sort((a,b)=>b.db-a.db);
   return {rows:rows.slice(0,top), all:rows};
 }
-function encodeWav(samples,fs,scale){
-  const n=samples.length, buf=new ArrayBuffer(44+n*2), dv=new DataView(buf);
+/* ---------------------------------------------------------------------------
+   Upgrade 5: psychoacoustic mastering chain - exact mirror of
+   exhaustsim/master.py (NumPy only, deterministic).  Chain order:
+   reverb -> low shelf (RBJ) -> tanh capsule saturation -> 50 ms compressor
+   (stereo-linked detector) -> make-up -> linked peak guard.
+   Levels are in the model's calibration: sample = p / (P_REF * 10^(splRef/20)).
+   tests/test_master.py checks this mirror against Python on the same input.
+   ------------------------------------------------------------------------- */
+const MASTER={
+  SHELF_FC:100.0, SHELF_GAIN_DB:4.0, SHELF_SLOPE:0.70,        /* [estimated] */
+  SAT_KNEE_DB:115.0, SAT_CEIL_DB:118.0,                       /* [spec]/[estimated] */
+  COMP_ATTACK_S:0.050, COMP_RELEASE_S:0.120, COMP_RATIO:2.0,  /* [spec]/[estimated] */
+  COMP_THRESH_DB:112.0, COMP_MAKEUP_DB:8.0,                   /* [estimated] */
+  PEAK_MAX:0.98, REVERB_WET_DEFAULT:0.12, C_AMB:343.0,        /* [spec]/[literature] */
+  REVERB_TAPS:[[0.50,-9.0,4000.0],[1.00,-13.0,2500.0],[1.70,-17.0,1800.0],
+               [2.60,-21.0,1200.0],[3.80,-25.0,900.0]]        /* [estimated] */
+};
+function mShelfCoeffs(fs,fc,gainDb,S){
+  const A=Math.pow(10,gainDb/40), w0=2*Math.PI*fc/fs, cw=Math.cos(w0), sw=Math.sin(w0);
+  const al=0.5*sw*Math.sqrt((A+1/A)*(1/S-1)+2), sq=2*Math.sqrt(A)*al;
+  const b0=A*((A+1)-(A-1)*cw+sq), b1=2*A*((A-1)-(A+1)*cw), b2=A*((A+1)-(A-1)*cw-sq);
+  const a0=(A+1)+(A-1)*cw+sq, a1=-2*((A-1)+(A+1)*cw), a2=(A+1)+(A-1)*cw-sq;
+  return [b0/a0,b1/a0,b2/a0,a1/a0,a2/a0];
+}
+function mShelf(x,fs,fc,gainDb,S){
+  const c=mShelfCoeffs(fs,fc,gainDb,S), b0=c[0],b1=c[1],b2=c[2],a1=c[3],a2=c[4];
+  const y=new Float64Array(x.length); let z1=0,z2=0;
+  for(let i=0;i<x.length;i++){ const xi=x[i], yi=b0*xi+z1;
+    z1=b1*xi-a1*yi+z2; z2=b2*xi-a2*yi; y[i]=yi; }
+  return y;
+}
+function mSatLevels(splRef,kneeDb,ceilDb){
+  return [Math.SQRT2*P_REF*Math.pow(10,kneeDb/20), Math.SQRT2*P_REF*Math.pow(10,ceilDb/20)];
+}
+function mSaturate(x,ak,ac){
+  const y=new Float64Array(x.length), span=ac-ak;
+  for(let i=0;i<x.length;i++){ const xi=x[i], ax=Math.abs(xi);
+    y[i]=xi<0?-(ax<=ak?ax:ak+span*Math.tanh((ax-ak)/span)):(ax<=ak?ax:ak+span*Math.tanh((ax-ak)/span)); }
+  return y;
+}
+/* feed-forward compressor on a one-pole power detector; `chans` = 1 or 2
+   arrays; the detector takes the max power over channels (stereo-linked). */
+function mCompress(chans,fs,attackS,releaseS,ratio,threshDb,makeupDb){
+  const n=chans[0].length, ca=1-Math.exp(-1/(Math.max(attackS,1e-6)*fs)),
+        cr=1-Math.exp(-1/(Math.max(releaseS,1e-6)*fs)), k=1-1/ratio;
+  const out=chans.map(c=>new Float64Array(n));
+  let p2=0, grMax=0, grSum=0;
+  for(let i=0;i<n;i++){
+    let v=0; for(let c=0;c<chans.length;c++){ const q=chans[c][i]*chans[c][i]; if(q>v) v=q; }
+    p2+=(v>p2?ca:cr)*(v-p2);
+    const L=10*Math.log10(Math.max(p2,1e-30)/(P_REF*P_REF));
+    const over=L-threshDb, gr=over>0?over*k:0;
+    if(gr>grMax) grMax=gr; grSum+=gr;
+    const g=Math.pow(10,(makeupDb-gr)/20);
+    for(let c=0;c<chans.length;c++) out[c][i]=chans[c][i]*g;
+  }
+  return {chans:out, info:{gr_max_db:grMax, gr_mean_db:grSum/Math.max(n,1)}};
+}
+/* documented early-reflection IR: 5 one-pole low-passed taps at 2*d/c,
+   normalised to unit energy.  Returns [{sample, h:[...]}, ...] (sparse). */
+function mReverbIr(fs){
+  const taps=[], c=MASTER.C_AMB; let e=0;
+  for(const [dist,lvl,fc] of MASTER.REVERB_TAPS){
+    const dS=Math.max(Math.round(2*dist/c*fs),1), a=Math.exp(-2*Math.PI*fc/fs);
+    const m=Math.ceil(Math.log(1e-4)/Math.log(Math.max(a,1e-6)));
+    const h=new Float64Array(m); let p=1; const amp=Math.pow(10,lvl/20);
+    for(let i=0;i<m;i++){ h[i]=amp*(1-a)*p; p*=a; }
+    for(let i=0;i<m;i++) e+=h[i]*h[i];
+    taps.push({sample:dS,h});
+  }
+  const g=1/Math.sqrt(Math.max(e,1e-300));
+  for(const t of taps) for(let i=0;i<t.h.length;i++) t.h[i]*=g;
+  return taps;
+}
+function mReverb(x,fs,wet,irTaps){
+  if(!(wet>0)) return x;
+  const t=irTaps||mReverbIr(fs), n=x.length, y=new Float64Array(n);
+  for(const tp of t){ const h=tp.h, d=tp.sample, m=h.length;
+    for(let k=0;k<m&&d+k<n;k++){ const hk=h[k]; if(hk===0) continue;
+      for(let i=0;i+d+k<n;i++) y[i+d+k]+=x[i]*hk; } }
+  const out=new Float64Array(n);
+  for(let i=0;i<n;i++) out[i]=(1-wet)*x[i]+wet*y[i];
+  return out;
+}
+function mLevels(x,fs,splRef){
+  /* accepts one channel or an array of channels (stereo: peak over all,
+     rms over all samples - same as numpy on an (n, 2) array) */
+  const chans=(typeof x[0]==="object")?x:[x];
+  let pk=0, s=0, cnt=0;
+  for(const a of chans) for(let i=0;i<a.length;i++){ const v=a[i]; const q=Math.abs(v);
+    if(q>pk) pk=q; s+=v*v; cnt++; }
+  const rms=Math.sqrt(s/Math.max(cnt,1));
+  const sc=Math.pow(10,splRef/20)*P_REF, sdb=20*Math.log10(sc);
+  const pkDb=20*Math.log10(Math.max(pk,1e-12)), rmsDb=20*Math.log10(Math.max(rms,1e-12));
+  return {peak_dbfs:pkDb-sdb, rms_dbfs:rmsDb-sdb, crest_db:pkDb-rmsDb,
+          spl_db:20*Math.log10(Math.max(rms,1e-12)/P_REF)};
+}
+function masterChain(chans,fs,splRef,opts){
+  opts=opts||{}; const o=Object.assign({reverbWet:MASTER.REVERB_WET_DEFAULT,
+    shelfGainDb:MASTER.SHELF_GAIN_DB, makeupDb:MASTER.COMP_MAKEUP_DB,
+    sat:true, comp:true, peakMax:MASTER.PEAK_MAX}, opts);
+  let c=chans.map(a=>Float64Array.from(a));
+  const info={before:mLevels(c,fs,splRef), reverb_wet:o.reverbWet, peak_limited:false};
+  if(o.reverbWet>0){ const ir=mReverbIr(fs); c=c.map(a=>mReverb(a,fs,o.reverbWet,ir)); }
+  c=c.map(a=>mShelf(a,fs,MASTER.SHELF_FC,o.shelfGainDb,MASTER.SHELF_SLOPE));
+  if(o.sat){ const [ak,ac]=mSatLevels(splRef,MASTER.SAT_KNEE_DB,MASTER.SAT_CEIL_DB);
+    c=c.map(a=>mSaturate(a,ak,ac)); }
+  if(o.comp){ const r=mCompress(c,fs,MASTER.COMP_ATTACK_S,MASTER.COMP_RELEASE_S,
+      MASTER.COMP_RATIO,MASTER.COMP_THRESH_DB,o.makeupDb); c=r.chans; info.comp=r.info; }
+  else { const g=Math.pow(10,o.makeupDb/20); c=c.map(a=>a.map? a.map(v=>v*g):Float64Array.from(a,v=>v*g)); }
+  let after=mLevels(c,fs,splRef);
+  const lim=20*Math.log10(o.peakMax);
+  if(o.peakMax!=null && after.peak_dbfs>lim){
+    let pk=0; for(const a of c) for(let i=0;i<a.length;i++){ const q=Math.abs(a[i]); if(q>pk) pk=q; }
+    const trim=o.peakMax*Math.pow(10,splRef/20)*P_REF/pk;
+    c=c.map(a=>{ const o2=new Float64Array(a.length); for(let i=0;i<a.length;i++) o2[i]=a[i]*trim; return o2; });
+    info.peak_limited=true; info.peak_trim_db=20*Math.log10(trim); after=mLevels(c,fs,splRef);
+  }
+  info.after=after;
+  info.loudness_gain_db=after.rms_dbfs-info.before.rms_dbfs;
+  info.crest_reduction_db=info.before.crest_db-after.crest_db;
+  return {chans:c, info};
+}
+function encodeWav(samples,fs,scale,right){
+  const n=samples.length, nch=right?2:1, buf=new ArrayBuffer(44+n*2*nch), dv=new DataView(buf);
   const wr=(o,s)=>{for(let i=0;i<s.length;i++) dv.setUint8(o+i,s.charCodeAt(i));};
-  wr(0,"RIFF"); dv.setUint32(4,36+n*2,true); wr(8,"WAVEfmt "); dv.setUint32(16,16,true);
-  dv.setUint16(20,1,true); dv.setUint16(22,1,true); dv.setUint32(24,fs,true);
-  dv.setUint32(28,fs*2,true); dv.setUint16(32,2,true); dv.setUint16(34,16,true);
-  wr(36,"data"); dv.setUint32(40,n*2,true);
-  let peak=0; for(let i=0;i<n;i++){ const v=Math.abs(samples[i]*scale); if(v>peak) peak=v; }
-  const g=peak>0.999?0.999/peak:1;
-  for(let i=0;i<n;i++){ let v=samples[i]*scale*g; v=Math.max(-1,Math.min(1,v)); dv.setInt16(44+i*2,v*32767,true); }
+  wr(0,"RIFF"); dv.setUint32(4,36+n*2*nch,true); wr(8,"WAVEfmt "); dv.setUint32(16,16,true);
+  dv.setUint16(20,1,true); dv.setUint16(22,nch,true); dv.setUint32(24,fs,true);
+  dv.setUint32(28,fs*2*nch,true); dv.setUint16(32,2*nch,true); dv.setUint16(34,16,true);
+  wr(36,"data"); dv.setUint32(40,n*2*nch,true);
+  let peak=0;
+  for(let i=0;i<n;i++){ const v=Math.abs(samples[i]*scale); if(v>peak) peak=v;
+    if(right){ const w=Math.abs(right[i]*scale); if(w>peak) peak=w; } }
+  const g=peak>0.999?0.999/peak:1, ch=right?2:1;
+  for(let i=0;i<n;i++){
+    let v=samples[i]*scale*g; v=Math.max(-1,Math.min(1,v)); dv.setInt16(44+i*2*ch,v*32767,true);
+    if(right){ let w=right[i]*scale*g; w=Math.max(-1,Math.min(1,w)); dv.setInt16(44+(i*2+1)*2,w*32767,true); }
+  }
   return new Blob([buf],{type:"audio/wav"});
 }
 
 /* expose for tests */
 if(typeof window!=="undefined") window.Exh={engineFromDict,exhaustPulse,bankSource,buildNetwork,computeG,frameTransfer,frameTransferSingle,
-  makeSchedule,renderFrames,synthesizeFD,frameLevels,orderList,encodeWav,aWeightDb,frameLevels,cycleJitter,mulberry32};
+  makeSchedule,renderFrames,synthesizeFD,frameLevels,orderList,encodeWav,aWeightDb,frameLevels,cycleJitter,mulberry32,
+  masterChain,mShelf,mCompress,mSaturate,mReverbIr,mReverb,mLevels,MASTER};
 
 /* CORE-END */
 /* =====================================================================
@@ -2397,6 +2526,17 @@ function buildControls(){
    <label class="row"><span>Dynamic schedule JSON</span><input type="file" id="dynFile" accept=".json"></label>
    <div id="dynInfo" style="font:11px ui-monospace,monospace;color:#8b98a5">dynamic: none loaded (sweep --schedule dynamic --schedule-json FILE)</div>`;
   c.appendChild(fs);
+  // Upgrade 5: psychoacoustic mastering + dual-ear stereo observer (the
+  // Python CLI default for ordinary WAV renders).  The stage constants live in
+  // MASTER (CORE block) and match exhaustsim/master.py.
+  const mf=document.createElement("fieldset");
+  mf.innerHTML=`<legend>Mastering (listening WAV)</legend>
+   <label class="row inline"><span title="phase-coherent 50-130 Hz low shelf, tanh capsule saturation above 115 dB SPL, 50 ms 2:1 compressor, make-up">Master chain (--master)</span><input type="checkbox" id="chkMaster" checked style="width:auto"></label>
+   <label class="row inline"><span title="Left/Right ear 0.18 m apart around the observer; per-ear r/c delay, 1/r, ka directivity and Miki ground reflection from each tailpipe">Dual-ear stereo (--stereo)</span><input type="checkbox" id="chkStereo" checked style="width:auto"></label>
+   <label class="row"><span>Ear spacing (m)</span><input type="number" id="numEarSpacing" value="0.18" step="0.01" min="0" max="0.4"></label>
+   <label class="row"><span>Reverb wet (--reverb-wet)</span><input type="number" id="numReverb" value="0.12" step="0.02" min="0" max="1"></label>
+   <div class="k" style="margin-top:4px">off = raw Pascal mono (what the CLI writes for --raw-pa --mono)</div>`;
+  c.appendChild(mf);
   const dynIn=$("dynFile");
   if(dynIn) dynIn.addEventListener("change", async (ev)=>{
     const f=ev.target.files[0]; if(!f) return;
@@ -2483,7 +2623,11 @@ function readControls(){
     mode:$("schMode").value, rpmLo:parseFloat($("rpmLo").value), rpmHi:parseFloat($("rpmHi").value),
     dur:parseFloat($("segDur").value), load:parseFloat($("segLoad").value), gear:parseInt($("segGear").value),
     gears:[...document.querySelectorAll("#gearChips .chip.on")].map(e=>parseInt(e.dataset.g)),
-    frameDt:parseFloat($("frameDt").value), fMax:parseFloat($("fMax").value), fs:parseInt($("fsSel").value)
+    frameDt:parseFloat($("frameDt").value), fMax:parseFloat($("fMax").value), fs:parseInt($("fsSel").value),
+    master:$("chkMaster")?$("chkMaster").checked:true,
+    stereo:$("chkStereo")?$("chkStereo").checked:true,
+    earSpacing:$("numEarSpacing")?parseFloat($("numEarSpacing").value):0.18,
+    reverbWet:$("numReverb")?parseFloat($("numReverb").value):0.12
   };
 }
 function buildScheduleFromUI(u){
@@ -3323,7 +3467,7 @@ function updateLiveReadout(st,flow){
   LIVE.lastSt=st;
 }
 /* app state */
-let lastSamples=null, lastFs=48000, audioCtx=null, srcNode=null, lastFd=null;
+let lastSamples=null, lastSamplesR=null, lastMaster=null, lastFs=48000, audioCtx=null, srcNode=null, lastFd=null;
 async function run(){
   const errEl=$("err"); errEl.textContent="";
   $("runBtn").disabled=true;
@@ -3333,10 +3477,20 @@ async function run(){
     const t0=performance.now();
     $("statusLine").textContent="solving…";
     const prog=$("progress");
+    // Upgrade 5: dual-ear stereo.  With stereo on the run renders the LEFT ear
+    // (mic offset - spacing/2) here and the RIGHT ear (offset + spacing/2) in a
+    // second pass after synthesis; the readouts show the left ear.  The two
+    // channels are then mastered with one stereo-linked chain (masterChain).
+    // Stereo off = the preset mic position.
+    const earP=(dy)=>{ if(!dy) return P;
+      const Q=JSON.parse(JSON.stringify(P)); Q.sim=Q.sim||{};
+      Q.sim.mic=Object.assign({},Q.sim.mic||{});
+      Q.sim.mic.offset=(Q.sim.mic.offset??0.9)+dy; return Q; };
+    const PL=u.stereo?earP(-(u.earSpacing||0)/2):P;
     const fd=await new Promise((resolve,reject)=>{
       setTimeout(()=>{
         try{
-          resolve(window.Exh.renderFrames(P,segs,u.frameDt,u.fMax,p=>{prog.style.width=(p*70).toFixed(0)+"%";}));
+          resolve(window.Exh.renderFrames(PL,segs,u.frameDt,u.fMax,p=>{prog.style.width=(p*70).toFixed(0)+"%";}));
         }catch(e){reject(e);}
       },10);
     });
@@ -3369,15 +3523,15 @@ async function run(){
     prog.style.width="75%";
     $("statusLine").textContent="synthesizing audio…";
     const samples=await new Promise((resolve)=>setTimeout(()=>{
-      const s=window.Exh.synthesizeFD(fd,u.fs,u.fMax,-70,p=>{prog.style.width=(75+p*25).toFixed(0)+"%";});
+      const s=window.Exh.synthesizeFD(fd,u.fs,u.fMax,-70,p=>{prog.style.width=(75+p*25).toFixed(0)+"%";},PL);
       resolve(s);
     },10));
-    lastSamples=samples; lastFs=u.fs;
+    lastSamples=samples; lastFs=u.fs; lastSamplesR=null; lastMaster=null;
     // overrun afterfire pops: mixed into the tonal buffer after synthesis,
     // before playback / encodeWav (which keep their own peak guard).
     let popRes={info:{pops:0,events:[],windows:[]}};
     try{
-      popRes=overrunPops(fd,P,samples,u.fs);
+      popRes=overrunPops(fd,PL,samples,u.fs);
       if(popRes.info.pops>0){
         for(let i=0;i<samples.length;i++) samples[i]+=popRes.sig[i];
         LIVE.overrunPops=popRes.info.pops;
@@ -3388,7 +3542,34 @@ async function run(){
     let pw=0; for(let i=0;i<samples.length;i++) pw+=samples[i]*samples[i];
     const splTot=10*Math.log10(Math.max(pw/samples.length,1e-30)/P_REF/P_REF);
     const popTxt=popRes.info.pops>0?` · overrun pops: ${popRes.info.pops} (${popRes.info.windows.length} window${popRes.info.windows.length===1?"":"s"})`:" · overrun pops: 0";
-    $("runInfo").textContent=`${(samples.length/u.fs).toFixed(1)} s @ ${u.fs} Hz · ${((performance.now()-t0)/1000).toFixed(1)} s compute · ${splTot.toFixed(1)} dB SPL tonal (file; broadband noise is not mixed into the WAV)${popTxt}`;
+    // ---- Upgrade 5: right ear (second pass) + mastering chain ---------------
+    let masterTxt="", stTxt="";
+    let chans=[Float64Array.from(samples)];
+    if(u.stereo){
+      const PR=earP(+(u.earSpacing||0)/2);
+      const fdR=window.Exh.renderFrames(PR,segs,u.frameDt,u.fMax);
+      const sR=window.Exh.synthesizeFD(fdR,u.fs,u.fMax,-70,null,PR);
+      try{
+        const popR=overrunPops(fdR,PR,sR,u.fs);
+        if(popR.info.pops>0) for(let i=0;i<sR.length;i++) sR[i]+=popR.sig[i];
+      }catch(e){ console.warn("overrun (right ear) failed",e); }
+      chans.push(Float64Array.from(sR));
+    }
+    if(u.master){
+      const mr=window.Exh.masterChain(chans,u.fs,132.0,{reverbWet:u.reverbWet});
+      chans=mr.chans; lastMaster=mr.info;
+      masterTxt=` · mastered: ${mr.info.before.rms_dbfs.toFixed(1)} -> ${mr.info.after.rms_dbfs.toFixed(1)} dBFS rms `
+        +`(${mr.info.loudness_gain_db>=0?"+":""}${mr.info.loudness_gain_db.toFixed(1)} dB), crest `
+        +`${mr.info.before.crest_db.toFixed(1)} -> ${mr.info.after.crest_db.toFixed(1)} dB`
+        +` · reverb wet ${u.reverbWet.toFixed(2)}`
+        +(mr.info.comp?` · comp GR max ${mr.info.comp.gr_max_db.toFixed(1)} dB`:"");
+    }
+    lastSamples=chans[0]; lastSamplesR=chans.length>1?chans[1]:null;
+    if(chans.length>1){
+      let l=0,r=0; for(let i=0;i<chans[0].length;i++){ l+=chans[0][i]*chans[0][i]; r+=chans[1][i]*chans[1][i]; }
+      stTxt=` · stereo 2 ch (${(u.earSpacing||0.18).toFixed(2)} m ears, ILD ${(10*Math.log10(Math.max(l,1e-30)/Math.max(r,1e-30))).toFixed(2)} dB)`;
+    }
+    $("runInfo").textContent=`${(samples.length/u.fs).toFixed(1)} s @ ${u.fs} Hz · ${((performance.now()-t0)/1000).toFixed(1)} s compute · ${splTot.toFixed(1)} dB SPL tonal (file; broadband noise is not mixed into the WAV)${popTxt}${stTxt}${masterTxt}`;
     if(LIVE.fd===fd){
       buildLiveReadout();
       drawLiveAt(LIVE.lastSt?LIVE.lastSt.t:fd.t[LIVE.iPeak]);
@@ -3406,13 +3587,16 @@ function play(){
   if(!lastSamples) return;
   audioCtx=audioCtx||new (window.AudioContext||window.webkitAudioContext)();
   if(srcNode){ try{srcNode.stop();}catch(e){} }
-  const buf=audioCtx.createBuffer(1,lastSamples.length,lastFs);
+  const buf=audioCtx.createBuffer(lastSamplesR?2:1,lastSamples.length,lastFs);
   const ch=buf.getChannelData(0);
+  const chR=lastSamplesR?buf.getChannelData(1):null;
   // 0 dBFS <-> 132 dB SPL (model scale; anchor is a no-load test, see docs/validation.md)
   const scale=1/(P_REF*Math.pow(10,132.0/20));
-  let peak=0; for(let i=0;i<lastSamples.length;i++){ const v=lastSamples[i]*scale; if(Math.abs(v)>peak) peak=Math.abs(v); }
+  let peak=0;
+  for(let i=0;i<lastSamples.length;i++){ const v=lastSamples[i]*scale; if(Math.abs(v)>peak) peak=Math.abs(v);
+    if(lastSamplesR){ const w=lastSamplesR[i]*scale; if(Math.abs(w)>peak) peak=Math.abs(w); } }
   const g=peak>0.98?0.98/peak:1;
-  for(let i=0;i<lastSamples.length;i++) ch[i]=lastSamples[i]*scale*g;
+  for(let i=0;i<lastSamples.length;i++){ ch[i]=lastSamples[i]*scale*g; if(chR) chR[i]=lastSamplesR[i]*scale*g; }
   srcNode=audioCtx.createBufferSource(); srcNode.buffer=buf; srcNode.connect(audioCtx.destination);
   const t0=(audioCtx.currentTime||0)+0.02;
   srcNode.onended=()=>{ stopLiveAnim(); };
@@ -3425,7 +3609,7 @@ $("playBtn").onclick=play;
 $("stopBtn").onclick=()=>{ stopLiveAnim(); if(srcNode){try{srcNode.stop();}catch(e){} } if(LIVE.lastSt) drawLiveAt(LIVE.lastSt.t); };
 $("wavBtn").onclick=()=>{
   if(!lastSamples) return;
-  const blob=window.Exh.encodeWav(lastSamples,lastFs,1/(P_REF*Math.pow(10,132.0/20)));
+  const blob=window.Exh.encodeWav(lastSamples,lastFs,1/(P_REF*Math.pow(10,132.0/20)),lastSamplesR || null);
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="exhaust_sweep.wav"; a.click();
 };
 buildControls();

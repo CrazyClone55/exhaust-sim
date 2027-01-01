@@ -25,7 +25,7 @@ import time
 
 import numpy as np
 
-from . import audio, noise, overrun, report
+from . import audio, master, noise, overrun, report, stereo
 from .sweep import (render, synthesize, synthesize_direct, sched_dyno, sched_idle,
                     engine_from_dict, TDOptions, td_frame)
 
@@ -150,53 +150,121 @@ def cmd_sweep(a):
     else:
         print(f"sweeping {len(segs)} segment(s), preset={preset.get('name', a.preset)}")
     solver = getattr(a, "solver", "linear") or "linear"
-    fd = render(preset, segs, fs=a.fs, frame_dt=a.frame_dt, f_max=a.fmax,
-                verbose=(not bool(getattr(a, "quiet", False))),
-                solver=solver, tdopts=(_tdopts_from_args(a) if solver == "td" else None))
+    tdopts = _tdopts_from_args(a) if solver == "td" else None
+    direct_audio = bool(solver == "td" and getattr(a, "td_direct_audio", False))
+    # ---- Upgrade 5: mastering + dual-ear stereo observer (default ON) ------
+    # Ordinary WAV renders are mastered and stereo.  The scientific path is
+    # opted out with --raw-pa (raw Pascal, no master chain, no reverb) or
+    # --mono; either flag forces master=off and stereo=off, and --raw-pa also
+    # zeroes the reverb, so `--raw-pa --mono` is byte-identical to the
+    # pre-Upgrade-5 output (pinned in tests/test_master.py).
+    raw_pa = bool(getattr(a, "raw_pa", False))
+    mono_flag = bool(getattr(a, "mono", False)) or raw_pa
+    want_master = (not mono_flag) if getattr(a, "master", None) is None else bool(a.master)
+    want_stereo = (not mono_flag) if getattr(a, "stereo", None) is None else bool(a.stereo)
+    if mono_flag:
+        want_master = False
+        want_stereo = False
+    if direct_audio:                       # TD direct audio is a mono waveform
+        want_stereo = False
+    wet = getattr(a, "reverb_wet", None)
+    if wet is None:
+        wet = preset.get("sim", {}).get("reverb_wet", master.REVERB_WET_DEFAULT)
+    wet = float(wet)
+    if raw_pa or not want_master:
+        wet = 0.0
+    spacing = getattr(a, "ear_spacing", None)
+    spacing = stereo.EAR_SPACING_M if spacing is None else float(spacing)
+    quiet = bool(getattr(a, "quiet", False))
+    if want_stereo:
+        fds, plist = stereo.render_ears(
+            preset, segs, fs=a.fs, frame_dt=a.frame_dt, f_max=a.fmax,
+            verbose=(not quiet), solver=solver, tdopts=tdopts, spacing=spacing)
+        fd = fds[0]
+    else:
+        fd = render(preset, segs, fs=a.fs, frame_dt=a.frame_dt, f_max=a.fmax,
+                    verbose=(not quiet), solver=solver, tdopts=tdopts)
+        fds, plist = [fd], [preset]
     if getattr(a, "csv", None):
         nrows = report.write_sweep_csv(a.csv, fd, fs=a.fs)
     else:
         nrows = 0
-    if solver == "td" and getattr(a, "td_direct_audio", False):
-        syn = synthesize_direct(fd, fs=a.fs, f_max=a.fmax, verbose=False)
-        direct_audio = True
-    else:
-        syn = synthesize(fd, fs=a.fs, f_max=a.fmax, verbose=False, params=preset)
-        direct_audio = False
-    # tonal = harmonics only; broadband = flow noise.  Both are reported, plus
-    # their power sum (the level of the file that actually gets written).
-    tonal_spl = audio.spl(syn)
-    tonal_dba = audio.dba(syn, a.fs)
+    gain_db = 0.0
+    if solver == "td":
+        gain_db = float(tdopts.noise_gain_db)
+    sigs, cinfo, cparts = [], [], []
+    for k in range(2 if want_stereo else 1):
+        s_k, ci_k, cp_k = stereo.mix_channel(
+            fds[k], plist[k], fs=a.fs, f_max=a.fmax, noise_on=bool(a.noise),
+            overrun_on=bool(getattr(a, "overrun", True)), noise_gain_db=gain_db,
+            direct_audio=direct_audio)
+        sigs.append(s_k)
+        cinfo.append(ci_k)
+        cparts.append(cp_k)
+
+    def _mid_part(key):
+        """Mid-channel component across the rendered ears (None if absent)."""
+        ps = [cp.get(key) for cp in cparts]
+        if all(p is None for p in ps):
+            return None
+        ps = [p if p is not None else np.zeros_like(ps[0]) for p in ps]
+        return ps[0] if len(ps) == 1 else 0.5 * (ps[0] + ps[1])
+
+    # tonal = harmonics only; broadband = flow noise.  Both are reported (from
+    # the mid signal when stereo), plus their power sum (the level of the file
+    # that actually gets written).
+    tonal_ref = _mid_part("tonal")
+    tonal_spl = audio.spl(tonal_ref)
+    tonal_dba = audio.dba(tonal_ref, a.fs)
+    syn = sigs[0] if len(sigs) == 1 else 0.5 * (sigs[0] + sigs[1])
     info = {"tonal_spl_db": tonal_spl, "tonal_dba": tonal_dba}
     # overrun / afterfire pops: stochastic secondary-combustion impulses at the
     # header nodes during a rapid lift-off above 3500 rpm
     if getattr(a, "overrun", True):
-        pop_sig, popinfo = overrun.overrun_pops(fd, preset, tonal=syn, fs=a.fs,
-                                                f_max=a.fmax)
-        info["overrun"] = {"pops": popinfo["pops"], "windows": popinfo["windows"]}
-        if popinfo["pops"]:
-            syn = syn + pop_sig
-            info["overrun"]["pop_spl_db"] = round(audio.spl(pop_sig), 1)
-            info["overrun"]["pop_peak_pa"] = round(popinfo["peak_pa"], 3)
+        info["overrun"] = dict(cinfo[0].get("overrun", {}))
+        pop_mid = _mid_part("pops")
+        if pop_mid is not None:
+            info["overrun"]["pop_spl_db"] = round(audio.spl(pop_mid), 1)
+            info["overrun"]["pop_peak_pa"] = round(cinfo[0]["overrun"].get("pop_peak_pa", 0.0), 3)
     noise_spl = noise_dba = float("-inf")
     if a.noise:
-        nz, nst = noise.flow_noise(fd, preset, fs=a.fs)
-        gain_db = 0.0
-        if solver == "td":
-            gain_db = float((_tdopts_from_args(a).noise_gain_db))
-        if gain_db != 0.0:
-            nz = nz * (10.0 ** (gain_db / 20.0))
-        syn = syn + nz
-        noise_spl = audio.spl(nz)
-        noise_dba = audio.dba(nz, a.fs)
-        info["noise_spl_db"] = noise_spl
-        info["noise_dba"] = noise_dba
-        info["noise_rms_pa"] = nst["rms_pa"] * (10.0 ** (gain_db / 20.0))
-        if gain_db != 0.0:
-            info["td_noise_gain_db"] = gain_db
+        nz_mid = _mid_part("noise")
+        if nz_mid is not None:
+            noise_spl = audio.spl(nz_mid)
+            noise_dba = audio.dba(nz_mid, a.fs)
+            info["noise_spl_db"] = noise_spl
+            info["noise_dba"] = noise_dba
+            info["noise_rms_pa"] = (cinfo[0]["noise_rms_pa"] if len(cparts) == 1
+                                    else float(np.sqrt(np.mean(nz_mid ** 2))))
+            if gain_db != 0.0:
+                info["td_noise_gain_db"] = gain_db
     total_spl, total_dba = audio.total_levels(tonal_spl, tonal_dba, noise_spl, noise_dba)
+    if want_stereo:
+        sig_full = np.stack(sigs[:2], axis=1)
+    else:
+        sig_full = sigs[0]
+    if want_master:
+        sig_out, minfo = master.master(sig_full, fs=a.fs, spl_ref_db=a.spl_ref,
+                                       reverb_wet=wet)
+        info["mastered"] = True
+        info["master"] = minfo
+    else:
+        sig_out = sig_full
+        info["mastered"] = False
+    if want_stereo:
+        geo = stereo.ear_geometries(preset, spacing, fs=a.fs)
+        info["stereo"] = {
+            "enabled": True, "spacing_m": spacing, "channels": 2,
+            "ear_y_m": {"left": geo["ears"]["left"]["y_m"],
+                        "right": geo["ears"]["right"]["y_m"]},
+            "nearest_tip": geo["nearest_tip"],
+            "il_range_db_1_over_r": geo["il_range_db_1_over_r"],
+            "itd_range_samples": geo["itd_range_samples"],
+            **stereo.stereo_metrics(sig_out, a.fs),
+            "geometries": geo,
+        }
     os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    wr = audio.write_wav(a.out, syn, a.fs, a.spl_ref)
+    wr = audio.write_wav(a.out, sig_out, a.fs, a.spl_ref)
     info.update(wr)
     # spl_db / dba are the tonal figures (unchanged semantics); the mixture is
     # reported separately as total_*, so the old keys never mix the two.
@@ -401,6 +469,23 @@ def main(argv=None):
                    help="model overrun afterfire pops on rapid lift-off (default on)")
     s.add_argument("--no-overrun", dest="overrun", action="store_false",
                    help="disable the overrun afterfire pop model")
+    # ---- Upgrade 5: mastered / stereo WAV (default ON) --------------------
+    s.add_argument("--master", dest="master", action="store_true", default=None,
+                   help="run the mastering chain (shelf + capsule saturation + 50 ms compressor + reverb); default ON")
+    s.add_argument("--no-master", dest="master", action="store_false",
+                   help="skip the mastering chain (raw Pascal * spl_ref, mono or stereo)")
+    s.add_argument("--stereo", dest="stereo", action="store_true", default=None,
+                   help="true dual-ear stereo observer, 0.18 m ear spacing; default ON")
+    s.add_argument("--no-stereo", dest="stereo", action="store_false",
+                   help="single observer (mono)")
+    s.add_argument("--raw-pa", dest="raw_pa", action="store_true", default=False,
+                   help="scientific path: raw Pascal mono, no master chain, no reverb (byte-identical to pre-Upgrade-5); implies --no-master --no-stereo")
+    s.add_argument("--mono", dest="mono", action="store_true", default=False,
+                   help="single observer, no master chain (same as --raw-pa for the audio path)")
+    s.add_argument("--reverb-wet", dest="reverb_wet", type=float, default=None, metavar="W",
+                   help="outdoor/asphalt early-reflection reverb mix 0..1 (default: sim.reverb_wet of the preset, else 0.12); 0 = bypass")
+    s.add_argument("--ear-spacing", dest="ear_spacing", type=float, default=None, metavar="M",
+                   help="interaural spacing of the stereo observer in metres (default 0.18; 0 makes the two channels identical)")
     s.add_argument("--backend", choices=["auto", "numpy", "torch"], default=None,
                    help="batched solver backend (default: auto -> torch+CUDA if available, else numpy)")
     s.set_defaults(func=cmd_sweep)

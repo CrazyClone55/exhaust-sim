@@ -150,7 +150,12 @@ grid stays fast).
 | `--fs` | 48000 | output sample rate |
 | `--frame-dt` | 0.02 | seconds per solver frame |
 | `--fmax` | 7000 | highest harmonic |
-| `--out` | `out/sweep.wav` | WAV path (16-bit mono) |
+| `--out` | `out/sweep.wav` | WAV path (16-bit PCM; 2-channel mastered stereo by default, 1-channel with `--mono`/`--raw-pa`) |
+| `--master` / `--no-master` | on | psychoacoustic master chain: early-reflection reverb, 100 Hz +4 dB low shelf, soft-knee capsule saturation at 115 dB SPL, 2:1 50 ms compressor, +8 dB make-up, 0.98 FS peak trim (`exhaustsim/master.py`, NumPy only).  Off unless `--raw-pa` or `--mono` is given |
+| `--stereo` / `--no-stereo` | on | true dual-ear observer: two mic positions 0.18 m apart, each with its own per-tip `r/c`, `1/r`, `ka` and Miki ground reflection — no panning.  Off unless `--raw-pa` or `--mono` |
+| `--reverb-wet` | 0.12 (`sim.reverb_wet`) | dry/wet mix of the documented 5-tap outdoor early-reflection IR (0 bypasses exactly) |
+| `--ear-spacing` | 0.18 | metres between the two ear positions (0 collapses them: identical channels) |
+| `--raw-pa --mono` | off | scientific path: raw pressure in Pa, mono, no mastering, no reverb — byte-identical to the pre-Upgrade-5 output, feeds the parity/spectral gates |
 | `--csv FILE` | none | per-frame rows: time, rpm, load, gear, SPL, dBA, dominant orders |
 | `--spl-ref` | 132.0 | dB SPL that maps to 0 dBFS (the model's own 20 µPa scale, no offset) |
 | `--noise` / `--no-noise` | on | add the broadband flow-noise model |
@@ -454,6 +459,21 @@ also checks two modified presets against live Python: the knobs that are off by 
   by default (`--spl-ref 132.0`). The map is fixed rather than peak-normalised so that
   absolute level survives export and two files are comparable; if the signal would exceed
   full scale the file is rescaled and `"clipped": true` is reported.
+- **Mastering + stereo (default since Upgrade 5).**  Ordinary WAV renders are a 2-channel
+  48 kHz file: two observer **positions** 0.18 m apart (left ear `sim.mic.offset + 0.09`,
+  right ear `offset − 0.09`, i.e. y = 0.81 / 0.99 m at the stock mic), each ear rendered with
+  its own per-tip `r/c`, `1/r`, `ka` directivity and Miki porous-asphalt ground reflection —
+  no panning, no delay line (`exhaustsim/stereo.py`).  The master chain then runs, in order:
+  dry/wet early-reflection reverb (`sim.reverb_wet` 0.12, a documented 5-tap outdoor IR at
+  2.9–22.2 ms, unit energy) → 2nd-order low shelf 100 Hz +4 dB (slope 0.70) → soft-knee
+  capsule saturation (identity below 115 dB SPL, C1 tanh asymptote at 118 dB SPL) → 2:1
+  stereo-linked compressor (threshold 112 dB SPL, attack 50 ms, release 120 ms) → +8 dB
+  make-up → linked peak trim to 0.98 FS (`exhaustsim/master.py`, NumPy only, deterministic;
+  the studio's JS mirror reproduces it).  Every constant is labelled [spec] / [estimated] /
+  [literature] in `docs/research/enginelab_upgrade5_notes.md`, which also has the measured
+  before/after levels, crest factors, ILD/ITD and the measured compressor-detector bias
+  (+1.04 dB, 1.271× mean square on a sine).  `--raw-pa --mono` (or `--no-master --no-stereo`)
+  bypasses all of it and reproduces the scientific mono file byte for byte.
 - The broadband noise model has its own empirical constant `sim.noise_k` = 0.0075 (the code
   fallback default matches; it was 0.0045 until the branch-3 ground term raised the tonal). At
   6000 rpm WOT it puts broadband 95.0 dB SPL / 83.8 dBA under the 109.4 / 102.2 tonal level
@@ -870,6 +890,11 @@ level (`backend.td_advance`).
 - `tests/test_audit.py` — pins the docstring/code agreements (`docs/audit_numerics.md`).
 - `tests/test_loss_law.py` — packing-loss law: power law to the 400 Hz knee, Delany–Bazley f^0.4 above it, continuity at the knee, monotonicity (`exhaustsim/physics.py:packing_attenuation`).
 - `tests/test_noise.py` — broadband-model tests (level relative to tonal, shape, seed).
+- `tests/test_master.py` — Upgrade 5 master chain: shelf gain at 80 Hz, soft-knee shape /
+  monotonicity / no clipping, 50 ms compressor attack and step gain reduction, silence stays
+  silence, `--raw-pa --mono` sha256 identity, documented IR taps, JS-mirror parity.
+- `tests/test_stereo.py` — Upgrade 5 dual-ear observer: ILD/ITD against the geometry, zero
+  spacing collapses to identical channels, exact 16-bit LSB read-back, 2-channel 48 kHz WAV.
 - `tests/test_lf_shape.py` — exact two-bank phasor sum in the frame transfer, bank-sum limits.
 - `tests/test_half_orders.py` — half-order floor significance and the imbalance impossibilities.
 - `tests/test_pulse.py`, `tests/test_resonance.py`, `tests/test_abs_level.py` — cam-law pulse,

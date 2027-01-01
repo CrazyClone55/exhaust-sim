@@ -346,7 +346,11 @@ def test_td_sweep_cli(capsys, tmp_path):
     assert info["wave_solver"] == "td"
     assert info["td"]["unique_points"] == 1
     assert info["spl_db"] > 100.0 and not info["clipped"]
-    assert os.path.getsize(out) == 44 + 2 * int(round(info["duration_s"] * 48000))
+    # Upgrade 5: ordinary WAV renders default to 2-channel mastered stereo
+    # (--master --stereo); the file is stereo 16-bit, 4 bytes per frame.
+    n = int(round(info["duration_s"] * 48000))
+    assert info["channels"] == 2
+    assert os.path.getsize(out) == 44 + 4 * n
     print(f"\n  TD CLI sweep: {info['duration_s']:.2f} s of audio, "
           f"SPL {info['spl_db']:.1f} dB, elapsed {wall:.1f} s, "
           f"td march {info['td']['wall_s']:.1f} s")

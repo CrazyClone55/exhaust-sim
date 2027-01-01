@@ -777,13 +777,7 @@ def build_network(params: dict, op: OpPoint, mode: str = "sym"):
         behind the tip plane, dx = d_mic).  exterior.tail_factor uses these for
         the spherical-wave image-source reflection and the mouth directivity.
         """
-        dy = y_src - y_mic
-        dz = z_tip - z_mic
-        r1 = float(np.sqrt(d_mic ** 2 + dy ** 2 + dz ** 2))
-        up = z_tip + z_mic
-        r2 = float(np.sqrt(d_mic ** 2 + dy ** 2 + up ** 2))
-        return {"r": r1, "r2": r2, "cos_g": float(up / r2),
-                "cos_d1": float(d_mic / r1), "cos_d2": float(d_mic / r2)}
+        return tail_geometry(params, y_src, y_mic)
 
     d_tip_obs = tp.get("tip_d", tp.get("d", 60.0)) * MM
     for i in range(n_tips):
@@ -804,6 +798,51 @@ def build_network(params: dict, op: OpPoint, mode: str = "sym"):
             "d_muffler_eq": d_muf, "n_prim": n_prim, "mode": mode,
             "grounded": grounded, "header": header_meta}
     return net, src_nodes, tails, meta
+
+
+def tail_geometry(params, y_src, y_mic=None):
+    """Observer geometry for one tailpipe tip at lateral position ``y_src``.
+
+    Shared by :func:`build_network` (which stores these keys in every tail dict
+    as ``r`` / ``r2`` / ``cos_g`` / ``cos_d1`` / ``cos_d2``) and by the stereo
+    observer (``exhaustsim/stereo.py``), so the single-ear and dual-ear
+    geometries can never drift apart.  ``y_mic`` lets the caller move the
+    observer laterally (the left/right ear of Upgrade 5) without touching the
+    preset.
+    """
+    tp = params.get("exhaust", {}).get("tailpipe", {})
+    mic = params.get("sim", {}).get("mic", {})
+    d_mic = float(mic.get("dist", 1.0))         # m behind the tip plane
+    if y_mic is None:
+        y_mic = float(mic.get("offset", 0.0))   # m lateral offset of the mic
+    z_mic = float(mic.get("height", 0.35))
+    z_tip = float(tp.get("z_tip", z_mic))
+    dy = y_src - y_mic
+    dz = z_tip - z_mic
+    r1 = float(np.sqrt(d_mic ** 2 + dy ** 2 + dz ** 2))
+    up = z_tip + z_mic
+    r2 = float(np.sqrt(d_mic ** 2 + dy ** 2 + up ** 2))
+    return {"r": r1, "r2": r2, "cos_g": float(up / r2),
+            "cos_d1": float(d_mic / r1), "cos_d2": float(d_mic / r2)}
+
+
+def observer_tails(params, y_mic=None):
+    """All tailpipe tips of a preset with their observer geometry (no network).
+
+    Returns a list of dicts {side, y, r, r2, cos_g, cos_d1, cos_d2} in the same
+    order as ``meta["tails"]`` of :func:`build_network`: for every tip the
+    radiating side (+1, y = y_i) and its mirror ghost (-1, y = -y_i).
+    """
+    tp = params.get("exhaust", {}).get("tailpipe", {})
+    n_tips = int(tp.get("n_per_side", 1))
+    y_tips = float(tp.get("y_tip", 0.35))
+    pitch = float(tp.get("y_pitch", 0.12))
+    out = []
+    for i in range(n_tips):
+        y_i = y_tips + (i - (n_tips - 1) / 2.0) * pitch
+        out.append({"side": +1, "y": y_i, **tail_geometry(params, y_i, y_mic)})
+        out.append({"side": -1, "y": -y_i, **tail_geometry(params, -y_i, y_mic)})
+    return out
 
 
 def load_params(path):

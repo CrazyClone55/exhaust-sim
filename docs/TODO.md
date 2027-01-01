@@ -99,6 +99,7 @@ Source documents (implement verbatim from these):
   4. Dynamic crankshaft inertia & drivetrain schedules (`dynamics.py`, new; `--schedule dynamic`).
   5. Psychoacoustic mastering & binaural stereo spatialisation (`--master --stereo`,
      `--raw-pa --mono` scientific mode, dual-ear observer, optional outdoor IR, studio toggles).
+     **Slice 1 landed 2027-01-01** (status at the end of this section).
 
 **Status (2027-01-01) — Upgrade 1, two slices landed: one-way 0-D finite cylinder chamber
 (+ physical load law).**  `docs/research/enginelab_upgrade1_notes.md`. New
@@ -293,6 +294,38 @@ radiation (`exhaustsim/mechanics.py`, default ON).**  `docs/research/enginelab_u
   pressure/slip instead of the kinematic sync ramp, aero variants and a real trap-speed
   check of the vehicle load model, ISC throttle-based idle instead of the speed-hold gain,
   and the 0-D WOT torque gap (210 vs 365 N*m) that keeps pull acceleration ~40 % low.
+
+**Status (2027-01-01) — Upgrade 5, slice 1 landed: `--master --stereo` (psychoacoustic
+mastering + dual-ear stereo observer).**  `docs/research/enginelab_upgrade5_notes.md` (115
+lines).  New `exhaustsim/master.py` (NumPy only, deterministic), `exhaustsim/stereo.py`,
+`tests/test_master.py` (10), `tests/test_stereo.py` (7).
+* **Default.**  Ordinary WAV renders are `--master --stereo` on (`argparse` default `None`,
+  resolved in `cmd_sweep`: `mono_flag = --mono or --raw-pa` forces both off, `--raw-pa` also
+  zeroes the reverb).  `--raw-pa --mono` == `--no-master --no-stereo` byte for byte; the raw
+  idle sha256 and the JS/spectral parity gates are unchanged.
+* **Chain.**  reverb (wet 0.12, 5-tap documented early-reflection IR, unit energy) -> low
+  shelf (RBJ biquad 100 Hz +4 dB slope 0.70) -> capsule saturation (C1 tanh knee 115 dB SPL,
+  asymptote 118) -> 2:1 compressor (thr 112 dB SPL, 50 ms / 120 ms, stereo-linked) -> +8 dB
+  make-up -> linked peak trim 0.98 FS.  Constants labelled in the notes ([spec] /
+  [estimated] / [literature]); measured detector bias 1.271x mean square (+1.044 dB).
+* **Measured (mastered stereo files).**  `dyno_pull` rms -21.58 -> -15.24 dBFS, peak
+  -11.01 -> -5.77, crest 10.57 -> 9.47 dB; `gears_2_3` -23.14 -> -16.11, crest 11.97 ->
+  11.29; `wot_rpm_steps` -20.62 -> -14.40; `idle` -52.00 -> -42.53.  No peak guard fired
+  (loudest sample -3.69 dBFS).
+* **Stereo.**  Two observer positions 0.18 m apart (L y 0.81 / R y 0.99 m), each ear gets
+  its own `r/c`, `1/r`, `ka` and Miki ground reflection from every tailpipe — no panning.
+  `dyno_pull`: ILD +0.687 dB (left louder), ITD -8.87 samples (-184.8 us), ncc 0.982;
+  geometry predicts -3.72 samples per nearest tip; `--ear-spacing 0` -> identical channels.
+* **Studio.**  `chkMaster`, `chkStereo`, `numEarSpacing`, `numReverb` + JS `masterChain`;
+  `web/studio.html` rebuilt; `tests/test_js_parity.py` green.
+* **Gates.**  `check_audio.py` 114 passed / 1 failed: the preset-sha FAIL is fixed (stale
+  manifest regenerated), the remaining FAIL is the pre-existing dyno-pull A-weighted rise
+  (2.82 dBA mastered vs the 4 dB gate; raw model 2.13 dBA — not a mastering regression).
+  Full suite: see the latest `/tmp/gate_el5.txt`; `tests/recalibrate.py` 9 PASS / 1 FAIL.
+* **Still open (slice 2):** HRTF / head-shadow (pinna, ~1.5 kHz+ ILD, torso) — the ILD is
+  only 0.1-0.9 dB; head orientation (ears currently on the tailpipe axis); reverb IR
+  independent of `sim.mic.dist` and per-channel; a true LUFS meter; re-tuning `COMP_MAKEUP_DB`
+  per render class; the 0-D mid-pull tonal ripple that keeps the dyno rise gate red.
 
 ## Deferred: technical review & work order (external review of `f55e48b`)
 Spec: `docs/research/technical_review_work_order.md` (user 2026-12-30). Triage after the

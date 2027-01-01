@@ -134,6 +134,9 @@ def render_one(spec: dict, preset_rel: str) -> dict:
     info = parse_info(proc.stdout)
 
     data, sr = sf.read(out_path, always_2d=True)
+    st = info.get("stereo")
+    if isinstance(st, dict):
+        st = {k: v for k, v in st.items() if k != "geometries"}
     entry = {
         "name": spec["name"],
         "path": spec["path"],
@@ -152,6 +155,11 @@ def render_one(spec: dict, preset_rel: str) -> dict:
         "peak_dbfs": info["peak_dbfs"],
         "clipped": info["clipped"],
         "spl_ref_db": info["spl_ref_db"],
+        # ---- Upgrade 5: mastered / dual-ear stereo render (the CLI default) --
+        "mastered": bool(info.get("mastered", False)),
+        "master": info.get("master"),
+        "stereo": st,
+        "reverb_wet": (info.get("master") or {}).get("reverb_wet"),
         "sim_noise_k": noise_k,
         "sample_rate": int(sr),
         "channels": int(data.shape[1]),

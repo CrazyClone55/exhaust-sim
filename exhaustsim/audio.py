@@ -51,17 +51,27 @@ def a_weight(f):
 
 
 def write_wav(path: str, x, fs: int = 48000, spl_ref_db: float = 120.0):
-    """Write mono float signal [Pa] to a 16-bit WAV using a fixed SPL->dBFS map."""
+    """Write a float signal [Pa] to a 16-bit WAV using a fixed SPL->dBFS map.
+
+    ``x`` may be mono (n,) or stereo (n, 2).  The mono path is unchanged
+    (byte-for-byte what it always was); a stereo array is written as a
+    2-channel 48 kHz file, and the reported ``spl_db`` / ``dba`` are those of
+    the mid signal ``0.5 (L + R)`` in pascals (the same units as the input,
+    so ``spl_db`` keeps its pre-Upgrade-5 meaning).
+    """
     gain = 1.0 / spl_ref_scale(spl_ref_db)
-    y = np.asarray(x, float) * gain
+    x = np.asarray(x, float)
+    y = x * gain
     peak = float(np.max(np.abs(y))) if len(y) else 0.0
     clipped = peak > 0.999
     if clipped:
         y = y / peak * 0.999
     sf.write(path, y.astype(np.float32), fs, subtype="PCM_16")
+    mid = x if x.ndim == 1 else x.mean(axis=1)
     return {"path": path, "peak_dbfs": 20 * np.log10(max(peak, 1e-12)),
             "spl_ref_db": spl_ref_db, "clipped": bool(clipped),
-            "spl_db": spl(x), "dba": dba(x, fs)}
+            "spl_db": spl(mid), "dba": dba(mid, fs),
+            "channels": 1 if y.ndim == 1 else int(y.shape[1])}
 
 
 def dba(x, fs=48000):
