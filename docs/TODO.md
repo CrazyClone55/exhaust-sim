@@ -27,8 +27,14 @@ without the user asking; do not drop one without saying so.
   (`research/e46m3_exhaust_internals.md` §7.4).  Five tests are `xfail(strict=False)`
   (four in `tests/test_resonance.py`, one in `tests/test_pulse.py`).  Grounding the shared can's
   cavity nodes in `mode="anti"` was tried and falsified (§7.6): 159.5 Hz/Q 9.1, and 6000 WOT
-  drops 4.1 dB; chamber nodes grounded collapses the through path.  Fix is architectural: build
-  a two-bank shared-can graph (both banks attached to one can), not a grounded-node patch.
+  drops 4.1 dB; chamber nodes grounded collapses the through path.  Building the can once
+  (both banks on one shared node set, shared nodes pinned as the antisymmetric fold — the exact
+  reduce-by-symmetry) was then implemented and also falsified (research §7.6): 159.0 Hz / Q 9.49
+  and 6000 WOT -4.16 dB (102.7/95.7); `p_cav = 0` pins the sleeve coupling (Z_p ~ 0.16+ j0.67
+  kPa s/m^3 at 100 Hz) against a ~20 kPa s/m^3 core inertance, killing the through path.  The
+  xfail anchors themselves are stale under the DB law: the fallback chain now measures
+  119.5 Hz / bw 101 / Q 1.18, not 113 Hz / Q 3.3, so the anti-mode tests must be re-anchored on
+  the current law before any geometry choice can be judged.
   Cost of the DB law on the low-frequency gates (research/e46m3_exhaust_internals.md §7.6):
   low-frequency packing attenuation is 3–4x the old law at 19–38 Hz, so the can+tailpipe pole at
   37.5 Hz is over-damped — pole prominence 12.4 -> 9.9 dB, order-6 at 749.3 rpm 9.90 -> 6.42 dB,

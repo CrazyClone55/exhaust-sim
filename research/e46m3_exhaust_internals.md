@@ -455,6 +455,39 @@ the correct fix is a graph in which both banks attach to one shared can with per
 volumes in series/parallel — a schema change to `geometry._add_topology` (two-bank node set),
 not a grounded-node patch.
 
+**Two-bank shared can built once [falsified].**  The architectural fix §7.6 pointed at was
+then tested directly: the exact reduce-by-symmetry of a graph in which both banks' tubes attach
+to one shared cavity node set — build the can once at full area (`area_scale` 1.0) and pin its
+shared-volume nodes as the antisymmetric fold (`p = 0`) — behind a default-off switch
+`sim["shared_can_anti"]`.  The sym channel is bit-identical (`|G|` peak 45.8 dB @ 104.75 Hz).
+Anti channel, 60-200 Hz at 0.25 Hz:
+
+| build | anti peak | bw | Q | max \|G\| | n3-n6 @ 4000 rpm (L_h 77/100/150/250 mm) |
+|---|---|---|---|---|---|
+| half-can (current) | 162.00 Hz | 20.50 | 7.90 | +36.4 dB | -0.5 / +2.3 / +6.0 / +9.7 |
+| shared can | 159.00 Hz | 16.75 | 9.49 | -56.2 dB | -106.4 / -103.6 / -99.8 / -95.9 |
+| shared can + resonator shell pinned | 199.75 Hz | 18.75 | 10.65 | -168.0 dB | -208 / -206 / -202 / -198 |
+
+This reproduces the §7.6 grounded-node result to 0.5 Hz / 0.4 dB (159.50 Hz / Q 9.11 vs
+159.00 Hz / Q 9.49; 6000 WOT 106.85/97.01 -> 102.69/95.72, -4.16 dB vs -4.1 dB): the two
+"different" fixes are the same physics, because pinning the shared cavity pressure removes the
+cavity compliance that carries the core flow.  Mechanism, quantified: at 100 Hz the sleeve
+coupling impedance is `Z_p ~ 0.16 + j0.67 kPa s/m^3` (~4 % of rho c at phi 0.12, 3 mm holes)
+against a core half-segment inertance of ~20 kPa s/m^3, so `p = 0` shorts each perforated core
+three times over and the through path dies (not just the mode shifting).  Sweeping phi from
+0.12 down to 0.008 keeps the pinned build at 186-190 Hz; only phi -> 0 moves it (126.5 Hz).
+Branch 3 side effects with the switch on: the comb total-delta guard xpasses (3.62 -> under
+3.0 dB) but the 5925 rpm load split goes 4.65 -> 3.59 dB (away from the 6-12 dB window) and
+`corr(rpm, dBA)` 0.428 -> 0.353.  Reverted; the switch was not kept.
+
+**The anti-mode anchors are stale under the DB law.**  Rebuilding the pre-topology fallback
+chain (topology stripped) on the current Delany-Bazley loss law gives 119.5 Hz / bw 101 Hz /
+Q 1.18 and n3-n6 = -11.5 / -8.7 / -5.0 / -1.3 dB, against the xfail text's 113.0 Hz / Q 3.32
+and +1.8 / +4.8 / +8.9 / +13.1 dB.  Those anchor numbers predate the law change, so restoring
+the five xfail tests needs the fallback anchors re-measured on the current law before any
+anti-mode geometry choice can be judged; none tried (half-can, grounded, shared-can-once,
+phi sweep) reaches them.
+
 ## 8. Header primary length asymmetry (`header.primary_L`)
 
 All 6 presets now carry `header.primary_L = [316, 336, 296]` in `bank_a` cylinder order
