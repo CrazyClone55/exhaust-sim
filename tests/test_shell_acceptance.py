@@ -1,6 +1,6 @@
 """Branch-6 acceptance tests: the vibroacoustic pipe-shell predictions.
 
-Spec: docs/research/branch6_vibroacoustic_pipe_shell.md (Revision 2), S4.4 and S5.2.
+Spec: docs/research/branch6_vibroacoustic_pipe_shell.md (Revision 3), S4.4 and S5.2.
 
 Each test measures a band SPL of the shell field actually produced by the
 shipped presets (built through ``geometry.build_network`` -> ``meta["shells"]``

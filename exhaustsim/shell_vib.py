@@ -8,7 +8,7 @@ it is switched on by the presence of ``sim.shell`` in the preset (absent =>
 nothing in this module is ever called => the legacy path is bit-identical).
 
 Physics contracts, all from
-``docs/research/branch6_vibroacoustic_pipe_shell.md`` (Revision 2, 2027-01-01):
+``docs/research/branch6_vibroacoustic_pipe_shell.md`` (Revision 3, 2027-01-01):
 
     (P-1)   mu   = rho_s h                              mass per area [kg/m2]
     (P-2)   D    = E h^3 / (12 (1 - nu^2))              bending stiffness [N m]
@@ -27,11 +27,14 @@ Physics contracts, all from
     (P-16)  F_mn = p_hat 2 pi a w_n I_m(k_g)
     (P-17)  S_pp(f) = C p_w,rms^2 s(f/f_p),  f_p = 0.2 U/d
     (P-18)  SEA input power, sub-/super-convective branches
-    (P-20)  Pi_rad = rho_a c_a sigma(f) A_s <v^2>
-    (P-21)  p_rms^2(r) = rho_a c_a Pi_rad / (4 pi r^2)
+    (P-20)  Pi_rad = rho_a c_a sigma(f) A_s <v^2>          [W]
+    (P-21)  p_rms^2(r) = rho_a c_a Pi_rad / (4 pi r^2)     [Pa^2]
+            (= (rho_a c_a)^2 sigma A_s <v^2>/(4 pi r^2): one rho_a c_a per
+            equation, the first makes power, the second makes Pa^2)
     (P-22)  p_shell(f) = sum_s rho_a c_a sqrt(sigma A_s <|v_s|^2>) / sqrt(4 pi r_s^2)
                          * exp(-i 2 pi f r_s / c_a)
-    (P-23)  <|v_s(f)|^2> = sum_mn w_n |H_mn|^2 |F_mn|^2 / (mu A_s w_n)^2
+    (P-23)  <|v_s(f)|^2> = sum_mn g_n |H_mn|^2 |F_mn|^2 / (mu A_s)^2,
+            g_n = 2 (n = 0), 4 (n >= 1), g_n = A_s / int psi_mn^2 dA
 
 Every number is labelled: [measured] nothing here is measured; [literature]
 handbook/source value; [fitted] fitted in the spec; [estimated] a modelling
@@ -465,9 +468,56 @@ def _modal_force(sec: ShellSection, mt: dict, freqs, p_hat=1.0, c_g=None):
     return 2.0 * math.pi * sec.a * mt["w"][:, None] * I_m * ph[None, :]
 
 
+def radiated_power(sec: ShellSection, v2, s):
+    """(P-20) radiated acoustic power Pi_rad = rho_a c_a sigma A_s <v^2> [W]."""
+    return RHO_A * C_A * s * sec.A * v2
+
+
+def far_field_p2(sec: ShellSection, v2, s):
+    """(P-21) far-field mean-square pressure p_rms^2 = rho_a c_a Pi_rad/(4 pi r^2) [Pa^2].
+
+    Two factors of rho_a c_a appear and neither is a double count: (P-20) uses
+    one to turn <v^2> [m^2/s^2] into radiated power [W], and (P-21) uses the
+    second to turn the intensity Pi/(4 pi r^2) [W/m^2] into pressure squared
+    through I = p_rms^2/(rho_a c_a).  Net: p^2 = (rho_a c_a)^2 sigma A <v^2>/(4 pi r^2),
+    [Pa^2] = [kg^2/(m^2 s^4)].
+    """
+    return RHO_A * C_A * radiated_power(sec, v2, s) / (4.0 * math.pi * sec.r_mic ** 2)
+
+
+def modal_velocity_sq(sec: ShellSection, freqs, p_hat, n_max: int = 8, m_max: int = 400,
+                      f_cut: float = F_CUT_DEFAULT, mt: dict | None = None,
+                      c_g: float | None = None):
+    """Spatially averaged <|v(f)|^2> of the wall, (P-12)+(P-16)+(P-22)+(P-23) [m^2/s^2].
+
+    <v^2> = sum_mn g_n |H_mn|^2 |F_mn|^2 / (mu A_s)^2 ,  g_n = 2 (n = 0), 4 (n >= 1)
+
+    g_n = A_s/N_mn is the mode-shape normalisation N_mn = int psi^2 dA:
+    A_s/2 for the axisymmetric mode (axial half-sine only) and A_s/4 otherwise
+    (axial half-sine x cos n theta), so <v^2> = sum |H|^2 |F|^2/(mu^2 A_s N_mn).
+    The sum then obeys the mass law: a uniform wall pressure p_hat returns
+    <v^2> -> p_hat^2/(omega mu)^2 above the ring frequency (n = 0, uniform k).
+    """
+    f = np.atleast_1d(np.asarray(freqs, float))
+    if mt is None:
+        mt = mode_table(sec, n_max=n_max, m_max=m_max, f_cut=f_cut)
+    if mt["f"].size == 0:
+        return np.zeros(f.size)
+    w = 2.0 * np.pi * f
+    wmn = 2.0 * np.pi * mt["f"]
+    H = 1j * w[None, :] / (wmn[:, None] ** 2 - w[None, :] ** 2
+                           + 1j * sec.eta * wmn[:, None] * w[None, :])     # (P-12)
+    F = _modal_force(sec, mt, f, p_hat, c_g=c_g)                           # (P-16)
+    sel = mt["w"] > 0.0                    # n >= 4 carries no modal force (P-16)
+    H, F, nn = H[sel], F[sel], mt["n"][sel]
+    g = np.where(nn == 0, 2.0, 4.0)[:, None]                # A_s / N_mn
+    muA = sec.mu * sec.A
+    return (g * np.abs(H) ** 2 * np.abs(F) ** 2).sum(axis=0) / muA ** 2
+
+
 def modal_transfer(sec: ShellSection, freqs, p_hat, n_max: int = 8, m_max: int = 400,
                    f_cut: float = F_CUT_DEFAULT, sigma_mode: str = "szechenyi",
-                   mt: dict | None = None):
+                   mt: dict | None = None, c_g: float | None = None):
     """Tonal far-field pressure of one section, (P-22)+(P-23) [Pa, complex].
 
     ``p_hat`` is the section-mean internal pressure (scalar or (nf,) array).
@@ -476,23 +526,13 @@ def modal_transfer(sec: ShellSection, freqs, p_hat, n_max: int = 8, m_max: int =
     rho_a c_a sqrt(sigma A_s <|v|^2>) / sqrt(4 pi r_s^2).
     """
     f = np.asarray(freqs, float)
-    nf = f.size
     if mt is None:
         mt = mode_table(sec, n_max=n_max, m_max=m_max, f_cut=f_cut)
     if mt["f"].size == 0:
-        return np.zeros(nf, complex)
-    w = 2.0 * np.pi * f
-    wmn = 2.0 * np.pi * mt["f"]
-    H = 1j * w[None, :] / (wmn[:, None] ** 2 - w[None, :] ** 2
-                           + 1j * sec.eta * wmn[:, None] * w[None, :])     # (P-12)
-    F = _modal_force(sec, mt, f, p_hat)                                    # (P-16)
-    sel = mt["w"] > 0.0                    # n >= 4 carries no modal force (P-23)
-    H, F, wn = H[sel], F[sel], mt["w"][sel]
-    Mmn = sec.mu * sec.A * wn[:, None]                                     # modal mass
-    #   <v^2> = sum_mn w_n |H|^2 |F|^2 / (mu A_n w_n)^2                   (P-23)
-    v2 = (wn[:, None] * np.abs(H) ** 2 * np.abs(F) ** 2 / Mmn ** 2).sum(axis=0)
+        return np.zeros(f.size, complex)
+    v2 = modal_velocity_sq(sec, f, p_hat, mt=mt, c_g=c_g)                  # (P-23)
     s = sigma(f, sec.f_ring, sigma_mode)
-    p2 = (RHO_A * C_A) ** 2 * s * sec.A * v2 / (4.0 * math.pi * sec.r_mic ** 2)   # (P-22)
+    p2 = far_field_p2(sec, v2, s)                                          # (P-20)+(P-21)
     tau = sec.r_mic / C_A
     phase = np.exp(-1j * 2.0 * np.pi * f * tau)
     return np.sqrt(np.maximum(p2, 0.0)) * phase
@@ -562,7 +602,7 @@ def tbl_far_field(sec: ShellSection, freqs, sigma_mode: str = "szechenyi") -> np
     w = 2.0 * np.pi * ff
     v2 = Pi / (w * sec.eta * sec.mu * sec.A)
     s = sigma(ff, sec.f_ring, sigma_mode)
-    p2 = (RHO_A * C_A) ** 2 * s * sec.A * v2 / (4.0 * math.pi * sec.r_mic ** 2)
+    p2 = far_field_p2(sec, v2, s)               # one rho_a c_a per (P-20), one per (P-21)
     return np.where(zero, 0.0, p2)
 
 

@@ -1,6 +1,6 @@
 """Unit tests for Branch 6: the vibroacoustic pipe-shell model (shell_vib).
 
-Spec: docs/research/branch6_vibroacoustic_pipe_shell.md (Revision 2), S5.1.
+Spec: docs/research/branch6_vibroacoustic_pipe_shell.md (Revision 3), S5.1.
 
 Every test is a direct check of one equation or one number of the spec, on the
 analytic formulas the module implements ((P-1)..(P-23)) -- nothing here is a
@@ -311,11 +311,10 @@ def test_acoustic_drive_only_present_pressure():
 
 
 def test_acoustic_drive_ring_contrast():
-    """Drive A still ranks the alloys: thin Ti rings above ss304 (Table A ordering).
+    """Drive A ranks the alloys as Table A does: thin Ti above ss304 above mild.
 
-    Table A's *absolute* numbers are band-averaged (they sit near the mass law);
-    the exact modal sum of (P-23) resolves the axial resonances and therefore
-    reads higher.  The delta is what the diagnostic claims, and it is checked.
+    Absolute anchors live in ``test_table_a_absolute_level_revision3``; here the
+    contrast on the test helper's own section (r_mic = 3.5 m, c_g = 557 m/s).
     """
     f = np.arange(25.0, 8000.5, 25.0)
     lv = {}
@@ -325,6 +324,126 @@ def test_acoustic_drive_ring_contrast():
         lv[mid] = 10.0 * math.log10(max(float((np.abs(p[m]) ** 2).sum() * 25.0), 1e-30) / P_REF2)
     assert lv["ti_thin"] - lv["ss304"] == pytest.approx(5.5, abs=1.0), lv
     assert lv["ss304"] > lv["mild_16ga"], lv
+    # absolute level on this geometry (same physics, r_mic 3.5 m vs 1.27 m)
+    assert lv["ss304"] == pytest.approx(10.8, abs=1.0), lv
+    assert lv["ti_thin"] == pytest.approx(16.6, abs=1.0), lv
+
+
+# S4.1 Table A, Revision 3: shell-only band SPL [dB re 20 uPa] of a 1 Pa rms
+# *in-band* internal pressure (94 dB) on one section of each alloy:
+# 57 mm x 0.35 m, c_g = 520 m/s, r_mic = 1.27 m, eta = 0.01, modes to 12 kHz,
+# n <= 8, band integral of (P-23) on a 2 Hz grid.
+TAB_A = {
+    "ss304":     (1.72, 25.85, 25.28, 16.00),
+    "ss304_125": (-3.51, 22.02, 20.59, 15.17),
+    "ss304_15":  (-6.48, 18.30, 15.46, 14.73),
+    "ti":        (6.70, 30.80, 30.24, 20.86),
+    "ti_thin":   (18.43, 33.98, 34.78, 21.12),
+    "mild_16ga": (-8.15, 14.45, 11.00, 13.68),
+}
+BANDS_A = ((500.0, 1000.0), (1000.0, 2000.0), (2000.0, 4000.0), (4000.0, 8000.0))
+
+
+def spec_ref(mid: str) -> sv.ShellSection:
+    """The S4.1 Table A section: ref_section at r_mic = 1.27 m and c_g = 520 m/s."""
+    from exhaustsim import physics as ph
+    T = 520.0 ** 2 / (ph.GAMMA * ph.R_AIR)
+    return ref_section(mid, r_mic=1.27, T=T)
+
+
+def test_table_a_absolute_level_revision3():
+    """S4.1 Table A (Revision 3): 1 Pa in-band internal field -> band SPL.
+
+    The Revision 2 table was 73 dB lower: the prototype carried one rho_a c_a
+    instead of the two of (P-20)+(P-21) (-26.2 dB), reported a band mean
+    instead of a band integral (-36.0 dB) and normalised <v^2> at a quarter of
+    (P-23) (-6.0 dB), with the rest in its own mode bank.
+    """
+    for mid, want in TAB_A.items():
+        s = spec_ref(mid)
+        for (lo, hi), wv in zip(BANDS_A, want):
+            f = np.arange(lo + 1.0, hi, 2.0)
+            p = sv.modal_transfer(s, f, 1.0)
+            got = 10.0 * math.log10(max(float((np.abs(p) ** 2).sum() * 2.0), 1e-30) / P_REF2)
+            assert got == pytest.approx(wv, abs=1.0), f"{mid} {lo:.0f}-{hi:.0f}: {got:.2f} vs {wv}"
+
+
+def test_modal_sum_mass_law_limit():
+    """(P-23) obeys the mass law: a uniform wall pressure -> <v^2> = p^2/(omega mu)^2.
+
+    A uniform pressure is the k -> 0 plane wave (c_g -> inf) and excites only
+    the axisymmetric n = 0 modes, whose mode-shape normalisation is N = A_s/2.
+    Far above the ring frequency the bending term dominates the dispersion and
+    the modal sum must approach the mass law (measured +0.56 dB at eta = 0.05;
+    a factor-of-two normalisation slip moves it to -3.0 dB and fails).
+    """
+    s = ref_section("ss304", eta=0.05)
+    f = np.arange(120000.0, 240000.0, 5.0)
+    mt = sv.mode_table(s, n_max=0, m_max=20000, f_cut=300000.0)
+    v2 = sv.modal_velocity_sq(s, f, 1.0, mt=mt, c_g=1e9)
+    law = 1.0 / (2.0 * np.pi * f * s.mu) ** 2
+    ratio = 10.0 * math.log10(float(v2.mean() / law.mean()))
+    assert abs(ratio) <= 2.0, f"modal sum is {ratio:+.2f} dB from the mass law"
+
+
+def test_modal_normalisation_single_mode():
+    """(P-23) normalisation: at a lone resonance <v^2> = |H|^2 |F|^2/(mu^2 A_s N_mn).
+
+    N_mn = int psi^2 dA = A_s/4 for n >= 1 (axial half-sine x cos n theta), so
+    the factor g_n = A_s/N_mn of the sum is 4 (2 for n = 0).  The top mode of a
+    small bank sits hz away from the rest and isolates the expression.
+    """
+    s = ref_section("ss304", eta=1e-3)
+    mt = sv.mode_table(s, n_max=2, m_max=200, f_cut=9000.0)
+    i = int(np.argmax(mt["f"]))
+    f0, m, n = float(mt["f"][i]), int(mt["m"][i]), int(mt["n"][i])
+    assert n >= 1 and m >= 1
+    a_m = m * math.pi / s.L
+    I_m = abs(a_m * ((-1.0) ** m - 1.0) / (-a_m ** 2))       # (P-16b) at k = 0
+    F = 2.0 * math.pi * s.a * sv.w_n(n) * I_m                 # (P-16)
+    H = 1.0 / (s.eta * 2.0 * math.pi * f0)                    # |H| at resonance
+    want = H ** 2 * F ** 2 / (s.mu ** 2 * s.A * (s.A / 4.0))
+    got = sv.modal_velocity_sq(s, [f0], 1.0, mt=mt, c_g=1e9)[0]
+    assert got == pytest.approx(want, rel=0.05), f"<v^2> {got:.3e} vs {want:.3e}"
+
+
+def test_far_field_p2_dimensional_chain(monkeypatch):
+    """(P-20)+(P-21): Pi_rad = rho c sigma A <v^2> [W], p^2 = rho c Pi_rad/(4 pi r^2) [Pa^2].
+
+    Two factors of rho_a c_a, one per equation: the first makes power from a
+    velocity, the second makes pressure squared from an intensity.  The test
+    pins the absolute number and the (rho c)^2 scaling.
+    """
+    s = spec_ref("ss304")
+    v2, sig = 1.0, 0.01
+    rc = sv.RHO_A * sv.C_A
+    Pi = sv.radiated_power(s, v2, sig)
+    assert Pi == pytest.approx(rc * sig * s.A, rel=1e-12)
+    assert Pi == pytest.approx(0.2635, rel=0.01), f"Pi_rad = {Pi:.4f} W at <v^2> = 1 m^2/s^2"
+    p2 = sv.far_field_p2(s, v2, sig)
+    assert p2 == pytest.approx(rc * Pi / (4.0 * math.pi * s.r_mic ** 2), rel=1e-12)
+    assert p2 == pytest.approx(rc ** 2 * sig * s.A / (4.0 * math.pi * s.r_mic ** 2), rel=1e-12)
+    # (rho c)^2: doubling rho_a c_a quadruples p^2, and Pi only doubles
+    monkeypatch.setattr(sv, "RHO_A", 2.0 * sv.RHO_A)
+    assert sv.radiated_power(s, v2, sig) == pytest.approx(2.0 * Pi, rel=1e-12)
+    assert sv.far_field_p2(s, v2, sig) == pytest.approx(4.0 * p2, rel=1e-12)
+
+
+def test_tonal_path_is_far_field_p2_of_the_modal_velocity():
+    """(P-22): |p(f)| = sqrt(rho c Pi_rad/(4 pi r^2)) with sigma at the drive frequency."""
+    s = spec_ref("ss304")
+    f = np.array([1503.0, 4321.0, 6107.0])
+    v2 = sv.modal_velocity_sq(s, f, 1.0)
+    p = sv.modal_transfer(s, f, 1.0)
+    want = np.sqrt(sv.far_field_p2(s, v2, sv.sigma(f, s.f_ring, "szechenyi")))
+    assert np.allclose(np.abs(p), want, rtol=1e-9)
+    # the broadband path (P-18)/(P-20)/(P-21) goes through the same conversion
+    s_b = ref_section("ss304", mdot=0.0956, T=1050.0)
+    fb = np.array([1000.0, 4000.0])
+    pib = sv.tbl_input_power(s_b, fb)
+    v2b = pib / (2.0 * np.pi * fb * s_b.eta * s_b.mu * s_b.A)
+    assert np.allclose(sv.tbl_far_field(s_b, fb), sv.far_field_p2(s_b, v2b, sv.sigma(fb, s_b.f_ring)),
+                       rtol=1e-12)
 
 
 def test_delay_phase():

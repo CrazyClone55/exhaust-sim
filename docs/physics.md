@@ -694,7 +694,9 @@ linear digests are bit-identical to Branch 5 (pinned by
 `tests/test_shell_vib.py::test_legacy_bit_identical` at the 6000 rpm WOT / 160-order point).
 The shell path is host-side numpy post-processing (§3.7); it does not enter the torch
 kernels, the studio HTML or the TD solver. Design study:
-`docs/research/branch6_vibroacoustic_pipe_shell.md` (Revision 2).
+`docs/research/branch6_vibroacoustic_pipe_shell.md` (Revision 3: the Drive A absolute level, the
+mode-shape normalisation and the two `ρ_a c_a` factors of (P-20)/(P-21) are corrected there;
+A1/A2/A3 and every broadband number are unchanged).
 Wall material data: `research/e46m3_exhaust_wall_materials.md`.
 
 **Shell parameters (P-1)–(P-7).** Per section, from the preset's `exhaust.pipe_materials`
@@ -728,18 +730,29 @@ Decay `T60 = 6.91/(ηω)` = 27.5 ms for a pipe and 13.8 ms for a can at 4 kHz; t
 
 **Drive A — internal pressure (P-16), (P-19), (P-22), (P-23).** Each order's complex
 pressure at the section centre projects on the mode `(m,n)` through the axial integral
-`I_m(k) = a_m((−1)^m e^{ikL} − 1)/(k² − a_m²)`, `a_m = mπ/L`, and drives a single-degree
-resonator per mode with `H_mn = 1/(ω_mn² − ω² + jη ω ω_mn)`. The wall velocity is
-`⟨v²⟩ = Σ w_n |H|² |F_mn|²/(μ A_s w_n)²` with the circumferential weights
-`w_n = {1, 0.25, 0.12, 0.06}` (n = 0..3; higher `n` carry no net force), then the far-field
-pressure `p(r_s) = ρ_a ω A_s σ^{1/2} ⟨v²⟩^{1/2}/(4π r_s)` with the air-path delay
-`e^{−j2πf r_s/c_a}`. This path is **off by default** (`sim.shell.tonal`): it only does
-something when the preset asks for the per-order shell contribution. With a 94 dB (1 Pa)
-internal field on the reference section it reads about 2 dB at the leading axial resonance
-(2.2 kHz) and +16.6 dB re 20 µPa over 4–8 kHz — the exact modal sum resolves the
-resonances, which the spec's Table A (a band-averaged estimate near the mass law,
-−57.3 dB) does not; the alloy **contrast** of Table A is reproduced (ti_thin − ss304 =
-+5.6 dB measured, +5.5 dB spec).
+`I_m(k) = a_m((−1)^m e^{ikL} − 1)/(k² − a_m²)`, `a_m = mπ/L`, giving the modal force
+`F_mn = 2π a w_n I_m p̂`, and drives a single-degree resonator per mode with
+`H_mn = jω/(ω_mn² − ω² + jη ω ω_mn)`. The wall velocity is the power sum over modes
+`⟨v²⟩ = Σ_mn g_n |H_mn|² |F_mn|²/(μ A_s)²`, `g_n = A_s/N_mn = 2 (n = 0), 4 (n ≥ 1)`, where
+`N_mn = ∫ψ_mn² dA = A_s/2 (n = 0), A_s/4 (n ≥ 1)` is the mode-shape normalisation and the
+circumferential weights `w_n = {1, 0.25, 0.12, 0.06}` (n = 0..3; higher `n` carry no net
+force) enter `F_mn` only — the modal mass is `μ N_mn`, not `μ A_s w_n`. Radiated power and
+far-field pressure are (P-20)/(P-21), `Π_rad = ρ_a c_a σ A_s ⟨v²⟩` [W] and
+`p² = ρ_a c_a Π_rad/(4π r_s²)` [Pa²] — **two** factors of `ρ_a c_a`, one per equation: the
+first turns ⟨v²⟩ into a power through the radiation resistance, the second turns the
+intensity into a mean-square pressure. `radiated_power`, `far_field_p2`,
+`modal_transfer` and `tbl_far_field` all share that pair. This path is **off by default**
+(`sim.shell.tonal`): it only does something when the preset asks for the per-order shell
+contribution. Anchor (spec §4.1 Table A, Revision 3): a 94 dB (1 Pa rms) *in-band* internal
+field on one 0.35 m × 57 mm section (`c_g` 520 m/s, mic 1.27 m, `η` 0.01) reads **+16.0 dB**
+re 20 µPa for `ss304` over 4–8 kHz (+21.1 `ti_thin`, +13.7 `mild_16ga`) — 28–33 dB below the
+49.4 dB air path — with `⟨v²⟩` = 1.09e-12 m²/s² (10.1 dB *below* the mass law
+`p̂²/(ωμ)²`; the wall is stiffness-controlled below `f_ring`) and `Π_rad` = 2.6e-13 W. The
+alloy order is `ti_thin > ti > ss304 > ss304_125 > ss304_15 > mild_16ga`
+(`ti_thin − ss304` = +5.1 dB at 4–8 kHz). Two limits pin the normalisation: a uniform
+pressure far above `f_ring` returns the mass law `p̂²/(ωμ)²` (+0.56 dB at 120–240 kHz,
+`test_modal_sum_mass_law_limit`), and at a lone `n ≥ 1` resonance
+`⟨v²⟩ = |H|²|F|²/(μ² A_s N_mn)` (`test_modal_normalisation_single_mode`).
 
 **Drive B — turbulent boundary layer (P-17)–(P-21).** The broadband source is the wall
 pressure spectrum of a fully turbulent pipe flow. The friction velocity is from Blasius,
@@ -764,8 +777,9 @@ pressure from (P-20)/(P-21),
 per section; the broadband shell field is the power sum over sections and over the section
 centres (25 Hz grid, 20 Hz–8 kHz).
 
-**Combination.** The two drives are never summed in amplitude: the shell field is a
-coherent sum over modes only inside Drive A, and Drive B is a power sum. The shell level is
+**Combination.** The two drives are never summed in amplitude: Drive A is a power sum over
+modes and a coherent sum over sections (each section carries its own delay phase), Drive B
+is a power sum over sections. The shell level is
 then power-summed with the air path (`audio.combine_spl`) in the four shell bands
 0.5–1 / 1–2 / 2–4 / 4–8 kHz; `sim.shell.gains_db` (default 0) shifts the shell path only,
 and is the calibration knob of the spec's §4.3 (a 0 dB setting is what the acceptance
