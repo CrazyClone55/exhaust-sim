@@ -60,29 +60,120 @@ def alpha_viscothermal(f, T, d, p=P_ATM, gamma: float = GAMMA):
 # ----------------------------------------------------------------------------
 LOSS_KNEE_HZ = 400.0   # DEPRECATED: retained for signature/JSON compatibility; ignored
 LOSS_P_HI = 0.405      # [literature] Delany & Bazley (1970) fibrous absorber: 1 - 0.595
+LOSS_KNEE_LF_HZ = 86.0  # [fitted] regime knee, see packing_attenuation
+PACK_X_1K = 1.85       # [fitted] X = rho0*f/R_f of the effective sleeve at 1 kHz
+
+
+def db_sleeve_reactance(f, x_1k=PACK_X_1K):
+    """Dimensionless loss factor of a lumped rigid-backed Delany-Bazley sleeve.
+
+    For the DB medium
+
+        Z_c = rho0 c0 (1 + 0.0571 X^-0.754 - j 0.087 X^-0.732)      [literature]
+        k_c = (w/c0) (1 + 0.0978 X^-0.700 - j 0.189 X^-0.595),  X = rho0 f / R_f
+
+    a rigid-backed layer of thickness t has the surface impedance
+    Z_s = -j Z_c cot(k_c t) [literature].  At low X the layer is optically thin
+    (|k_c t| << 1) and Z_s is dominated by its COMPLIANCE: Z_s ~ 1/(j k_c t/Z_c)
+    = -j (rho0 c0^2/(w t)) (N/D), so its surface resistance is
+    Re Z_s = (rho0 c0^2/(w t)) Im(N/D) with N, D the two DB brackets above.
+    With the model's packed cavity (volume V = S_cav L, perforated area
+    A_p = pi d L, t = S_cav/(pi d) so that S_cav/(t A_p) = 1) the shunt added
+    in parallel with the core duct has, at the cavity branch,
+
+        y(f) = w C Re(Z_s)/A_p = Im(N/D)                    (geometry-free)
+
+    where C = V/(rho0 c0^2) is the cavity compliance.  The cavity branch of the
+    network is a duct whose propagation constant carries alpha; a shunt
+    resistance across a compliance 1/(j w C) has the loss factor
+    tan delta = (alpha c0/w)/(1 + (alpha c0/w)^2), so matching y = tan delta
+    gives the exact lumped equivalence
+
+        x = alpha c0 / w = (1 - sqrt(1 - 4 y^2)) / (2 y),  tan delta_max = 1/2.
+
+    This function returns x(f); x ~ y for thin layers.  [fitted] x_1k = 1.85 ->
+    R_f = rho0 * 1 kHz / X_1k = 208 Pa s/m^2 at the 920 K cavity gas
+    ([estimated] state at 749.3 rpm, rho0 = 0.384 kg/m^3).  A
+    realistic mineral-wool R_f (>= 1500 Pa s/m^2) drives the DB brackets to
+    Im(N/D) < 0 below ~70 Hz, i.e. the DB medium is not a valid description of a
+    stiff fill at low X; the fitted effective medium is the one that reproduces
+    the 1 kHz amplitude `loss_a`, so it is the self-consistent choice here.
+    """
+    X = np.maximum(x_1k * np.asarray(f, float) / 1000.0, 1e-12)
+    nr = 1.0 + 0.0571 * X ** -0.754
+    ni = -0.087 * X ** -0.732
+    dr = 1.0 + 0.0978 * X ** -0.700
+    di = -0.189 * X ** -0.595
+    y = (ni * dr - nr * di) / (dr * dr + di * di)
+    y = np.maximum(y, 0.0)
+    return (1.0 - np.sqrt(np.maximum(1.0 - 4.0 * y * y, 0.0))) / (2.0 * np.maximum(y, 1e-30))
 
 
 def packing_attenuation(f, loss_a, loss_p=1.5, f_knee=LOSS_KNEE_HZ, p_hi=LOSS_P_HI):
     """Effective attenuation (Np/m) of a perforated-tube packed silencer section.
 
-    Single power law over the full audio range:
+    Two regimes, one physical split:
 
-        alpha(f) = loss_a * (f / 1 kHz) ** p_hi,   p_hi = 0.405
+        f >= f_k (dissipative sleeve, DB plane-wave propagation)   [literature]
+            alpha(f) = loss_a * (f / 1 kHz) ** p_hi,   p_hi = 0.405
+        f <  f_k (cavity compliance + sleeve flow resistance)       [literature]
+            alpha(f) = alpha(f_k) * x(f) * f / (x(f_k) * f_k)
 
-    The exponent is the Delany-Bazley (1970) fibrous-absorber scaling for the
-    propagation loss of a porous packing, alpha ~ f^(1 - 0.595) = f^0.405
-    [literature]: for a characteristic impedance Z_c = rho0 c0 (1 + 0.0571 X^-0.754
-    - j 0.087 X^-0.732) and wavenumber k_c = (w/c0)(1 + 0.0978 X^-0.700
-    - j 0.189 X^-0.595), the imaginary part scales as f^(1-0.595) = f^0.405.
-    `loss_a` is the fitted amplitude at 1 kHz (Np/m); `loss_p`, `f_knee` and the
-    former 400 Hz two-slope knee are accepted for backwards compatibility with
-    the preset JSON and call signatures but are ignored.  The previous two-slope
-    law fitted its low-frequency exponent (1.2) to the legacy staged-can model;
-    on the Branch 5 topology that made the packed cavity nearly lossless at
-    150 Hz and produced the 149.5 Hz whole-line pole (docs/recalibration.md).
+    p_hi is the Delany-Bazley (1970) fibrous-absorber scaling of the plane-wave
+    propagation loss, alpha ~ f^(1 - 0.595) = f^0.405, and `loss_a` is the
+    fitted amplitude at 1 kHz (Np/m).
+
+    The packed cavity of the Branch 5 topology is a dead-end cavity branch, not
+    a through duct: below the frequency where it stops being a lumped volume its
+    wave never travels the sleeve length, so its dissipation is set by the
+    sleeve's SURFACE RESISTANCE in series with the cavity compliance, not by a
+    plane-wave attenuation per metre.  `db_sleeve_reactance` derives that
+    limit from the same DB medium; x(f) ~ Im(N/D) there, i.e. alpha ~ f *
+    Im(N/D) ~ f^1.1-1.6 instead of f^0.405, which is the whole difference
+    (alpha(37.5 Hz) = 0.18 Np/m here vs 0.37 Np/m for the flat DB law).  It is
+    this low-frequency damping that sets the 37.5 Hz can+tailpipe pole
+    (measured 749.3 rpm 1.5x order family) whereas the DB level at 150 Hz sets
+    the 149.5 Hz whole-line pole (measured 3000 rpm WOT level) - a single power
+    law cannot do both.
+
+    Knee f_k = 86 Hz [fitted]: 1-D fit of the knee to the measured SwRI
+    749.3 rpm (100 % load) 1.5x order family, objective
+        J(f_k) = rms_k [20 log10 |G_sym(n_k)| - (MEAS_100[k] - MEAS_100[6])]
+    over k = 3, 9, 15, 21, which has an interior minimum J = 4.09 dB at 86 Hz
+    (J < 4.15 dB for 74-96 Hz).  Continuity at f_k is exact
+    (alpha(f_k^-) = alpha(f_k^+)), nothing else is fitted: `loss_a` (the stock
+    fit to the 6000 rpm WOT anchor) is untouched, and `loss_p` / `f_knee` stay
+    accepted-but-ignored for JSON/call-signature compatibility.
+
+    Falsified branches (probes kept in scratch/, numbers in
+    docs/recalibration.md): (i) taking the *absolute* layer equivalence - using
+    the DB layer resistance with no knee at all - gives alpha(150 Hz) = 0.17
+    Np/m (vs 0.64 for the DB law) and re-grows the 149.5 Hz whole-line pole:
+    3000 rpm WOT 102.4 -> 104.6+ dBA against 102.1 dBA measured, and the whole
+    low-frequency series goes flat (slope -8.9 dB/oct); (ii) the same absolute
+    layer with the knee at the optical-thickness crossing |k_c t| = 1 (1 kHz)
+    is the same regime; (iii) a pure "loss factor" match, alpha = tan delta *
+    w/c with tan delta = Re Z_s/|Im Z_s| = 0.11-0.13, gives alpha(150) =
+    0.19 Np/m, also falsified by the 3000 rpm level; (iv) a DB-only law with a
+    refitted amplitude cannot separate the two poles (37.5 Hz needs
+    <= 0.20 Np/m, 150 Hz needs >= 0.6 Np/m, and they are one power law apart).
+
+    Low-frequency limit of the fitted effective medium: Im(N/D) turns negative
+    below X ~ 0.014 (f ~ 7.5 Hz, i.e. below the DB validity range), where y is
+    floored to 0 so alpha -> 0 (alpha(9 Hz) = 0.005, alpha(12 Hz) = 0.018 Np/m).
+    That is honest: the two-regime split is a description of the cavity branch
+    down to ~10 Hz (18.7 Hz is the lowest measured 1.5x line); below it the
+    packed branch is a pure compliance in the network, which is also what the
+    exact lumped stub does.  Measured effect of the low end of the branch: idle
+    870 rpm 87.38 -> 87.72 dB SPL (+0.01 dBA), 3000 rpm coasting +1.0 dB SPL.
     """
     f = np.asarray(f, float)
-    return loss_a * (f / 1000.0) ** p_hi
+    db = loss_a * (f / 1000.0) ** p_hi
+    fk = LOSS_KNEE_LF_HZ
+    shape = db_sleeve_reactance(f) * f
+    lo = loss_a * (fk / 1000.0) ** p_hi * shape / (float(db_sleeve_reactance(fk)) * fk)
+    out = np.where(f < fk, lo, db)
+    return float(out) if np.ndim(f) == 0 else out
 
 
 # ----------------------------------------------------------------------------

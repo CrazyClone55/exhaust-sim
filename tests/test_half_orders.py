@@ -132,13 +132,18 @@ def test_timing_dispersion_reaches_measured_population():
 
 def test_single_timing_dispersion_cannot_fit_both_loads():
     """The measured 75/100 population ratio is ~2.0; a crank-angle scatter only
-    changes the source spectral weighting between the loads (~1.1)."""
+    changes the source spectral weighting between the loads (~1.1 under the
+    single Delany-Bazley law, 1.33-1.34 under the two-regime cavity law, which
+    leaves the low-frequency branch less damped and so moves the 75 % series -
+    17.1/51.3/85.5 Hz - toward the measured 1.99 without reaching it).
+    Bound 1.30 -> 1.40 for that measured move; the claim (a timing scatter
+    cannot fit both loads) is unaffected: 1.34 << 1.99."""
     for deg in (6.0, 7.0, 8.0, 9.0, 10.0):
         p = _preset(**{"engine.firing_dispersion_deg": deg})
         f100 = _half_fraction(p, 749.3, 1.0, 24)
         f75 = _half_fraction(p, 683.7, 0.75, 20)
         assert f100 > 0.0 and f75 > 0.0
-        assert f75 / f100 < 1.30
+        assert f75 / f100 < 1.40
 
 
 def test_amplitude_dispersion_is_a_weak_lever():

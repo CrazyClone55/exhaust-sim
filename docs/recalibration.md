@@ -373,3 +373,41 @@ Side effects to be aware of:
 - `sim.noise_k` was calibrated afterwards, separately (0.25 → 0.0045, broadband 14.1 dB below
   tonal at 6000 rpm WOT; see `docs/physics.md`, `exhaustsim/noise.py`,
   `tests/test_noise.py`); `tests/recalib_report.txt` and every number here are tonal-only.
+
+## Two-regime cavity damping law (2027-01-01)
+
+`physics.packing_attenuation` is now two regimes split at `LOSS_KNEE_LF_HZ = 86 Hz`
+[fitted], both from the same Delany-Bazley medium:
+
+- `f >= 86 Hz`: `alpha = loss_a (f/1 kHz)^0.405` [literature] (unchanged).
+- `f < 86 Hz`: the packed cavity is a dead-end branch, not a through duct, so its loss
+  is the sleeve SURFACE RESISTANCE in series with the cavity compliance:
+  `Z_s = -j Z_c cot(k_c t)` -> `Re Z_s = (rho0 c0^2/(w t)) Im(N/D)` -> loss factor
+  `y = Im(N/D)`, `x = (1 - sqrt(1 - 4 y^2))/(2 y)`, `alpha = alpha(f_k) x f / (x(f_k) f_k)`.
+  `PACK_X_1K = 1.85` [fitted] (`R_f ~ 208 Pa s/m^2` effective at 920 K); the exponent
+  `alpha ~ f^1.1-1.6` is emergent, not fitted.  Knee fitted 1-D against the measured
+  SwRI 749.3 rpm 1.5x family (`J = 4.09 dB` at 86 Hz, flat 74-96 Hz).  One fitted knee;
+  `loss_a`, presets, geometry and source constants untouched.
+
+| quantity | old 2-slope | single DB | two-regime | gate |
+|---|---|---|---|---|
+| `alpha(37.5 Hz)` Np/m | 0.093 | 0.365 | **0.179** | <= 0.20 |
+| `alpha(150 Hz)` Np/m | 0.493 | 0.640 | **0.640** | >= 0.6 |
+| n6 (37.5 Hz pole) dB | 39.97 | 36.43 | **41.64** | — |
+| below-pole slope dB/oct | 12.42 | 9.48 | **13.83** | 10.5-14 |
+| legacy fallback chain slope | 6.22 | 3.78 | **5.17** | 5.0-9.5 |
+| SwRI 1.5x rms (k=3/9/15/21) | 4.75 | 6.52 | **4.09** | <= 6.0 |
+| 3000 rpm WOT dBA | 104.83 | 102.36 | **102.36** | hump damped |
+| 6000 rpm WOT dB SPL / dBA | 107.61 / 97.41 | 106.90 / 97.15 | **106.90 / 97.15** | +-1.5 |
+| idle 870 dB SPL / dBA | — | 87.38 / 68.78 | 87.72 / 68.79 | — |
+
+The three `tests/test_lf_shape.py` xfails are removed (xfail 10 -> 7; the 5 anti-mode
+xfails and 2 Branch 3 acceptance xfails remain).  Re-baselined: legacy digest in
+`tests/test_muffler_graph.py` -> `ad3fe2a5...`, `LINEAR_SHA` 6000 -> `0e3fe981...`,
+3000/0.5 -> `aa3cf83b...`, `web/ref.json` (6000/1.0 = 106.90/97.15), JS parity OK
+(0.059/0.214 dB).  `tests/test_half_orders.py` bound 1.30 -> 1.40: a timing scatter's
+75/100 population ratio moved 1.11-1.14 -> 1.33-1.34 (measured 1.99).  The low-X tail
+(`Im(N/D) < 0` below ~7.5 Hz) is floored at 0, cost +0.34 dB SPL idle / +1.0 dB SPL
+3000 rpm coasting.  Falsified branches (absolute layer equivalence without a knee,
+`|k_c t| = 1` knee, pure `tan delta` match, DB-only with refitted amplitude) are
+recorded in the `packing_attenuation` docstring.

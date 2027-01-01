@@ -98,10 +98,22 @@ function alphaVT(f,T,d,p,gamma=GAMMA){
   const gm=gamma??GAMMA, a=0.5*d, c=Math.sqrt(gm*R_AIR*T), mu=1.458e-6*Math.pow(T,1.5)/(T+110.4), nu=mu/density(p,T);
   return (1/(a*c))*Math.sqrt(Math.PI*f*nu)*(1+(gm-1)/Math.sqrt(PRANDTL));
 }
-/* packing/perforate attenuation: single Delany-Bazley power law f^0.405 [literature]; loss_p ignored */
-const LOSS_KNEE_HZ=400.0, LOSS_P_HI=0.405;
+/* packing/perforate attenuation, mirrors physics.py::packing_attenuation.
+   Two regimes: Delany-Bazley plane-wave f^0.405 [literature] above the knee,
+   lumped DB sleeve resistance x compliance below it.  loss_p ignored. */
+const LOSS_KNEE_HZ=400.0, LOSS_P_HI=0.405, LOSS_KNEE_LF_HZ=86.0, PACK_X_1K=1.85;
+function dbSleeveReactance(f,x1k=PACK_X_1K){
+  const X=Math.max(x1k*f/1000,1e-12);
+  const nr=1+0.0571*Math.pow(X,-0.754), ni=-0.087*Math.pow(X,-0.732);
+  const dr=1+0.0978*Math.pow(X,-0.700), di=-0.189*Math.pow(X,-0.595);
+  const y=Math.max((ni*dr-nr*di)/(dr*dr+di*di),0);
+  return (1-Math.sqrt(Math.max(1-4*y*y,0)))/(2*Math.max(y,1e-30));
+}
 function packAlpha(f,loss_a,loss_p){
-  return loss_a*Math.pow(f/1000,LOSS_P_HI);
+  const db=loss_a*Math.pow(f/1000,LOSS_P_HI);
+  if(f>=LOSS_KNEE_LF_HZ) return db;
+  return loss_a*Math.pow(LOSS_KNEE_LF_HZ/1000,LOSS_P_HI)*
+         (dbSleeveReactance(f)*f)/(dbSleeveReactance(LOSS_KNEE_LF_HZ)*LOSS_KNEE_LF_HZ);
 }
 function radiationNorm(f,d,c){
   let ka=2*Math.PI*f/c*(d/2); ka=Math.max(ka,1e-9);

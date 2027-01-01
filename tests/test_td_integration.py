@@ -52,10 +52,13 @@ TD_FAST = dict(dx=0.1, dx_dia=0.02, n_per_cycle=48, min_cycles=2, tol=1e-3)
 # again after the Branch 5 topology preset rewrite (which moved the 150 Hz
 # system pole; see research/e46m3_exhaust_internals.md S7.3-S7.4) and again
 # after the Delany-Bazley single power-law packing attenuation with refitted
-# packing amplitudes (S7.6; 6000: 7c541783, 3000/0.5: ccafbc80).
+# packing amplitudes (S7.6; 6000: 7c541783, 3000/0.5: ccafbc80) and again
+# after the two-regime packing law (lumped DB sleeve resistance x cavity
+# compliance below the 86 Hz knee, DB plane-wave above; 6000: 0e3fe981,
+# 3000/0.5: aa3cf83b).
 LINEAR_SHA = {
-    6000.0: "7c541783c06dabc1db1ac23a47fa9334fec5520baad21a53c3ac6fe70a23ff78",
-    3000.0: "ccafbc80c95b046cc28ce12dd5ef904203791a22c3c74e16dc0e44b61f3d4933",
+    6000.0: "0e3fe98192e607a5a7f26751de57df02275bf1c8ca521c34deb3acfae018c7cd",
+    3000.0: "aa3cf83b1a73ffa967c0b363d10444fef352b3f6ecdb21f366f14af535ea2cf2",
 }
 
 

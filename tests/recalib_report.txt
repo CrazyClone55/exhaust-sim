@@ -14,7 +14,7 @@ Preset constants in force
 
 WOT (load 1.0) rpm curve
     rpm   dB SPL      dBA
-   1500    110.5     93.9
+   1500    110.7     93.9
    2000    115.2     97.9
    2500    114.3     98.9
    3000    116.1    102.4
@@ -30,8 +30,8 @@ WOT (load 1.0) rpm curve
    8000    108.9    104.2
 
   shape metrics
-    correlation(rpm, dB SPL) = -0.498
-    correlation(rpm, dBA)    = +0.477
+    correlation(rpm, dB SPL) = -0.503
+    correlation(rpm, dBA)    = +0.476
     max |step| dB SPL / dBA  = 9.2 / 6.3
     peak dBA at              = 8000 rpm
     8000 rpm                 = 108.9 dB SPL / 104.2 dBA
@@ -44,9 +44,9 @@ WOT (load 1.0) rpm curve
 Load sweep 0 .. 1 (step 0.25): dB SPL / dBA
   3000 rpm:
     load     0.00   0.25   0.50   0.75   1.00
-    dB SPL   92.2   93.0  103.5  111.3  116.1
-    dBA      76.8   83.7   91.7   97.9  102.4
-    dBA step  +6.9  +7.9  +6.2  +4.5
+    dB SPL   93.2   93.1  103.5  111.3  116.1
+    dBA      77.0   83.7   91.7   97.9  102.4
+    dBA step  +6.8  +7.9  +6.2  +4.5
   6000 rpm:
     load     0.00   0.25   0.50   0.75   1.00
     dB SPL  100.1   99.2  103.0  105.3  106.9
@@ -58,7 +58,7 @@ Load sweep 0 .. 1 (step 0.25): dB SPL / dBA
     dBA      90.5   92.2   99.8  103.6  104.2
     dBA step  +1.7  +7.5  +3.8  +0.7
 
-Idle 870 rpm, load 0: 87.4 dB SPL / 68.8 dBA
+Idle 870 rpm, load 0: 87.7 dB SPL / 68.8 dBA
 
 Acceptance checks
   [PASS] (a) 6000 rpm WOT matches measured 107.5 dB SPL / 97.2 dBA (±1.5 dB): 106.9 / 97.1
@@ -73,8 +73,8 @@ Acceptance checks
   [PASS] (c) idle not louder than 3000 rpm cruise (load 0.25): idle 68.8 vs 3000/0.25 83.7 dBA
 
 Order decomposition (top orders, tonal dB SPL)
-   1500 rpm  total  110.5 dB: n6 @ 75 Hz 109.0, n12 @ 150 Hz 104.6, n30 @ 375 Hz 93.2, n9 @ 112 Hz 92.7
-   3000 rpm  total  116.1 dB: n6 @ 150 Hz 116.1, n12 @ 300 Hz 96.3, n3 @ 75 Hz 87.7, n18 @ 450 Hz 81.1
+   1500 rpm  total  110.7 dB: n6 @ 75 Hz 109.3, n12 @ 150 Hz 104.6, n30 @ 375 Hz 93.2, n9 @ 112 Hz 92.7
+   3000 rpm  total  116.1 dB: n6 @ 150 Hz 116.1, n12 @ 300 Hz 96.3, n3 @ 75 Hz 87.9, n18 @ 450 Hz 81.1
    4000 rpm  total  105.4 dB: n12 @ 400 Hz 102.5, n3 @ 100 Hz 99.4, n6 @ 200 Hz 99.0, n30 @ 1000 Hz 84.2
    6000 rpm  total  106.9 dB: n3 @ 150 Hz 104.7, n6 @ 300 Hz 102.7, n8 @ 400 Hz 86.1, n21 @ 1050 Hz 79.1
    7000 rpm  total  106.3 dB: n6 @ 350 Hz 105.4, n3 @ 175 Hz 97.2, n18 @ 1050 Hz 92.8, n8 @ 467 Hz 82.2

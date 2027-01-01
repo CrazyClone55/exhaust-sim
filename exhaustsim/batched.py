@@ -224,9 +224,25 @@ class _TorchOps(_NumpyOps):
             1.0 + (gamma - 1.0) / float(np.sqrt(ph.PR)))
 
     def packing(self, f, loss_a, loss_p):
-        # Single Delany-Bazley power law, alpha = loss_a*(f/1kHz)^p_hi [literature];
-        # loss_p and the former 400 Hz knee are ignored (backwards-compatible signature).
-        return loss_a * (f / 1000.0) ** ph.LOSS_P_HI
+        # Mirrors ph.packing_attenuation: Delany-Bazley plane-wave f^p_hi above
+        # the knee, lumped DB sleeve resistance x compliance below it.
+        f = self.asarray(f)
+        t = self.torch
+        db = loss_a * (f / 1000.0) ** ph.LOSS_P_HI
+        fk = ph.LOSS_KNEE_LF_HZ
+        lo = loss_a * (fk / 1000.0) ** ph.LOSS_P_HI * \
+            (self._sleeve_x(f) * f) / (self._sleeve_x(t.as_tensor(fk)) * fk)
+        return t.where(f < fk, lo, db)
+
+    def _sleeve_x(self, f):
+        t = self.torch
+        X = t.clamp(f * (ph.PACK_X_1K / 1000.0), min=1e-12)
+        nr = 1.0 + 0.0571 * X ** -0.754
+        ni = -0.087 * X ** -0.732
+        dr = 1.0 + 0.0978 * X ** -0.700
+        di = -0.189 * X ** -0.595
+        y = t.clamp((ni * dr - nr * di) / (dr * dr + di * di), min=0.0)
+        return (1.0 - t.sqrt(t.clamp(1.0 - 4.0 * y * y, min=0.0))) / (2.0 * t.clamp(y, min=1e-30))
 
     def radimp(self, f, d, c):
         ka = 2.0 * self.pi * f / c * (d / 2.0)

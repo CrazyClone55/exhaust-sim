@@ -488,6 +488,26 @@ the five xfail tests needs the fallback anchors re-measured on the current law b
 anti-mode geometry choice can be judged; none tried (half-can, grounded, shared-can-once,
 phi sweep) reaches them.
 
+### 7.7 Two-regime cavity damping law (resolves the §7.6 low-frequency conflict)
+
+The §7.6 conflict — measurement wants a sharp 37.5 Hz pole, the 3000 rpm 150 Hz hump
+wants damping — is resolved by treating the packed cavity as what the Branch 5 topology
+says it is: a dead-end cavity branch, not a through duct.  Below the frequency where the
+layer stops being a lumped volume its wave never travels the sleeve length, so the
+dissipation is the sleeve SURFACE RESISTANCE in series with the cavity compliance, not a
+plane-wave attenuation per metre.  From the same Delany-Bazley medium: `Z_s = -j Z_c
+cot(k_c t)`, optically thin => `Re Z_s = (rho0 c0^2/(w t)) Im(N/D)` => the cavity-branch
+loss factor is `y = Im(N/D)` (geometry-free), `x = (1 - sqrt(1-4y^2))/(2y)` and
+`alpha = alpha(f_k) x f/(x(f_k) f_k)`, i.e. `alpha ~ f^1.1-1.6` low down instead of
+`f^0.405`.  `f_k = 86 Hz` [fitted] against the measured SwRI 749.3 rpm 1.5x series
+(`J = 4.09 dB`; flat 74-96 Hz), `X_1k = 1.85` [fitted] (`R_f ~ 208 Pa s/m^2` effective).
+
+Result: `alpha(37.5 Hz)` 0.365 -> 0.179 Np/m, pole level 36.43 -> 41.64 dB, below-pole
+slope 9.48 -> 13.83 dB/oct, legacy fallback slope 3.78 -> 5.17 dB/oct, SwRI 1.5x rms
+6.52 -> 4.09 dB, while `alpha(150 Hz)` stays 0.640 Np/m and 3000 rpm WOT stays 102.36 dBA
+and 6000 rpm WOT 106.90/97.15 dB SPL / dBA.  The three xfails in `tests/test_lf_shape.py`
+are removed.  Falsified branches are in the `packing_attenuation` docstring.
+
 ## 8. Header primary length asymmetry (`header.primary_L`)
 
 All 6 presets now carry `header.primary_L = [316, 336, 296]` in `bank_a` cylinder order

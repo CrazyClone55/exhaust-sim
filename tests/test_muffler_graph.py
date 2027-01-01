@@ -357,10 +357,14 @@ def test_non_topology_preset_hash_is_unchanged():
     `data/nissan_vq35de_350z_stock.json` has no topology block; its output is
     generated entirely by the legacy chain.  History of the digest: 09bdf12b…
     after the geometry/network/physics edits, 73436bfa… once the concurrent
-    sweeper/TD changes landed, and 8b276195… after the packing law became the
+    sweeper/TD changes landed, 8b276195… after the packing law became the
     single Delany-Bazley power law (alpha = loss_a (f/1 kHz)^0.405, see
     exhaustsim/physics.packing_attenuation) — the legacy chain routes its
     packing loss through the same law, so that change alone moved the digest.
+    ad3fe2a5… after the packing law became the two-regime law (lumped
+    Delany-Bazley sleeve resistance x cavity compliance below the 86 Hz knee,
+    DB plane-wave above); the legacy chain routes its packing loss through the
+    same law, so the digest moved again for that reason alone.
     """
     preset = ROOT / "data" / "nissan_vq35de_350z_stock.json"
     env = {"PYTHONPATH": str(ROOT), "PATH": "/usr/local/bin:/usr/bin:/bin"}
@@ -368,7 +372,7 @@ def test_non_topology_preset_hash_is_unchanged():
         [sys.executable, "-m", "exhaustsim", "analyze", "--preset", str(preset),
          "--rpm", "6000", "--load", "1.0"], cwd=str(ROOT), env=env)
     h = hashlib.sha256(out).hexdigest()
-    assert h == "8b276195509bd613f9e8fbb175eb63de25aec8bc6000805c627a18f5f58aa121", h
+    assert h == "ad3fe2a57a7ec04aba2d4981e4af396de4ca7c807910617e7e2bc43125f97176", h
 
 
 def test_scalar_header_is_identical_to_repeated_list():
@@ -526,22 +530,27 @@ def test_lossless_chamber_low_frequency_transmission_and_helmholtz_notch():
 
 
 def test_packing_loss_follows_the_delany_bazley_power_law():
-    """Packing attenuation is one Delany-Bazley power law at all frequencies.
+    """Packing attenuation: two regimes, DB plane-wave power law above the knee.
 
     alpha(f) = loss_a * (f / 1 kHz) ** 0.405 ([literature], Delany & Bazley
-    1970: Im(k_c) ~ f^(1-0.595)).  The former two-slope law fitted a steeper
-    low-frequency exponent (1.2) to the legacy staged can, which made the
-    Branch 5 packed cavity nearly lossless at 150 Hz (docs/recalibration.md);
-    `loss_p` / `f_knee` are accepted but ignored, and the low-frequency band
-    is dissipative rather than a knee term.
+    1970: Im(k_c) ~ f^(1-0.595)) for f >= 86 Hz; below the knee the packed
+    cavity is a lumped volume whose loss is the DB sleeve's surface resistance
+    (exhaustsim/physics.py::packing_attenuation, db_sleeve_reactance).  `loss_p`
+    / `f_knee` are accepted but ignored.  See tests/test_loss_law.py.
     """
     from exhaustsim import physics as ph
 
-    f_chk = np.array([60.0, 100.0, 150.0, 900.0, 1000.0])
+    fk = ph.LOSS_KNEE_LF_HZ
+    f_chk = np.array([fk, 100.0, 150.0, 900.0, 1000.0])
     a = ph.packing_attenuation(f_chk, 4.0, loss_p=1.2)
     assert np.allclose(a, 4.0 * (f_chk / 1000.0) ** 0.405, rtol=1e-12)
     assert np.allclose(a, ph.packing_attenuation(f_chk, 4.0, loss_p=0.405), rtol=0)
     assert a[2] / a[4] == pytest.approx(0.15 ** 0.405, rel=1e-9)   # 0.463
+    # below the knee the sleeve resistance x compliance branch is less lossy
+    # than the flat DB law and stays positive/monotone
+    f_lo = np.array([20.0, 37.5, 60.0])
+    a_lo = ph.packing_attenuation(f_lo, 4.0, loss_p=1.2)
+    assert np.all(a_lo < 4.0 * (f_lo / 1000.0) ** 0.405) and np.all(a_lo > 0.0)
 
     T = 300.0
     d = 0.057

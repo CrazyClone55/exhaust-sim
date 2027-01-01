@@ -35,15 +35,16 @@ without the user asking; do not drop one without saying so.
   xfail anchors themselves are stale under the DB law: the fallback chain now measures
   119.5 Hz / bw 101 / Q 1.18, not 113 Hz / Q 3.3, so the anti-mode tests must be re-anchored on
   the current law before any geometry choice can be judged.
-  Cost of the DB law on the low-frequency gates (research/e46m3_exhaust_internals.md §7.6):
-  low-frequency packing attenuation is 3–4x the old law at 19–38 Hz, so the can+tailpipe pole at
-  37.5 Hz is over-damped — pole prominence 12.4 -> 9.9 dB, order-6 at 749.3 rpm 9.90 -> 6.42 dB,
-  below-pole slope 12.38 -> 9.48 dB/oct (window 10.5–14), legacy fallback chain 6.15 -> 3.78
-  dB/oct (window 5–9.5), and the measured SwRI 1.5x series residual at 749.3 rpm 100 % worsens
-  5.71 -> 7.8 dB rms (gate 6.0).  Three `tests/test_lf_shape.py` tests are `xfail(strict=False)`
-  against this.  Remaining physics task: a two-regime damping law (or cavity dissipation beyond a
-  1-D duct attenuation law) calibrated against the 749.3 rpm measured series, the 3000 rpm hump
-  and the 6000 rpm WOT level together.
+  Low-frequency conflict RESOLVED by a two-regime damping law (research §7.7,
+  docs/recalibration.md): `f >= 86 Hz` keeps `alpha = loss_a (f/1 kHz)^0.405`; below 86 Hz the
+  packed cavity is a dead-end branch whose loss is the sleeve surface resistance in series with
+  the cavity compliance (`y = Im(N/D)` from the same DB medium, `alpha ~ f^1.1-1.6`).
+  `f_k = 86 Hz` and `X_1k = 1.85` are the only fitted numbers.  `alpha(37.5 Hz)` 0.365 -> 0.179
+  Np/m, pole level 36.43 -> 41.64 dB, below-pole slope 9.48 -> 13.83 dB/oct, fallback slope
+  3.78 -> 5.17 dB/oct, SwRI 1.5x rms 6.52 -> 4.09 dB, `alpha(150 Hz)` 0.640 unchanged, 3000 rpm
+  102.36 dBA, 6000 rpm 106.90/97.15.  The three `tests/test_lf_shape.py` xfails are removed
+  (xfail 10 -> 7); `tests/test_half_orders.py` bound 1.30 -> 1.40 (ratio 1.11-1.14 -> 1.33-1.34,
+  measured 1.99).
 - **Open audio check (revealed by a fresh `out/` render, 2026-01-01):** `tests/check_audio.py`
   54 PASS / 1 FAIL — the dyno pull's A-weighted 100 ms-block RMS rises only 3.43 dBA from
   1500–2000 to 4000–4300 rpm (gate ≥ 4 dB).  The previous PASS (4.38) was measured against
