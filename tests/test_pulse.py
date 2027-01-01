@@ -249,3 +249,48 @@ def test_dispersion_not_applied_to_the_single_cylinder_source():
     b = sweep.bank_source(_eng(firing_dispersion_deg=8.0, firing_dispersion_amp=0.1),
                           6000.0, 1.0)["U_single"]
     assert np.allclose(a, b, atol=1e-15)
+
+
+# ---------------------------------------------------------------------------
+# 4. the single-cylinder pulse is grid-converged only above ~3000 rpm
+#    (research/e46m3_exhaust_internals.md S7.9)
+# ---------------------------------------------------------------------------
+def _u_ratio(eng, rpm, load=1.0):
+    U = np.abs(sweep.bank_source(eng, rpm, load)["U_single"])
+    return 20.0 * np.log10(U[12] / U[6]), 20.0 * np.log10(U[6])
+
+
+def test_source_grid_converges_above_3000_rpm():
+    """The shipped dphi = 0.25 deg resolves the TDC relaxation at high rpm."""
+    for rpm in (3000.0, 6000.0):
+        a, _ = _u_ratio(_eng(dphi=0.25), rpm)
+        b, _ = _u_ratio(_eng(dphi=0.02), rpm)
+        assert abs(a - b) < 0.5, f"{rpm:.0f} rpm: |U12|/|U6| {a:+.2f} vs {b:+.2f} dB"
+
+
+def test_low_rpm_clip_rectifies_the_tdc_grid_ringing():
+    """At 749.3 rpm the period-2 ringing of the RK2 step near TDC is invisible
+    in the net flow but `source_flow='clip'` turns it into a positive lobe,
+    which lifts |U6| and flattens the harmonic envelope (S7.9)."""
+    clip, _ = _u_ratio(_eng(dphi=0.25, source_flow="clip"), 749.3)
+    net, _ = _u_ratio(_eng(dphi=0.25, source_flow="net"), 749.3)
+    assert clip - net > 3.0, f"clip {clip:+.2f} vs net {net:+.2f} dB"
+    net2, _ = _u_ratio(_eng(dphi=0.02, source_flow="net"), 749.3)
+    assert abs(net - net2) < 0.5, f"net flow not converged: {net:+.2f} vs {net2:+.2f} dB"
+
+
+@pytest.mark.xfail(strict=False, reason=(
+    "Low-rpm source not grid-converged (S7.9): at 749/870 rpm the valve port "
+    "area is capped at TDC and dt/tau ~ 0.5 at dphi=0.25, so RK2 rings at the "
+    "step Nyquist (mdot alternates +-0.036 kg/s at 340-380 deg; converged "
+    "0.0009 kg/s) and source_flow='clip' rectifies it into a spurious lobe "
+    "(udot mean 0.037 vs 0.005 m3/s).  |U12|/|U6| moves 6 dB between dphi 0.25 "
+    "and 0.02 and |U6| 3.6 dB.  Fixing it moves the idle anchor 87.72/68.79 -> "
+    "51.9 (fine clip) or 79.3 dBA (net) because the idle EVO pressure is a "
+    "placeholder (p_evo < p_port); the real fix is the two-way 0-D cylinder. "
+    "Not tuned; see docs/recalibration.md newest section and docs/TODO.md."))
+def test_low_rpm_source_is_grid_converged():
+    for rpm, load in ((749.3, 1.0), (870.0, 0.0)):
+        a, _ = _u_ratio(_eng(dphi=0.25), rpm, load)
+        b, _ = _u_ratio(_eng(dphi=0.02), rpm, load)
+        assert abs(a - b) < 1.0, f"{rpm:.0f} rpm: |U12|/|U6| {a:+.2f} vs {b:+.2f} dB"

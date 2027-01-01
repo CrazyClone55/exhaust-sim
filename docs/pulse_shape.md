@@ -44,10 +44,16 @@ With `L = (pi u)^1.5` at the seat (`lift_power = 1.5` in the stock preset):
 
 Checks that ruled other suspects out:
 
-* **RK2 / `dphi`**: `|U6..U24|` are converged to <0.05 dB between
+* **RK2 / `dphi`**: at 3000-6000 rpm `|U6..U24|` are converged to <0.05 dB between
   `dphi = 0.5, 0.25, 0.125, 0.05` deg, and the choked/unchoked switch is a
-  `C^0` join with matching slope at the critical ratio — the time resolution
-  is not the problem.
+  `C^0` join with matching slope at the critical ratio — the time resolution is
+  not the problem *above ~3000 rpm*.  It is not converged at low rpm: at 749.3 rpm
+  `dt/tau = 0.5` at TDC (port capped, valve still 6.8 mm open), RK2 rings at the
+  step Nyquist and `source_flow='clip'` rectifies the ringing into a spurious lobe,
+  moving `|U12|/|U6|` by 6 dB and `|U6|` by 3.6 dB between `dphi = 0.25` and 0.02
+  (research/e46m3_exhaust_internals.md §7.9).  That is a source-grid limit, not
+  the reason for the 1/n^2 vs n^-3 roll-off (which holds at 4000/6000 rpm), and it
+  is pinned by `tests/test_pulse.py` §4.
 * **Valve opening not landing on a grid point**: with `dphi = 0.25` deg a
   0.25 deg timing uncertainty smears order 24 by
   `2*pi*24*0.25/720 = 0.05 rad`, i.e. 0.01 dB.

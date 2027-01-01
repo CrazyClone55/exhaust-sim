@@ -587,6 +587,167 @@ wanted it must come from the time-domain branch (Branch 4), since the frequency-
 equivalent linearisation at the *linear* velocity is worth only -1.0 dBA at 3000 rpm
 (row (b) above).  Fitted constants were not touched and no new constant was added.
 
+**Corrected in §7.9 (same day).**  The attribution of the 50-112 Hz hump to "a
+geometry/coupling shape" is not supported: §7.9 traces k12 = k6 to a low-rpm grid artifact
+of the single-cylinder source, and the line-by-line numbers above (k9 +6.0, k15 +5.6,
+k21 -3.7) were recomputed there from the shipped preset.
+
+### 7.9 Origin of the 50-112 Hz hump at 749.3 rpm: low-rpm source-grid ringing, not geometry (2027-01-01)
+
+**Question.**  At 749.3 rpm full load the model puts k12 (74.9 Hz) equal to k6 (37.5 Hz)
+while the measured SwRI line is -11.8 dB down, and is +6.3 dB at k18 (112.4 Hz).  Is that a
+property of the source harmonic envelope `U(k)` or of the network transfer `|G|`?
+
+**Decomposition.**  With symmetric-bank preset (`primary_L = 316`, spread removed) the even
+lines of the two-bank sum are `g(6m) = U_single(6m) * H(6m)`.
+
+* Network `|G_sym|` (free field, exterior off) at the order frequencies, dB re 1 Pa per
+  m³/s: 37.5 Hz 41.64, 56.2 35.85, 74.9 37.29, 93.7 40.94, 112.4 37.64, 131.1 37.69,
+  149.9 35.86.  It already attenuates k12 by **-4.4 dB** and k18 by **-4.0 dB** relative to
+  k6; the network is not a flat comb that equalises k12 and k6.
+* The source `|U_single|` at the same lines is -45.0, -43.5, -41.5, -43.6, -47.7, -49.5,
+  -52.1 dB, i.e. **+3.5 dB** at k12 relative to k6 (rising envelope).  Hence
+  `g12 - g6 = +3.5 (U) - 3.5 (H incl. exterior) = 0.0 dB`.
+* With the grid refined to `dphi = 0.02` the source gives `|U6| = -41.1` and
+  `U12/U6 = -2.5 dB` (decaying, as expected from the pulse width); the +3.5 dB is an
+  artifact of the shipped grid, not the pulse.
+
+**Mechanism: period-2 RK2 ringing rectified by `source_flow='clip'`.**  At 749.3 rpm the
+grid step is `dt = 0.25 / (6*749.3) = 55.6 us`.  At TDC the exhaust valve is still 6.83 mm
+open (VANOS centre 83° BTDC applied, `dur 263°`: EVO 145.5°, EVC 408.5°), the port is capped
+at 7.03 cm², `V = 51.5 mL`, so the isothermal relaxation time of the cylinder mass
+`tau = V/(a A)` with `a = sqrt(gamma R T) = 680 m/s` is **0.11 ms**: `dt/tau = 0.51` (at
+3000 rpm 0.13, at 6000 0.06).  RK2 at `dt = 0.5 tau` is stable but rings: in the 340-380°
+window `mdot` alternates sign at every single step, `+0.0373, -0.0351, +0.0373, ...` kg/s
+(159 sign changes in 160 step intervals), RMS 0.0289 kg/s against a converged 0.0028 kg/s.
+The *net* flow of the ringing averages to +0.00091 kg/s (converged +0.00033); the default
+`source_flow='clip'` keeps only the positive half, so `mdot_out` averages 0.0139 kg/s
+against a converged 0.00148 and the port volume flow `udot` averages **0.0367 m³/s against
+0.0050** over that 40° window.  That spurious unidirectional lobe has ~40 % of the
+blowdown area and a flat spectrum: it lifts `|U6|` by 3.6 dB and flattens the envelope.
+
+* Net flow is unaffected: at `dphi = 0.25`, `source_flow='net'` gives `U12/U6 = -1.6 dB`,
+  `|U6| = -41.4`; at `dphi = 0.02`, -1.8 dB / -41.3.  The grid error in the net flow is
+  0.2 dB; the +5.1 dB difference between clip and net at 0.25 is the rectification.
+* Other windows (140-190°, 190-335°) agree between grids to < 0.0003 m³/s in the mean.
+
+**Surgery on the 335-380° window** (`U` rel k6, 749.3 rpm, load 1.0):
+
+| case | k3 | k9 | k12 | k15 | k18 | k21 | k24 | \|U6\| dB |
+|---|---|---|---|---|---|---|---|---|
+| dphi 0.25, full | -0.6 | +1.5 | +3.5 | +1.4 | -2.7 | -4.5 | -7.1 | -45.0 |
+| dphi 0.25, 340-380° zeroed | -6.4 | -1.9 | -3.5 | -4.1 | -6.0 | -9.1 | -10.7 | -40.6 |
+| dphi 0.25, 340-380° replaced by fine mean | -6.4 | -1.2 | -2.5 | -3.9 | -5.7 | -8.0 | -10.6 | -41.1 |
+| dphi 0.02, full | -6.5 | -1.2 | -2.5 | -3.9 | -5.6 | -7.9 | -10.4 | -41.1 |
+
+Replacing that single window with its converged mean reproduces the fine-grid spectrum to
+0.1 dB; the whole `dphi` effect lives there.
+
+**Convergence by rpm** (`U12/U6` dB, `|U6|` dB, clip, load 1.0):
+
+| rpm | dphi 0.25 | dphi 0.02 | dt/tau at TDC |
+|---|---|---|---|
+| 749.3 | +3.5 / -45.0 | -2.5 / -41.1 | 0.51 |
+| 1500 | -3.4 / -34.1 | -4.4 / -33.7 | 0.25 |
+| 2000 | -5.5 / -30.2 | -5.9 / -30.0 | 0.19 |
+| 3000 | -10.7 / -26.1 | -10.9 / -26.0 | 0.13 |
+| 4000 | identical | identical | 0.10 |
+| 6000 | identical | identical | 0.06 |
+
+Idle (870 rpm, load 0, clip): -1.0 / -58.7 (0.25) vs -8.4 / -67.2 (0.02); with net:
+-2.3 / -48.9 vs -2.9 / -48.6 (converged).  The idle anchor is therefore the same artifact:
+at 0.25 the rectified ringing supplies about 10 dB of the firing-order level.
+
+**Network `|G|` and element ablations** (749.3 rpm, free field, 0.5 Hz scans).  Stock:
+peaks 35.0 (41.8) / 92.5 (40.9) / 140.0 (39.0) / 210.0 Hz; troughs 60.0 (35.7) / 122.5
+(36.9) / 197.5 (21.0).  There is **no 22.5 Hz peak** on HEAD (22.5 Hz sits at 31.0 dB on
+the rising skirt of the 35 Hz pole) and 140 Hz is a **peak, not a notch** (the low
+frequency Helmholtz notch is at ~197.5 Hz free field).  The 60 Hz trough belongs to the
+can chamber (chamber -> duct moves it to 57.5 Hz; removing the muffler topology removes the
+comb entirely):
+
+| variant | k6 37.5 | k12 74.9 | k18 112.4 | feature that changes |
+|---|---|---|---|---|
+| stock | 41.6 | 37.3 | 37.6 | pole 35.0; peak 92.5; trough 60.0 |
+| helmholtz branch removed | 41.3 | 35.4 | 38.3 | peak 92.5 -> 100.0, trough 60 -> 65; pole unchanged |
+| can chamber -> straight duct | 40.8 | 36.7 | 33.8 | pole 35 -> 32.5; peaks 82.5/147.5; k18 -3.8 |
+| muffler perforate -> open duct | 40.5 | 34.1 | **48.0** | k18 +10.4, k21 +6.3, k24 +4.6: the packed sleeve is the 112-150 Hz loss |
+| resonator topology removed | 40.8 | 36.8 | 36.5 | < 1 dB: the centre silencer is nearly transparent at these lines |
+| both muffler topologies removed | 33.7 | 28.4 | 28.8 | pole gone (flat 30/100), whole comb gone |
+| stock with exterior ground/directivity | 47.1 | 42.7 | 43.1 | +5.4 dB on k6 and k12 alike; first ground null is at 587 Hz |
+
+So the two-bank 92.5/140 Hz peaks and the 60 Hz trough are the can chamber + tailpipe
+(expansion) modes, the 112-150 Hz roll-off is the perforated sleeve packing, the discrete
+helmholtz branch merely shifts the 92.5 peak to 100, and no element produces the model's
+k12 = k6 at the order lines: `H` is -4.4 dB there.  The exterior adds a constant +5.4 dB
+at these frequencies, so the ground/mic convention cannot change the line ratios.
+
+**The measured reference.**  `MEAS_100` in `tests/test_lf_shape.py` is the deck's
+order-tracked/digitised angle-dependent series; the digitised narrowband CSV
+(`research/swri_nb_100pct.csv`, 1.454 Hz bins) gives the same *differences* whether one
+takes the peak bin or a ±f_cycle/2 band power sum: k6 109.91 / k12 98.13 (-11.78 dB) in
+`MEAS_100`; k6 107.79 / k12 96.57 (-11.22 dB) peak bins; k6 110.43 / k12 98.71
+(-11.72 dB) band sums.  Window choice moves the k12 deficit by 0.5 dB, not 11.8.
+The 75 % series is *not* comparable as a source envelope: at 683.7 rpm the measured k12
+is +1.28 dB *above* k6 and k18 +2.85 (while at 100 % they are -11.8 and -13.2) — a 13 dB
+inversion for a 9 % rpm shift, i.e. the reference's own resonances/load state dominate
+the even lines.  Only the 1.5x family (k3/9/15/21, a constant offset from the symmetric
+channel) is used for the `|G|` shape, which is why the `recalibration.md` law is
+calibrated on it.  `g[k]` from `report.harmonics` already carries both banks and the
+radiation chain; using total SPL instead of a channel adds nothing (total 106.18 SPL /
+84.74 dBA at 749.3 is dominated by k6).
+
+**What the source fix would do to the line table** (749.3 rpm / 1.0 load, offset-matched,
+model-minus-measured dB rel k6):
+
+| k | meas rel k6 | model dphi 0.25 | model dphi 0.02 | error 0.25 | error 0.02 |
+|---|---|---|---|---|---|
+| 3 | -22.3 | -64.9 | -70.8 | -42.6 | -48.5 |
+| 6 | 0 | 0 | 0 | 0 | 0 |
+| 9 | -19.9 | -40.1 | -42.8 | -20.2 | -22.9 |
+| 12 | -11.8 | 0.0 | -6.0 | +11.7 | +5.8 |
+| 15 | -18.3 | -16.1 | -21.3 | +2.3 | -3.0 |
+| 18 | -13.2 | -6.9 | -9.8 | +6.3 | +3.4 |
+| 21 | -15.3 | -24.0 | -27.4 | -8.7 | -12.1 |
+| 24 | -14.1 | -13.1 | -16.4 | +0.9 | -2.3 |
+
+Convergence halves the k12 error (+11.7 -> +5.8) and reduces k18 (+6.3 -> +3.4), leaves
+k15 near zero, and *worsens* k9/k21 and the 1.5x family (which needs firing dispersion, as
+§7.7/`test_half_orders` already say).  At 75 % load it moves k12 the wrong way
+(+2.1 -> -8.2 dB error) because the measured line there is resonance-driven, not a
+source-envelope target.
+
+**Anchors under the fix (not shipped)** — `report.operating_point`, tonal SPL / dBA:
+
+| point | HEAD (clip, 0.25) | fine grid (clip, 0.02) | net flow (0.25) |
+|---|---|---|---|
+| 870 / 0.0 (idle) | 87.72 / 68.79 | 75.44 / 51.92 | 96.87 / 79.33 |
+| 749.3 / 1.0 | 106.18 / 84.74 | 107.89 / 84.55 | 107.81 / 84.79 |
+| 683.7 / 0.75 | 101.13 / 81.50 | 103.74 / 81.10 | 103.57 / 81.49 |
+| 3000 / 1.0 | 116.13 / 102.36 | 116.16 / 102.38 | 116.45 / 102.65 |
+| 6000 / 1.0 | 106.90 / 97.15 | 106.90 / 97.15 | 106.90 / 97.15 |
+
+All network-only anchors (37.5 Hz pole 41.64 dB, below-pole slope 13.83 dB/oct, SwRI 1.5x
+rms 4.09 dB, comb guard, split) are unchanged because `|G|` is not touched.  The idle
+anchor is the problem: the measured reference (74 dB @ 1 ft -> 63.5 dBA) lies between the
+fine-grid clip value (51.9) and the net value (79.3), and the shipped 68.79 is the coarse
+artifact.  The cause is the low-load cylinder state: at 870 rpm/load 0 the model's trapped
+mass (`idle_load_floor 0.22`, `ve`) gives `p_evo = 0.406 bar < p_port` (WOT: 2.88 bar), so no blowdown
+exists and the pulse is pure piston pumping; real EVO pressures are > 1 bar (combustion
+expansion), which the one-way source cannot produce.  A correct fix therefore requires a
+pressure trace (the deferred two-way 0-D cylinder), and nothing here can choose between
+clip and net without it.  Retuning `idle_load_floor`/`T_evo_part` to restore 68.8 dBA
+would be fitting to the anchor and was not done.
+
+**Verdict.**  No model change.  The model's k12 = k6 at 749.3 rpm is a discretisation
+artifact (dt/tau = 0.5 at the capped-port TDC, rectified by `clip`), not a through/cavity
+coupling error; the network already puts k12 4.4 dB below k6.  The residual +5.8/+3.4 dB
+on k12/k18 after convergence is within the uncertainty of a reference whose 75 % even
+lines invert by 13 dB.  A new regression test (`tests/test_pulse.py` §4) pins the
+high-rpm convergence and xfails the low-rpm case with this diagnosis.  Open: the 1.5x
+half-order family (needs firing dispersion, k3/k9/k21), the idle level (needs the two-way
+cylinder), and whatever sets the residual k12/k18 shape at 100 %.
+
 ## 8. Header primary length asymmetry (`header.primary_L`)
 
 All 6 presets now carry `header.primary_L = [316, 336, 296]` in `bank_a` cylinder order
@@ -607,3 +768,7 @@ No fitting: the values were fixed a priori inside the ±15–35 mm window of the
 3. Packing mass, density and thickness: unpublished (`docs/provenance.md` gap).
 4. Corsa RSC side-chamber volume and neck: unpublished, so the RSC variant is not in the ladder.
 5. Rear-silencer shell wall (1.0 mm) and aftermarket envelopes (210 × 180, 180 × 130): `[assumed]`.
+6. Low-load cylinder state: the one-way pulse has `p_evo < p_port` at idle (0.406 bar), so the
+   exhaust event is piston pumping, not a blowdown; the shipped idle level is a grid artifact
+   (§7.9). Needs a measured/literature EVO pressure or the two-way 0-D cylinder (deferred
+   `feat/enginelab-dynamics-and-mastering` item 1, `docs/TODO.md`).

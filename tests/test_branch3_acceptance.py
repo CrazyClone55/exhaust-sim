@@ -510,10 +510,15 @@ def test_all_features_off_is_bit_identical_to_free_field():
     "the split and the dyno-pull rise the wrong way; the cavity branch already "
     "carries the packing law, and raising it to Delany-Bazley magnitude fixes "
     "3000 rpm (93.3 dBA) but takes the measured 6000 rpm anchor down 7 dB. The "
-    "measured 749.3 rpm spectrum pins the plateau at 37.5 and 150 Hz and is "
-    "5.6-11.6 dB below the model at 56-112 Hz, so the corr gate needs the 50-112 "
-    "Hz shape fixed (geometry/coupling), not more damping. Not tuned away; "
-    "research/e46m3_exhaust_internals.md S7.8, docs/recalibration.md."))
+    "5.6-11.6 dB hump at 56-112 Hz is not geometry/coupling (S7.9): the network "
+    "|G| already puts k12 4.4 dB below k6, and the model's k12 = k6 at 749.3 rpm "
+    "is the 0.25 deg source grid ringing rectified by source_flow='clip' "
+    "(dt/tau 0.5 at TDC; converged k12 error +11.7 -> +5.8 dB, k18 +6.3 -> +3.4). "
+    "Fixing the grid moves the idle anchor 68.8 -> 51.9 or 79.3 dBA because the "
+    "idle EVO pressure is a placeholder (p_evo 0.41 bar), so it is not shipped; "
+    "the corr gate needs the two-way 0-D cylinder, not a damping or geometry "
+    "knob. Not tuned away; research/e46m3_exhaust_internals.md S7.8/S7.9, "
+    "docs/recalibration.md."))
 def test_documented_absolute_anchors_hold_with_shipped_preset():
     p = preset_with()
     eng = engine_for(p)

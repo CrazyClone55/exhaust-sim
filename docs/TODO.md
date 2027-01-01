@@ -56,9 +56,20 @@ without the user asking; do not drop one without saying so.
   packing law; its fitted 1.38 Np/m implies R_f 225 Pa s/m^2 (below DB validity), and at DB
   magnitude (loss_a 6) 3000 rpm 93.31 dBA / corr +0.696 but 6000 rpm 99.82/90.23 — the
   measured anchor moves -7 dB.  Nothing added; the three gates stay `xfail(strict=False)` with
-  the corrected reasons.  Real defect located: the measured 749.3 rpm spectrum is 5.6-11.6 dB
-  below the model at 56-112 Hz (k12@75: 98.1 vs 109.7) while matching at 37.5 and 150 Hz —
-  a coupling/geometry shape error that the corr > 0.9 gate is actually asking for.
+  the corrected reasons.  The 749.3 rpm hump was first called "a coupling/geometry shape
+  error"; that attribution is wrong (research §7.9).  The network `|G|` already puts k12
+  (74.9 Hz) 4.4 dB below k6 (37.5 Hz); the model's k12 = k6 is the 0.25 deg source grid
+  ringing at TDC (dt/tau 0.51 with the port capped at 7.03 cm², RK2 period-2 oscillation
+  +-0.036 kg/s in 340-380°) rectified by `source_flow='clip'` into a spurious unidirectional
+  lobe (udot mean 0.037 vs 0.005 m³/s).  Refining the grid (dphi 0.02) halves the k12 error
+  (+11.7 -> +5.8 dB) and lowers k18 (+6.3 -> +3.4), but moves the idle anchor 87.72/68.79 ->
+  75.44/51.92 dBA (net flow: 96.87/79.33) because at 870 rpm the one-way source has
+  `p_evo = 0.406 bar < p_port` (no blowdown, piston pumping only).  So no change was
+  shipped: the idle anchor is itself the coarse-grid artifact, and a correct fix needs a
+  cylinder pressure trace (two-way 0-D cylinder).  Regression test in `tests/test_pulse.py`
+  §4 (high-rpm convergence passes, low-rpm xfail with the diagnosis).  Residual after
+  convergence: +5.8 dB k12, +3.4 dB k18 at 100 %; the 75 % series inverts the even lines
+  (+1.3/+2.9 dB) and is resonance-dominated, not a source envelope.
 - **Open audio check (revealed by a fresh `out/` render, 2026-01-01):** `tests/check_audio.py`
   54 PASS / 1 FAIL — the dyno pull's A-weighted 100 ms-block RMS rises only 3.43 dBA from
   1500–2000 to 4000–4300 rpm (gate ≥ 4 dB).  The previous PASS (4.38) was measured against
@@ -79,7 +90,9 @@ Source documents (implement verbatim from these):
   (`ρ_ambient` tailpipe radiation, reactive-first muffler attenuation, plane-mode cutoff) +
   5 upgrades:
   1. Two-way 0-D cylinder chamber & characteristic valve coupling (`source.py`, `network.py`,
-     td boundary cells).
+     td boundary cells).  Carries the low-load EVO pressure gap found in
+     `research/e46m3_exhaust_internals.md` §7.9 (idle `p_evo` 0.406 bar -> no blowdown;
+     the shipped idle anchor depends on the source-grid artifact).
   2. Coupled 1-D pre-cylinder intake & plenum simulation (`intake.py`, `source.py`,
      `data/*.json`; ITB vs plenum; vacuum-driven afterfire; optional FI compressor block).
   3. Modal structural radiation of block & cylinder heads (`mechanics.py`, new).
