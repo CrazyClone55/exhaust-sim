@@ -1,0 +1,97 @@
+{
+ "file": "e46m3_stock_header_primaries.stl",
+ "bytes": 345684,
+ "units": "mm",
+ "format": "binary STL",
+ "frame": "vehicle: x aft, y right, z up, z=0 ground, origin rear-axle centreline",
+ "part": "header",
+ "roles_written": [
+  "fluid",
+  "material"
+ ],
+ "n_triangles": 6912,
+ "volume_mm3": 1017175.2329808626,
+ "area_mm2": 116558.19087028712,
+ "watertight": true,
+ "dimension_source": "exhaust.header.primary_L[], primary_d, collector_L, collector_d",
+ "solids": [
+  {
+   "tag": "header.primary.0",
+   "section": "header.primary",
+   "role": "fluid",
+   "axis": "x",
+   "export": true,
+   "n_triangles": 2304,
+   "analytic_volume_mm3": 339766.3870783898,
+   "mesh_volume_mm3": 339058.4109935768,
+   "rel_err": -0.0020837143158886637,
+   "gross_volume_mm3": null,
+   "area_mm2": 38852.730290095715,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 2,
+   "bounds_min_mm": [
+    -3110.2522203923063,
+    19.999999999999996,
+    332.8619599600162
+   ],
+   "bounds_max_mm": [
+    -2810.0,
+    57.0,
+    411.3619599600162
+   ]
+  },
+  {
+   "tag": "header.primary.1",
+   "section": "header.primary",
+   "role": "fluid",
+   "axis": "x",
+   "export": true,
+   "n_triangles": 2304,
+   "analytic_volume_mm3": 361270.58879221196,
+   "mesh_volume_mm3": 360528.08541143686,
+   "rel_err": -0.0020552555447633184,
+   "gross_volume_mm3": null,
+   "area_mm2": 41176.57534624223,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 2,
+   "bounds_min_mm": [
+    -3130.2522203923063,
+    1.4999999999999964,
+    300.8190200199919
+   ],
+   "bounds_max_mm": [
+    -2810.0,
+    38.5,
+    379.3190200199919
+   ]
+  },
+  {
+   "tag": "header.primary.2",
+   "section": "header.primary",
+   "role": "fluid",
+   "axis": "x",
+   "export": true,
+   "n_triangles": 2304,
+   "analytic_volume_mm3": 318262.1853645677,
+   "mesh_volume_mm3": 317588.7365758484,
+   "rel_err": -0.0021160188664821103,
+   "gross_volume_mm3": null,
+   "area_mm2": 36528.885233949186,
+   "watertight": true,
+   "n_bad_edges": 0,
+   "euler": 2,
+   "bounds_min_mm": [
+    -3090.2522203923063,
+    38.5,
+    300.8190200199919
+   ],
+   "bounds_max_mm": [
+    -2810.0,
+    75.5,
+    379.3190200199919
+   ]
+  }
+ ]
+}
