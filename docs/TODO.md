@@ -80,10 +80,23 @@ without the user asking; do not drop one without saying so.
   Delany–Bazley law improved this gate by 2.3 dB but did not close it.  Note the same check
   reports the tonal curve has a ±2 dB mid-pull ripple and the pull's whole-curve Pearson r is
   negative (-0.572) — same non-monotone-mid-rpm physics as §7.5/§7.6.
-- **Branch 6 — `feat/vibroacoustic-pipe-shell`** (roadmap).
-- **Branch 7 — `feat/3d-aeroacoustic-cfd-fem`** (roadmap).
+- **Branch 6 — `feat/vibroacoustic-pipe-shell`** — DONE, merged into `feat/complex-muffler-networks`
+  (`27bf47b`, 2027-01-01): `exhaustsim/shell_vib.py`, `sim.shell`, `docs/physics.md` §9.
+  Shell acceptance deltas at the 4-8 kHz band: ti +1.132 dB, mild +0.186 dB.
+- **Branch 7 — `feat/3d-aeroacoustic-cfd-fem`** — Phase 0/1a DONE, merged (`8d99490`):
+  `exhaustsim/mesh3d.py`, `exhaustsim/lbm3d.py`, `assets/e46m3_stock_*.stl`.  Phase 1b
+  (flow -> acoustics coupling) still open; see the Branch 7 notes.
 
-## Deferred feature branch: `feat/enginelab-dynamics-and-mastering`
+## Feature branch: `feat/enginelab-dynamics-and-mastering` (Upgrades 1-5 slice 1 ALL LANDED, merged into `feat/complex-muffler-networks` 2027-01-01)
+
+Post-merge fixes on the branch (all measured, 398 passed / 9 xfailed after them): the two
+shell fixtures gained the stock `engine.intake` block so the fixture-pair contract holds;
+the `tests/test_shell_vib.py` legacy-frame pin was re-baselined (the 0-D cylinder source
+replaces the analytic blowdown source: frame rms 0.4935 -> 0.5173, +0.40 dB); the two
+`tests/test_dynamics.py` schedule digests were re-pinned for the closing-sample fix; and
+`exhaustsim/master.py` gained a 20 Hz one-pole DC blocker after the make-up gain (the
+asymmetric tanh pair left 3.8e-3 FS on `out/dynamic_shifts.wav`).  Slice-2 gaps per
+upgrade are listed in `docs/research/enginelab_upgrade{1..5}_notes.md`.
 Source documents (implement verbatim from these):
 - `docs/research/enginelab_realism_upgrade.md` — v1 (4 upgrades).
 - `docs/research/enginelab_realism_upgrade_v2.md` — **v2, current**: 3 physics invariants
