@@ -1345,7 +1345,32 @@ function buildNetwork(params,op,mode){
   };
 
   const cat=ex.cat||{};
-  if(cat.enabled!==false && (cat.L||0)>0) addChain("cat",cat.L,cat.body_d,cat.loss_a??1.0,cat.loss_p??0.5,3);
+  if(cat.enabled!==false && (cat.L||0)>0){
+    if(String(cat.model||"lossy_pipe")==="monolith"){
+      const mg=monolithGeom(cat);
+      const L_can=cat.L*MM;
+      const n_brick=Number(cat.n_sec??2)|0;
+      const L_brick=Number(cat.brick_L??120)*MM;
+      if(!(n_brick>=1)||!(L_brick>0)) throw new Error("cat.n_sec / cat.brick_L must define >= 1 brick");
+      let gap=(L_can-n_brick*L_brick)/(n_brick+1);
+      if(gap < -1e-9) throw new Error("cat.L cannot hold "+n_brick+" x "+(L_brick/MM)+" mm bricks");
+      gap=Math.max(gap,0);
+      const d_body=cat.body_d*MM;
+      addChain("cat",gap/MM,cat.body_d,0,1.5,1);
+      const zparams={cell_density_cpsi:mg.cpsi,wall_mm:mg.wall_m/MM,open_area_ratio:mg.open_area_ratio,brick_d:mg.brick_d_m/MM};
+      for(let k=0;k<n_brick;k++){
+        const lab="cat_brick"+k, nx="n_"+lab, x0=st.x, x1=st.x+L_brick;
+        add(mk({a:st.node,b:nx,length:L_brick,diam:d_body,T_in:T(x0),T_out:T(x1),mdot:mdot,
+                end_corr:mg.end_corr_m,nseg:1,kind:"monolith",Z_model:"narrow_channel",
+                Z_params:Object.assign({},zparams),label:lab}));
+        st.node=nx; st.d=d_body; st.x=x1;
+        if(k<n_brick-1) addChain("cat_gap"+k,gap/MM,cat.body_d,0,1.5,1,false);
+      }
+      addChain("cat_out",gap/MM,cat.body_d,0,1.5,1,false);
+    } else {
+      addChain("cat",cat.L,cat.body_d,cat.loss_a??1.0,cat.loss_p??0.5,3);
+    }
+  }
   const s1=ex.section1||{};
   if((s1.L||0)>0) addChain("s1",s1.L,s1.d,s1.loss_a??0.05,1.5,4);
   const hp=ex.hpipe||{};
@@ -1432,11 +1457,71 @@ function segMatrix(Tk,d,mdot,f,L,loss_a,loss_p,gamma=GAMMA){
   const B=csc(csub(ia,ib),0.5*Z0);
   return [A,B,csc(B,1/(Z0*Z0)),A];
 }
+/* ---------------- catalyst monolith (mirror of exhaustsim/monolith.py) ---- */
+const MONO_END_CORR=0.85;
+function monolithGeom(cat){
+  const cpsi=Number(cat.cell_density_cpsi??400); if(!(cpsi>0)) throw new Error("cat.cell_density_cpsi must be > 0");
+  const pitch=0.0254/Math.sqrt(cpsi);
+  const wall=Number(cat.wall_mm??0.165)*MM;
+  if(!(wall>0)||wall>=pitch) throw new Error("cat.wall_mm incompatible with cell pitch at "+cpsi+" cpsi");
+  const ofaCalc=Math.pow(1-wall/pitch,2);
+  const ofa=Number(cat.open_area_ratio??ofaCalc);
+  if(!(ofa>0&&ofa<1)) throw new Error("cat.open_area_ratio must be in (0,1)");
+  if(Math.abs(ofa-ofaCalc)>0.01) throw new Error("cat.open_area_ratio disagrees with the cpsi/wall geometry");
+  const channel=pitch*Math.sqrt(ofa), d_h=channel;
+  const brick_d=Number(cat.brick_d??110)*MM; if(!(brick_d>0)) throw new Error("cat.brick_d must be > 0");
+  const S_brick=Math.PI*brick_d*brick_d/4, S_open=ofa*S_brick;
+  return {cpsi:cpsi,pitch_m:pitch,wall_m:wall,open_area_ratio:ofa,channel_m:channel,d_h_m:d_h,
+          a_eq_m:0.5*d_h,brick_d_m:brick_d,S_brick_m2:S_brick,S_open_m2:S_open,
+          end_corr_m:2*MONO_END_CORR*0.5*d_h};
+}
+function monoJ0J1(x,y){
+  const z2r=x*x-y*y, z2i=2*x*y;
+  let j0r=1,j0i=0,j1r=0.5*x,j1i=0.5*y;
+  let t0r=1,t0i=0,t1r=0.5*x,t1i=0.5*y;
+  for(let m=1;m<80;m++){
+    const f0=-1/(4*m*m);
+    let nr=(t0r*z2r-t0i*z2i)*f0, ni=(t0r*z2i+t0i*z2r)*f0; t0r=nr; t0i=ni; j0r+=t0r; j0i+=t0i;
+    const f1=-1/(4*m*(m+1));
+    nr=(t1r*z2r-t1i*z2i)*f1; ni=(t1r*z2i+t1i*z2r)*f1; t1r=nr; t1i=ni; j1r+=t1r; j1i+=t1i;
+  }
+  return [[j0r,j0i],[j1r,j1i]];
+}
+function monoProps(f,T,a,gamma=GAMMA){
+  const gm=gamma??GAMMA, w=2*Math.PI*f, rho=density(P_ATM,T), c=cSound(T,gm);
+  const mu=1.458e-6*Math.pow(T,1.5)/(T+110.4), nu=mu/rho;
+  if(!(f>0)) return {k:[0,0],z:[rho*c,0],rho:rho,c:c};
+  const xv=csc(csqrt([0,-w/nu]),a), xt=csc(xv,Math.sqrt(PRANDTL));
+  const bv=monoJ0J1(xv[0],xv[1]), bt=monoJ0J1(xt[0],xt[1]);
+  const Fv=cdiv(csc(bv[1],2),cmul(xv,bv[0]));
+  const Ft=cdiv(csc(bt[1],2),cmul(xt,bt[0]));
+  const rhoEff=cdiv([rho,0],csub([1,0],Fv));
+  const Ceff=csc(cmul([1+(gm-1)*Ft[0],(gm-1)*Ft[1]],[1/(rho*c*c),0]),1);
+  const k=csc(csqrt(cmul(rhoEff,Ceff)),w);
+  const z=csqrt(cdiv(rhoEff,Ceff));
+  return {k:k,z:z,rho:rho,c:c};
+}
+function monoMatrix(e,f,gamma=GAMMA){
+  const g=monolithGeom(e.Z_params||{});
+  const T=0.5*(e.T_in+e.T_out);
+  const pr=monoProps(f,T,g.a_eq_m,gamma);
+  const Z0=csc(pr.z,1/g.S_open_m2);
+  const u=(e.mdot||0)/(pr.rho*g.S_open_m2), c=pr.c;
+  const kp=csc(pr.k,c/(c+u)), km=csc(pr.k,c/(c-u));
+  const L=e.length+e.end_corr;
+  const a=cexp([kp[1]*L,-kp[0]*L]);
+  const b=cexp([-km[1]*L,km[0]*L]);
+  const ia=cdiv([1,0],a), ib=cdiv([1,0],b);
+  const A=csc(cadd(ia,ib),0.5);
+  const B=csc(cmul(csub(ia,ib),Z0),0.5);
+  return [A,B,cdiv(B,cmul(Z0,Z0)),A];
+}
 function edgeTransfer(e,f,gamma=GAMMA){
   if(e.kind==="lumped_shunt"||e.kind==="lumped_series"){
     /* series impedance two-port [p_a,U_a] = [[1,Z],[0,1]] [p_b,U_b] */
     return [[1,0],lumpedImpedance(e,f),[0,0],[1,0]];
   }
+  if(e.kind==="monolith") return monoMatrix(e,f,gamma);
   const nseg=Math.max(1,e.nseg|0), Ltot=e.length+e.end_corr, Ls=Ltot/nseg;
   let t=[ [1,0],[0,0],[0,0],[1,0] ];
   for(let k=0;k<nseg;k++){

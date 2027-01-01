@@ -604,12 +604,12 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
 
     for e in net.edges:
         kd = edge_kind[id(e)]
-        if kd not in ("duct", "lumped_shunt", "lumped_series"):
+        if kd not in ("duct", "lumped_shunt", "lumped_series", "monolith"):
             raise ValueError(
                 f"TD grid: element {_elname(e)!r} has unsupported edge kind "
                 f"{kd!r}; the TD solver supports ordinary duct edges plus "
                 f"lumped_shunt / lumped_series (helmholtz, perforate_seg, "
-                f"resistance) lumped elements")
+                f"resistance) lumped elements and monolith bricks")
         if kd == "lumped_shunt" or kd == "lumped_series":
             if _is_diaph(e):
                 duct_edges.append(e)      # resistive series coupling: diaphragm
@@ -738,6 +738,7 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
                     for ee in att:
                         edge_corr[id(ee)] = edge_corr.get(id(ee), 0.0) + share
         for e in duct_edges:
+            kd = edge_kind[id(e)]
             ei_e = edge_pos[id(e)]
             ka = root_of[e.a]
             kb = root_of[e.b]
@@ -784,17 +785,29 @@ def build_td_grid(params: dict, op: OpPoint, cfg: TDConfig | None = None,
                 Leff = Leff + 0.6133 * 0.5 * float(e.diam) * rho_ratio
             n = max(1, int(np.ceil(Leff / cfg.dx)))
             Lc = Leff / n
-            d = e.diam
-            S = np.pi * d * d / 4.0
+            is_mono = (kd == "monolith")
+            if is_mono:
+                from .monolith import monolith_geometry, monolith_alpha
+                mg_mono = monolith_geometry(e.Z_params or {})
+                S = mg_mono["S_open_m2"]
+                d = float(np.sqrt(4.0 * S / np.pi))
+            else:
+                d = e.diam
+                S = np.pi * d * d / 4.0
             base = len(A_l)
             for k in range(n):
                 f = (k + 0.5) / n
                 Tc = e.T_in + (e.T_out - e.T_in) * f
                 c_c = float(ph.c_sound(Tc, gamma))
-                al = float(ph.alpha_viscothermal(np.array([cfg.f_ref]), Tc, d, p_amb, gamma)[0])
-                al_p = 0.0
-                if e.loss_a:
-                    al_p = float(ph.packing_attenuation(np.array([cfg.f_ref]), e.loss_a, e.loss_p)[0])
+                if is_mono:
+                    al = 0.0
+                    al_p = float(monolith_alpha(np.array([cfg.f_ref]), Tc,
+                                                mg_mono, p_amb, gamma)[0])
+                else:
+                    al = float(ph.alpha_viscothermal(np.array([cfg.f_ref]), Tc, d, p_amb, gamma)[0])
+                    al_p = 0.0
+                    if e.loss_a:
+                        al_p = float(ph.packing_attenuation(np.array([cfg.f_ref]), e.loss_a, e.loss_p)[0])
                 A_l.append(S)
                 dx_l.append(Lc)
                 d_l.append(d)
