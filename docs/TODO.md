@@ -13,19 +13,31 @@ without the user asking; do not drop one without saying so.
 - **Branch 5 — `feat/complex-muffler-networks`**: implemented (graph core + TD graph march +
   studio JS mirror + 6 E46 presets rewritten to topology; `tests/test_muffler_graph.py` 16 tests;
   `tests/check_presets.py` passes with a 2.5 dB pole-detune tolerance; recalibration 10 PASS).
-  Open regression: half-can topology puts each bank in its own cavity, which is exact for the
-  in-phase mode but not the antiphase one — the antisymmetric mode moved 113 Hz/Q 3.3 to
-  162.5 Hz/Q 11.2 (`research/e46m3_exhaust_internals.md` §7.4). Five tests are
-  `xfail(strict=False)` against it (four in `tests/test_resonance.py`, one in
-  `tests/test_pulse.py`). Fix is architectural: share one cavity network between the two banks.
-  Second open regression (same cause family): the stock can's low-frequency cavity shunt is
-  near-lossless (packing `loss_a` sits on the core flow path, the lumped cavity node has no
-  dissipative term), so a whole-line quarter-wave resonance at 150 Hz makes the WOT sweep
-  non-monotone — 104.6 dBA at 3000 rpm vs 97.3 at 6000 (`research/e46m3_exhaust_internals.md`
-  §7.5). Two `tests/test_branch3_acceptance.py` tests are `xfail(strict=False)` against it
-  (5925 rpm load split 4.54 dB vs 6–12 window; `corr(rpm, dBA)` 0.177 vs > 0.9; comb total
-  delta +3.62 dB vs < 3.0 guard). Next physics task: dissipative compliance for the packed
-  cavity (Delany–Bazley-type cavity resistance), then re-enable those anchors.
+  Packing law [fixed]: `physics.packing_attenuation` is now the single Delany–Bazley power law
+  `alpha = loss_a (f/1 kHz)^0.405` [literature] with the amplitudes refitted [fitted]
+  (resonator 4.0 -> 1.15, stock muffler 4.8 -> 1.38, sport 3.0 -> 0.95, cat_back 3.2 -> 0.96,
+  race 4.0 -> 1.02).  6000 rpm WOT 106.9/97.1 (was 107.5/97.3), 3000 rpm 102.4 dBA (was 104.6),
+  8000 rpm 104.2 (was 103.6), corr(rpm, dBA) +0.260 -> +0.477, load split 4.5 -> 4.9 dB;
+  recalibration 10 PASS / 0 FAIL; check_presets OK.  The 150 Hz pole is damped, not removed, so
+  the WOT sweep is still non-monotone and the two `tests/test_branch3_acceptance.py` anchors
+  stay `xfail(strict=False)` (load split 4.9 dB vs 6–12 window; corr 0.477 vs > 0.9; comb total
+  delta vs < 3.0 guard).
+  Open regression: half-can topology puts each bank in its own cavity, exact only for the in-phase
+  mode — the antisymmetric mode moved 113 Hz/Q 3.3 to 162.5 Hz/Q 11.2
+  (`research/e46m3_exhaust_internals.md` §7.4).  Five tests are `xfail(strict=False)`
+  (four in `tests/test_resonance.py`, one in `tests/test_pulse.py`).  Grounding the shared can's
+  cavity nodes in `mode="anti"` was tried and falsified (§7.6): 159.5 Hz/Q 9.1, and 6000 WOT
+  drops 4.1 dB; chamber nodes grounded collapses the through path.  Fix is architectural: build
+  a two-bank shared-can graph (both banks attached to one can), not a grounded-node patch.
+  Cost of the DB law on the low-frequency gates (research/e46m3_exhaust_internals.md §7.6):
+  low-frequency packing attenuation is 3–4x the old law at 19–38 Hz, so the can+tailpipe pole at
+  37.5 Hz is over-damped — pole prominence 12.4 -> 9.9 dB, order-6 at 749.3 rpm 9.90 -> 6.42 dB,
+  below-pole slope 12.38 -> 9.48 dB/oct (window 10.5–14), legacy fallback chain 6.15 -> 3.78
+  dB/oct (window 5–9.5), and the measured SwRI 1.5x series residual at 749.3 rpm 100 % worsens
+  5.71 -> 7.8 dB rms (gate 6.0).  Three `tests/test_lf_shape.py` tests are `xfail(strict=False)`
+  against this.  Remaining physics task: a two-regime damping law (or cavity dissipation beyond a
+  1-D duct attenuation law) calibrated against the 749.3 rpm measured series, the 3000 rpm hump
+  and the 6000 rpm WOT level together.
 - **Branch 6 — `feat/vibroacoustic-pipe-shell`** (roadmap).
 - **Branch 7 — `feat/3d-aeroacoustic-cfd-fem`** (roadmap).
 

@@ -355,11 +355,12 @@ def test_non_topology_preset_hash_is_unchanged():
     """Pin the analyze-JSON hash for a legacy (no `topology`) preset.
 
     `data/nissan_vq35de_350z_stock.json` has no topology block; its output is
-    generated entirely by the legacy chain.  The digest below was recorded for
-    the legacy path after the Branch 5 integration (it was
-    09bdf12b… immediately after the geometry/network/physics edits and moved to
-    73436bfa… only once the concurrent sweeper/TD changes landed in
-    sweep.py/td.py/noise.py).
+    generated entirely by the legacy chain.  History of the digest: 09bdf12b…
+    after the geometry/network/physics edits, 73436bfa… once the concurrent
+    sweeper/TD changes landed, and 8b276195… after the packing law became the
+    single Delany-Bazley power law (alpha = loss_a (f/1 kHz)^0.405, see
+    exhaustsim/physics.packing_attenuation) — the legacy chain routes its
+    packing loss through the same law, so that change alone moved the digest.
     """
     preset = ROOT / "data" / "nissan_vq35de_350z_stock.json"
     env = {"PYTHONPATH": str(ROOT), "PATH": "/usr/local/bin:/usr/bin:/bin"}
@@ -367,7 +368,7 @@ def test_non_topology_preset_hash_is_unchanged():
         [sys.executable, "-m", "exhaustsim", "analyze", "--preset", str(preset),
          "--rpm", "6000", "--load", "1.0"], cwd=str(ROOT), env=env)
     h = hashlib.sha256(out).hexdigest()
-    assert h == "73436bfa30491c57f1593217e8ef4823a4438f810b60820f433614f4f547a2c2", h
+    assert h == "8b276195509bd613f9e8fbb175eb63de25aec8bc6000805c627a18f5f58aa121", h
 
 
 def test_scalar_header_is_identical_to_repeated_list():
@@ -524,23 +525,41 @@ def test_lossless_chamber_low_frequency_transmission_and_helmholtz_notch():
           f"{f[int(np.argmax(tl_h))]:.1f} Hz")
 
 
-def test_packing_loss_is_a_high_frequency_knee_term_not_broadband():
+def test_packing_loss_follows_the_delany_bazley_power_law():
+    """Packing attenuation is one Delany-Bazley power law at all frequencies.
+
+    alpha(f) = loss_a * (f / 1 kHz) ** 0.405 ([literature], Delany & Bazley
+    1970: Im(k_c) ~ f^(1-0.595)).  The former two-slope law fitted a steeper
+    low-frequency exponent (1.2) to the legacy staged can, which made the
+    Branch 5 packed cavity nearly lossless at 150 Hz (docs/recalibration.md);
+    `loss_p` / `f_knee` are accepted but ignored, and the low-frequency band
+    is dissipative rather than a knee term.
+    """
+    from exhaustsim import physics as ph
+
+    f_chk = np.array([60.0, 100.0, 150.0, 900.0, 1000.0])
+    a = ph.packing_attenuation(f_chk, 4.0, loss_p=1.2)
+    assert np.allclose(a, 4.0 * (f_chk / 1000.0) ** 0.405, rtol=1e-12)
+    assert np.allclose(a, ph.packing_attenuation(f_chk, 4.0, loss_p=0.405), rtol=0)
+    assert a[2] / a[4] == pytest.approx(0.15 ** 0.405, rel=1e-9)   # 0.463
+
     T = 300.0
     d = 0.057
     f = np.array([60.0, 100.0, 140.0, 900.0, 1400.0])
 
-    def tl(loss_a):
+    def tl(loss_a, loss_p=1.2):
         perf = {"type": "perforated", "a": "a", "b": "b", "L": 200, "d": 57,
                 "nseg": 4, "porosity": 0.25, "hole_d": 3.0, "wall_mm": 1.0,
                 "cavity": {"width": 100, "height": 100},
-                "packing": {"loss_a": loss_a, "loss_p": 1.2}, "loss_a": 0.0}
+                "packing": {"loss_a": loss_a, "loss_p": loss_p}, "loss_a": 0.0}
         net, out = _topo_net([perf], T=T, d=d)
         return _tl_db(net, "src", out, f, T, d)
 
     diff = tl(4.0) - tl(0.0)
-    assert np.max(np.abs(diff[:3])) < 0.6          # 60-140 Hz: tiny
-    assert np.max(diff[3:]) > 1.0                  # >=900 Hz: dissipative
-    print("Packing knee TL difference (loss_a=4 minus 0) at "
+    assert np.allclose(diff, tl(4.0, 0.405) - tl(0.0), rtol=0, atol=1e-12)
+    assert float(np.min(diff[:3])) > 1.0          # 60-140 Hz: dissipative, not a knee term
+    assert float(np.max(np.abs(diff))) > 2.0
+    print("Packing DB-law TL difference (loss_a=4 minus 0) at "
           f"{f.astype(int).tolist()} Hz: {np.round(diff, 2).tolist()} dB")
 
 

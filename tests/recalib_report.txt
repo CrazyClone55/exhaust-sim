@@ -5,7 +5,7 @@ levels: tonal orders only, 1 m mic, harmonics <= 4 kHz, dB SPL / dBA (re 20 uPa)
 Preset constants in force
   resonator.topology     = 1 elements [perforated] (Branch 5 graph; stages fallback below)
   muffler.topology     = 5 elements [duct, perforated, chamber, duct, helmholtz] (Branch 5 graph; stages fallback below)
-  muffler.stages        = [{"type": "absorber", "frac": 0.5, "loss_a": 4.8, "loss_p": 1.2}, {"type": "absorber", "frac": 0.5, "loss_a": 4.8, "loss_p": 1.2}]
+  muffler.stages        = [{"type": "absorber", "frac": 0.5, "loss_a": 1.38, "loss_p": 0.405}, {"type": "absorber", "frac": 0.5, "loss_a": 1.38, "loss_p": 0.405}]
   resonator.body_d      = 57.0 mm
   sim.T_wall_frac       = 0.85
   sim.mic.offset        = 0.9 m  (dist 1.0 m, height 0.35 m)
@@ -14,69 +14,69 @@ Preset constants in force
 
 WOT (load 1.0) rpm curve
     rpm   dB SPL      dBA
-   1500    112.1     95.1
-   2000    118.2    100.0
-   2500    115.3     99.7
-   3000    118.5    104.6
-   3500    107.6     96.4
-   4000    106.2     98.1
-   4500    105.0     94.9
-   5000    103.8     92.4
-   5500    104.6     94.7
-   6000    107.5     97.3
-   6500    108.8     99.0
-   7000    106.1    100.2
-   7500    108.6    103.4
-   8000    108.3    103.6
+   1500    110.5     93.9
+   2000    115.2     97.9
+   2500    114.3     98.9
+   3000    116.1    102.4
+   3500    106.9     96.1
+   4000    105.4     98.5
+   4500    104.1     95.5
+   5000    103.2     93.1
+   5500    104.1     94.8
+   6000    106.9     97.1
+   6500    107.4     98.7
+   7000    106.3    100.7
+   7500    109.0    103.8
+   8000    108.9    104.2
 
   shape metrics
-    correlation(rpm, dB SPL) = -0.592
-    correlation(rpm, dBA)    = +0.260
-    max |step| dB SPL / dBA  = 10.8 / 8.2
-    peak dBA at              = 3000 rpm
-    8000 rpm                 = 108.3 dB SPL / 103.6 dBA
-      n6 (400 Hz) 108.2 dB, n3 (200 Hz) 83.3 dB, A-weight(n6) -4.8 dB; SPL-dBA = 4.7 dB
-    6000 rpm                 = 107.5 dB SPL / 97.3 dBA
+    correlation(rpm, dB SPL) = -0.498
+    correlation(rpm, dBA)    = +0.477
+    max |step| dB SPL / dBA  = 9.2 / 6.3
+    peak dBA at              = 8000 rpm
+    8000 rpm                 = 108.9 dB SPL / 104.2 dBA
+      n6 (400 Hz) 108.8 dB, n3 (200 Hz) 83.3 dB, A-weight(n6) -4.8 dB; SPL-dBA = 4.7 dB
+    6000 rpm                 = 106.9 dB SPL / 97.1 dBA
     static-test anchor (5925 rpm, 0.5 m, NO LOAD) = 93 dBA -> 90 dBA at 1 m half-space
-    5925 rpm load 0 - anchor = +2.5 dB(A)   (model 99.9 dB SPL / 92.5 dBA)
-    WOT 6000 rpm - anchor    = +7.3 dB(A)   (WOT is a PREDICTION: the anchor is a no-load test)
+    5925 rpm load 0 - anchor = +2.2 dB(A)   (model 99.5 dB SPL / 92.2 dBA)
+    WOT 6000 rpm - anchor    = +7.1 dB(A)   (WOT is a PREDICTION: the anchor is a no-load test)
 
 Load sweep 0 .. 1 (step 0.25): dB SPL / dBA
   3000 rpm:
     load     0.00   0.25   0.50   0.75   1.00
-    dB SPL   98.5   94.1  104.2  113.0  118.5
-    dBA      78.6   83.9   92.0   99.3  104.6
-    dBA step  +5.2  +8.2  +7.3  +5.3
+    dB SPL   92.2   93.0  103.5  111.3  116.1
+    dBA      76.8   83.7   91.7   97.9  102.4
+    dBA step  +6.9  +7.9  +6.2  +4.5
   6000 rpm:
     load     0.00   0.25   0.50   0.75   1.00
-    dB SPL  100.4   99.3  103.0  106.2  107.5
-    dBA      93.2   92.1   96.1   96.9   97.3
-    dBA step  -1.1  +4.0  +0.9  +0.4
+    dB SPL  100.1   99.2  103.0  105.3  106.9
+    dBA      93.0   92.5   96.2   96.8   97.1
+    dBA step  -0.5  +3.7  +0.6  +0.4
   8000 rpm:
     load     0.00   0.25   0.50   0.75   1.00
-    dB SPL   94.0   94.2  103.5  107.6  108.3
-    dBA      89.4   90.4   98.7  102.9  103.6
-    dBA step  +1.0  +8.4  +4.1  +0.7
+    dB SPL   94.6   95.5  104.5  108.3  108.9
+    dBA      90.5   92.2   99.8  103.6  104.2
+    dBA step  +1.7  +7.5  +3.8  +0.7
 
-Idle 870 rpm, load 0: 89.1 dB SPL / 69.5 dBA
+Idle 870 rpm, load 0: 87.4 dB SPL / 68.8 dBA
 
 Acceptance checks
-  [PASS] (a) 6000 rpm WOT matches measured 107.5 dB SPL / 97.2 dBA (±1.5 dB): 107.5 / 97.3
-  [PASS] (a) 8000 rpm WOT at least 5 dB above 1500 rpm (no high-rpm collapse): 103.6 vs 95.1 dBA
-  [PASS] (a) max local WOT step <= 12 dB and WOT max < 110 dBA (no explosion): 10.8 / 8.2 dB, max 104.6 dBA
-  [PASS] (a) 8000 rpm in 95-110 dB SPL, 85-105 dBA (SPL ceiling + A-weight of n6): 108.3 / 103.6
-  [PASS] (a) 8000 rpm firing order n6 dominant (>=3 dB over n3): n6 108.2 vs n3 83.3 dB (+24.9)
-  [PASS] (a) 5925 rpm load 0 within 3 dB of 90 dBA anchor: 92.5 dBA (+2.5); WOT 6000 = 97.3 dBA prediction
-  [PASS] (b) A-weighted load sweep non-decreasing (<=2 dB jitter): 3000: worst fall -5.2 dB; 6000: worst fall +1.1 dB; 8000: worst fall -0.7 dB
-  [PASS] (b) 8000 rpm load 0 at least 6 dB below WOT: 14.2 dB
-  [PASS] (c) idle 870 load 0 in 60-75 dBA: 69.5 dBA
-  [PASS] (c) idle not louder than 3000 rpm cruise (load 0.25): idle 69.5 vs 3000/0.25 83.9 dBA
+  [PASS] (a) 6000 rpm WOT matches measured 107.5 dB SPL / 97.2 dBA (±1.5 dB): 106.9 / 97.1
+  [PASS] (a) 8000 rpm WOT at least 5 dB above 1500 rpm (no high-rpm collapse): 104.2 vs 93.9 dBA
+  [PASS] (a) max local WOT step <= 12 dB and WOT max < 110 dBA (no explosion): 9.2 / 6.3 dB, max 104.2 dBA
+  [PASS] (a) 8000 rpm in 95-110 dB SPL, 85-105 dBA (SPL ceiling + A-weight of n6): 108.9 / 104.2
+  [PASS] (a) 8000 rpm firing order n6 dominant (>=3 dB over n3): n6 108.8 vs n3 83.3 dB (+25.5)
+  [PASS] (a) 5925 rpm load 0 within 3 dB of 90 dBA anchor: 92.2 dBA (+2.2); WOT 6000 = 97.1 dBA prediction
+  [PASS] (b) A-weighted load sweep non-decreasing (<=2 dB jitter): 3000: worst fall -4.5 dB; 6000: worst fall +0.5 dB; 8000: worst fall -0.7 dB
+  [PASS] (b) 8000 rpm load 0 at least 6 dB below WOT: 13.7 dB
+  [PASS] (c) idle 870 load 0 in 60-75 dBA: 68.8 dBA
+  [PASS] (c) idle not louder than 3000 rpm cruise (load 0.25): idle 68.8 vs 3000/0.25 83.7 dBA
 
 Order decomposition (top orders, tonal dB SPL)
-   1500 rpm  total  112.1 dB: n6 @ 75 Hz 110.4, n12 @ 150 Hz 106.7, n9 @ 112 Hz 94.7, n30 @ 375 Hz 93.0
-   3000 rpm  total  118.5 dB: n6 @ 150 Hz 118.4, n12 @ 300 Hz 96.3, n3 @ 75 Hz 88.2, n18 @ 450 Hz 79.8
-   4000 rpm  total  106.2 dB: n3 @ 100 Hz 102.1, n12 @ 400 Hz 102.0, n6 @ 200 Hz 99.4, n30 @ 1000 Hz 81.1
-   6000 rpm  total  107.5 dB: n3 @ 150 Hz 105.7, n6 @ 300 Hz 102.7, n8 @ 400 Hz 85.6, n21 @ 1050 Hz 76.0
-   7000 rpm  total  106.1 dB: n6 @ 350 Hz 105.2, n3 @ 175 Hz 97.7, n18 @ 1050 Hz 90.4, n8 @ 467 Hz 81.1
-   8000 rpm  total  108.3 dB: n6 @ 400 Hz 108.2, n15 @ 1000 Hz 84.5, n9 @ 600 Hz 83.4, n3 @ 200 Hz 83.3
+   1500 rpm  total  110.5 dB: n6 @ 75 Hz 109.0, n12 @ 150 Hz 104.6, n30 @ 375 Hz 93.2, n9 @ 112 Hz 92.7
+   3000 rpm  total  116.1 dB: n6 @ 150 Hz 116.1, n12 @ 300 Hz 96.3, n3 @ 75 Hz 87.7, n18 @ 450 Hz 81.1
+   4000 rpm  total  105.4 dB: n12 @ 400 Hz 102.5, n3 @ 100 Hz 99.4, n6 @ 200 Hz 99.0, n30 @ 1000 Hz 84.2
+   6000 rpm  total  106.9 dB: n3 @ 150 Hz 104.7, n6 @ 300 Hz 102.7, n8 @ 400 Hz 86.1, n21 @ 1050 Hz 79.1
+   7000 rpm  total  106.3 dB: n6 @ 350 Hz 105.4, n3 @ 175 Hz 97.2, n18 @ 1050 Hz 92.8, n8 @ 467 Hz 82.2
+   8000 rpm  total  108.9 dB: n6 @ 400 Hz 108.8, n15 @ 1000 Hz 87.7, n9 @ 600 Hz 84.3, n3 @ 200 Hz 83.3
 

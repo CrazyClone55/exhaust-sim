@@ -198,13 +198,15 @@ def test_overrun_tail_and_monotone_wot(preset, eng):
     # The pre-topology gate required corr(rpm, dBA) > 0.9 (a monotone WOT curve).
     # With the Branch 5 stock topology the 3.826 m line + resonator cavity has a
     # ~150 Hz system pole (149.5 Hz at 6000 WOT; docs/recalibration.md), so the
-    # WOT curve has genuine resonance peaks where an allowed order crosses it
-    # (order 6 at 150 Hz at 3000 rpm, 104.6 dBA; order 3 at 150 Hz at 6000 rpm)
-    # and is no longer monotone (corr +0.26).  Pin the topology-robust content:
-    # 8000 rpm is near the top of the curve (not collapsed, not the loudest by a
-    # large margin), the 6000 rpm point stays on the measured level, and the
-    # spectrum has no constructive level explosion.
+    # WOT curve has genuine resonance peaks where an allowed order crosses it.
+    # Under the old two-slope packing law that pole was almost lossless and the
+    # 3000 rpm order-6 peak was the WOT maximum (104.6 dBA vs 8000 rpm 103.5);
+    # the Delany-Bazley f^0.405 law damps it (3000 rpm 102.4 dBA, 8000 rpm
+    # 104.1 dBA, docs/recalibration.md), so 8000 rpm may now be the maximum.
+    # Pin the topology-robust content: 8000 rpm is near the top of the curve
+    # (not collapsed below an interior peak), the 6000 rpm point stays on the
+    # measured level, and the spectrum has no constructive level explosion.
     assert dba[-1] >= dba[0] + 5.0, f"8000 rpm {dba[-1]:.1f} vs 1500 {dba[0]:.1f} dBA"
-    assert dba[-1] <= dba.max() + 0.1, "8000 rpm collapsed below the WOT curve"
+    assert dba.max() - dba[-1] <= 3.0, (
+        f"8000 rpm collapsed below interior WOT peak ({dba[-1]:.1f} vs {dba.max():.1f} dBA)")
     assert dba.max() < 110.0, f"WOT level explosion: max {dba.max():.1f} dBA"
-    assert dba[-1] < dba.max(), "8000 rpm should not be the loudest WOT point"

@@ -58,30 +58,31 @@ def alpha_viscothermal(f, T, d, p=P_ATM, gamma: float = GAMMA):
 # ----------------------------------------------------------------------------
 # Packing / perforate wall attenuation
 # ----------------------------------------------------------------------------
-LOSS_KNEE_HZ = 400.0   # top of the low-frequency (perforate-cavity) calibration range
-LOSS_P_HI = 0.4        # high-frequency exponent, Delany-Bazley fibrous absorber
+LOSS_KNEE_HZ = 400.0   # DEPRECATED: retained for signature/JSON compatibility; ignored
+LOSS_P_HI = 0.405      # [literature] Delany & Bazley (1970) fibrous absorber: 1 - 0.595
 
 
 def packing_attenuation(f, loss_a, loss_p=1.5, f_knee=LOSS_KNEE_HZ, p_hi=LOSS_P_HI):
     """Effective attenuation (Np/m) of a perforated-tube packed silencer section.
 
-    Two-slope law.  Below the knee the loss follows the power law that was
-    fitted to the firing-order balance of the stock can (alpha = 1.1 Np/m at
-    300 Hz and 1.6 Np/m at 400 Hz, i.e. loss_a * (f/1 kHz)^loss_p).  Above the
-    knee that low-frequency rise is not extrapolated: it describes the
-    perforate/cavity coupling, which stops dominating once the cavity is well
-    inside its pass band.  There the dissipation is set by the porous packing
-    itself, whose propagation loss follows the Delany-Bazley fibrous-absorber
-    scaling alpha ~ f^0.4 (D. L. f. X = rho0 f / R_f; Im(kc) ~ f^(1-0.595)).
-    The law is continuous at the knee; it is NOT fitted to any high-frequency
-    level (the only measured high-frequency data is a total spectrum, see
-    docs/spectral_validation.md).
+    Single power law over the full audio range:
+
+        alpha(f) = loss_a * (f / 1 kHz) ** p_hi,   p_hi = 0.405
+
+    The exponent is the Delany-Bazley (1970) fibrous-absorber scaling for the
+    propagation loss of a porous packing, alpha ~ f^(1 - 0.595) = f^0.405
+    [literature]: for a characteristic impedance Z_c = rho0 c0 (1 + 0.0571 X^-0.754
+    - j 0.087 X^-0.732) and wavenumber k_c = (w/c0)(1 + 0.0978 X^-0.700
+    - j 0.189 X^-0.595), the imaginary part scales as f^(1-0.595) = f^0.405.
+    `loss_a` is the fitted amplitude at 1 kHz (Np/m); `loss_p`, `f_knee` and the
+    former 400 Hz two-slope knee are accepted for backwards compatibility with
+    the preset JSON and call signatures but are ignored.  The previous two-slope
+    law fitted its low-frequency exponent (1.2) to the legacy staged-can model;
+    on the Branch 5 topology that made the packed cavity nearly lossless at
+    150 Hz and produced the 149.5 Hz whole-line pole (docs/recalibration.md).
     """
     f = np.asarray(f, float)
-    a_k = loss_a * (f_knee / 1000.0) ** loss_p
-    return np.where(f <= f_knee,
-                    loss_a * (f / 1000.0) ** loss_p,
-                    a_k * (f / f_knee) ** p_hi)
+    return loss_a * (f / 1000.0) ** p_hi
 
 
 # ----------------------------------------------------------------------------

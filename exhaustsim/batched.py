@@ -224,12 +224,9 @@ class _TorchOps(_NumpyOps):
             1.0 + (gamma - 1.0) / float(np.sqrt(ph.PR)))
 
     def packing(self, f, loss_a, loss_p):
-        f_knee = ph.LOSS_KNEE_HZ
-        p_hi = ph.LOSS_P_HI
-        a_k = loss_a * (f_knee / 1000.0) ** loss_p
-        return self.torch.where(f <= f_knee,
-                                loss_a * (f / 1000.0) ** loss_p,
-                                a_k * (f / f_knee) ** p_hi)
+        # Single Delany-Bazley power law, alpha = loss_a*(f/1kHz)^p_hi [literature];
+        # loss_p and the former 400 Hz knee are ignored (backwards-compatible signature).
+        return loss_a * (f / 1000.0) ** ph.LOSS_P_HI
 
     def radimp(self, f, d, c):
         ka = 2.0 * self.pi * f / c * (d / 2.0)

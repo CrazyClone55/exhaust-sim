@@ -180,8 +180,8 @@
    "enabled": false,
    "L": 230.0,
    "body_d": 57.0,
-   "loss_a": 4.0,
-   "loss_p": 1.1,
+   "loss_a": 1.15,
+   "loss_p": 0.405,
    "note": "recalibrated: shell is a 100 mm can around a 57 mm perforated straight-through core; bore set to pipe diameter so the 1-D expansion does not create a 300-450 Hz tilt (see docs/recalibration.md)"
   },
   "mid_rear": {
@@ -200,8 +200,8 @@
     {
      "type": "absorber",
      "frac": 1.0,
-     "loss_a": 4.0,
-     "loss_p": 1.2
+     "loss_a": 1.02,
+     "loss_p": 0.405
     }
    ],
    "note": "Branch 5 topology: small straight-through absorptive race can 600 x 180 x 130 mm (~14 dm3): 80 mm inlet stub, perforated core 440 mm at 60.4 mm bore, cavity 180 x 130 (half-can 11700 mm2 minus core), packing loss_a 4.0 / loss_p 1.2 = [fitted] denser pack in a 1/3-volume can; porosity 0.25 / hole_d 3 mm / wall 1 mm [estimate]; 80 mm outlet stub. No side branch (lumped perforate-cavity resonance ~2.1 kHz). stages kept as the non-topology fallback. See research/e46m3_exhaust_internals.md.",
@@ -234,8 +234,8 @@
        "height": 130.0
       },
       "packing": {
-       "loss_a": 4.0,
-       "loss_p": 1.2
+       "loss_a": 1.02,
+       "loss_p": 0.405
       }
      },
      {

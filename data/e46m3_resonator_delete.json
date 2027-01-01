@@ -180,8 +180,8 @@
    "enabled": false,
    "L": 230.0,
    "body_d": 57.0,
-   "loss_a": 4.0,
-   "loss_p": 1.1,
+   "loss_a": 1.15,
+   "loss_p": 0.405,
    "note": "recalibrated: shell is a 100 mm can around a 57 mm perforated straight-through core; bore set to pipe diameter so the 1-D expansion does not create a 300-450 Hz tilt (see docs/recalibration.md)"
   },
   "mid_rear": {
@@ -200,14 +200,14 @@
     {
      "type": "absorber",
      "frac": 0.5,
-     "loss_a": 4.8,
-     "loss_p": 1.2
+     "loss_a": 1.38,
+     "loss_p": 0.405
     },
     {
      "type": "absorber",
      "frac": 0.5,
-     "loss_a": 4.8,
-     "loss_p": 1.2
+     "loss_a": 1.38,
+     "loss_p": 0.405
     }
    ],
    "note": "Branch 5 topology from the BMW M exhaust document (40 dm3, 3-chamber absorption/reflection can, 'one chamber acts as a resonator', four tips split in that chamber) and the EuroWise cut-open photo (chambers 0.28 / 0.28 / 0.19 plus a 0.20 end pocket of the 1200 mm can, [estimate]): inlet pipe run 336 mm (includes the U-bend), packed perforated core 336 mm (180 mm sleeve at 22% open area spread over the chamber -> effective porosity 0.12), outlet/crossover chamber 228 mm, 60 mm outlet stub, and the 240 mm end pocket as a helmholtz side branch at q3 (neck = the 57 mm outlet stub, 60 mm long; volume 3.59 L = this bank's half of the 7.19 L pocket, the builder scales the muffler topology by 0.5). Analytic f_H = (c/2pi)sqrt(S_n/(V L_eff)) = 137.3 Hz at 293 K (c = 337 m/s, gamma = 1.35) and 188.2 Hz at the 551 K gas temperature the solver puts on that node at 6000 rpm WOT (c = 462 m/s); neck 40-80 mm gives 126-152 Hz cold, the whole-can 7.19 L pocket 97 Hz cold (133 Hz hot). 137 Hz is the 6th-order tone (order = 6 x rpm/60) at 1370 rpm, inside the 100-150 Hz drone band. Model check on the isolated can (TL probe, 551 K): the branch adds a 21.7 dB transmission-loss peak at 166 Hz (the 60 mm outlet stub in series with the neck pulls the composed reflection peak below the bare 188 Hz) and raises TL at 150 Hz only 8.96 -> 9.67 dB, so at gas temperature the branch sits above the band. Fitted constants: packing loss_a 4.8 / loss_p 1.2 (docs/recalibration.md); duct loss_a 0.05 is bare-pipe/bend routing loss, chamber loss_a 0. stages kept as the non-topology fallback. header.primary_L [316, 336, 296] mm = nominal 316 +/-20 mm as-built tolerance [estimate], not measured: the +20/-20 mm spread breaks the exact two-bank cancellation that nulls orders 3/9/12 in an equal-length I6 manifold.",
@@ -240,8 +240,8 @@
        "height": 175.0
       },
       "packing": {
-       "loss_a": 4.8,
-       "loss_p": 1.2
+       "loss_a": 1.38,
+       "loss_p": 0.405
       }
      },
      {

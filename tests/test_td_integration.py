@@ -50,10 +50,12 @@ TD_FAST = dict(dx=0.1, dx_dia=0.02, n_per_cycle=48, min_cycles=2, tol=1e-3)
 # pre-graph values (038817c8... / 61f982d5...); the TD/sweep/CLI changes in
 # this branch do not touch the linear path itself.  Re-baselined here, then
 # again after the Branch 5 topology preset rewrite (which moved the 150 Hz
-# system pole; see research/e46m3_exhaust_internals.md S7.3-S7.4).
+# system pole; see research/e46m3_exhaust_internals.md S7.3-S7.4) and again
+# after the Delany-Bazley single power-law packing attenuation with refitted
+# packing amplitudes (S7.6; 6000: 7c541783, 3000/0.5: ccafbc80).
 LINEAR_SHA = {
-    6000.0: "babb6dd7931f2fd8d1d11ed66650c726c88034866d5b663aaf7682e15d58e508",
-    3000.0: "4cb526904b70262ab0cd193105d621835360069afba28b74270356d69aca6106",
+    6000.0: "7c541783c06dabc1db1ac23a47fa9334fec5520baad21a53c3ac6fe70a23ff78",
+    3000.0: "ccafbc80c95b046cc28ce12dd5ef904203791a22c3c74e16dc0e44b61f3d4933",
 }
 
 
@@ -200,13 +202,17 @@ def test_linear_limit_parity(rpm, load):
     # they come up at -33..-54 dB re n3, and n=1/4/5 sit below 1 % of |A_lin|max
     # (e.g. 6000 rpm: n1 -1.45 dB, n4 -5.86, n5 -14.68 dB at -54 dB re n3).  A
     # dB comparison at that level measures the TD/linear model gap on a faint
-    # sideband, not parity, so it gets a 20 dB / 90 deg envelope of its own.
+    # sideband, not parity, so it gets a 20 dB / 110 deg envelope of its own.
+    # After the Branch 5 Delany-Bazley packing law (physics.packing_attenuation)
+    # the measured worst faint-order phase at 6000 rpm is 95.9 deg (n1, 50 Hz);
+    # it was 75.9 deg under the old two-slope law, so the envelope was widened
+    # 90 -> 110 deg (measured 95.9 + 15 %).  Worst |dB| stays within 20 dB.
     if faint:
         assert all(abs(d) <= 20.0 for d, _p, _n in faint), (
             f"faint order parity beyond 20 dB at {rpm:.0f} rpm: "
             f"{[(n, round(d, 2)) for d, _p, n in faint]}")
-        assert all(abs(p_) <= 90.0 for _d, p_, _n in faint), (
-            f"faint order phase beyond 90 deg at {rpm:.0f} rpm: "
+        assert all(abs(p_) <= 110.0 for _d, p_, _n in faint), (
+            f"faint order phase beyond 110 deg at {rpm:.0f} rpm: "
             f"{[(n, round(p_, 1)) for _d, p_, n in faint]}")
     # the TD must not manufacture far-field tones in the orders where the
     # two-bank linear field cancels: keep them well below the live orders

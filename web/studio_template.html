@@ -98,11 +98,10 @@ function alphaVT(f,T,d,p,gamma=GAMMA){
   const gm=gamma??GAMMA, a=0.5*d, c=Math.sqrt(gm*R_AIR*T), mu=1.458e-6*Math.pow(T,1.5)/(T+110.4), nu=mu/density(p,T);
   return (1/(a*c))*Math.sqrt(Math.PI*f*nu)*(1+(gm-1)/Math.sqrt(PRANDTL));
 }
-/* packing/perforate attenuation: f^loss_p below the knee, Delany-Bazley f^0.4 above */
-const LOSS_KNEE_HZ=400.0, LOSS_P_HI=0.4;
+/* packing/perforate attenuation: single Delany-Bazley power law f^0.405 [literature]; loss_p ignored */
+const LOSS_KNEE_HZ=400.0, LOSS_P_HI=0.405;
 function packAlpha(f,loss_a,loss_p){
-  return f<=LOSS_KNEE_HZ ? loss_a*Math.pow(f/1000,loss_p)
-                         : loss_a*Math.pow(LOSS_KNEE_HZ/1000,loss_p)*Math.pow(f/LOSS_KNEE_HZ,LOSS_P_HI);
+  return loss_a*Math.pow(f/1000,LOSS_P_HI);
 }
 function radiationNorm(f,d,c){
   let ka=2*Math.PI*f/c*(d/2); ka=Math.max(ka,1e-9);

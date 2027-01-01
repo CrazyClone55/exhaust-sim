@@ -180,8 +180,8 @@
    "enabled": false,
    "L": 230.0,
    "body_d": 57.0,
-   "loss_a": 4.0,
-   "loss_p": 1.1,
+   "loss_a": 1.15,
+   "loss_p": 0.405,
    "note": "recalibrated: shell is a 100 mm can around a 57 mm perforated straight-through core; bore set to pipe diameter so the 1-D expansion does not create a 300-450 Hz tilt (see docs/recalibration.md)"
   },
   "mid_rear": {
@@ -200,8 +200,8 @@
     {
      "type": "absorber",
      "frac": 1.0,
-     "loss_a": 3.2,
-     "loss_p": 1.2
+     "loss_a": 0.96,
+     "loss_p": 0.405
     }
    ],
    "note": "Branch 5 topology: Magnaflow-type straight perforated flow-through cat-back in the stock 1200 x 200 x 175 mm envelope (no chambers/baffles, gradual internal bends): 120 mm inlet stub, perforated core 960 mm at 57 mm bore, cavity 200 x 175 (half-can 17500 mm2 minus core), packing loss_a 3.2 / loss_p 1.2 = [fitted] lighter pack than stock; porosity 0.22 / hole_d 3 mm / wall 1 mm [estimate]; 120 mm outlet stub. No side branch (Corsa RSC chamber volume and neck are unpublished, so the RSC variant is not modelled). stages kept as the non-topology fallback. See research/e46m3_exhaust_internals.md.",
@@ -234,8 +234,8 @@
        "height": 175.0
       },
       "packing": {
-       "loss_a": 3.2,
-       "loss_p": 1.2
+       "loss_a": 0.96,
+       "loss_p": 0.405
       }
      },
      {
